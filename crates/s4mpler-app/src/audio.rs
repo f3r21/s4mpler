@@ -1,9 +1,12 @@
 //! The audio output: the engine running in a cpal output stream.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use anyhow::Context as _;
 use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
 use cpal::{FromSample, SampleFormat, SizedSample, SupportedStreamConfigRange};
-use s4mpler_engine::{Engine, PadId, PadSettings, Pads, SampleRate};
+use s4mpler_engine::{Engine, FrameCount, PadId, PadSettings, Pads, SampleRate, StereoBuffer};
 
 use crate::settings::{BufferSize, Settings};
 
@@ -35,6 +38,34 @@ pub enum PadCommand {
     Stop(PadId),
     /// Gives the Pad new Pad Settings, for the Voices it starts from then on.
     SetSettings(PadId, PadSettings),
+}
+
+/// What the UI asks of the engine's Source player.
+enum SourceCommand {
+    /// Plays the Source, at the engine rate, from a frame.
+    Play(Arc<StereoBuffer>, FrameCount),
+    /// Stops the Source where it is.
+    Stop,
+}
+
+/// Bits of the Source report that hold the position, in frames at the engine rate.
+const REPORT_POSITION_BITS: u32 = 40;
+/// The bit of the Source report that says the Source plays.
+const REPORT_PLAYING: u64 = 1 << REPORT_POSITION_BITS;
+/// The Source report keeps the count of applied Source commands above this bit.
+const REPORT_COUNT_SHIFT: u32 = REPORT_POSITION_BITS + 1;
+/// The count of Source commands wraps at this value.
+const COMMAND_COUNT_WRAP: u32 = 1 << (64 - REPORT_COUNT_SHIFT);
+
+/// The shown Source's playback, as the audio thread last reported it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourcePlayback {
+    /// The audio thread has not applied the last play or stop yet.
+    Pending,
+    /// The Source plays; the frame it reached, at the engine rate.
+    Playing(FrameCount),
+    /// The Source is stopped at this frame, at the engine rate.
+    Stopped(FrameCount),
 }
 
 /// What an output stream plays at.
@@ -119,6 +150,13 @@ impl OutputChoices {
 pub struct AudioOutput {
     config: OutputConfig,
     commands: rtrb::Producer<PadCommand>,
+    source_commands: rtrb::Producer<SourceCommand>,
+    /// Source commands sent, wrapping at [`COMMAND_COUNT_WRAP`].
+    source_commands_sent: u32,
+    /// Where the Source player is, packed by [`Renderer::report_source`].
+    source_report: Arc<AtomicU64>,
+    /// Sources the engine let go of, to drop here rather than on the audio thread.
+    released: rtrb::Consumer<Arc<StereoBuffer>>,
     errors: rtrb::Consumer<cpal::Error>,
     _stream: cpal::Stream,
 }
@@ -146,9 +184,18 @@ impl AudioOutput {
         }
         let engine = Engine::new(sample_rate, pads)?;
         let (commands, queue) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
+        let (source_commands, source_queue) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
+        // Each Play command releases at most one Source, so this never fills while the
+        // UI drains it.
+        let (released_in, released) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
+        let source_report = Arc::new(AtomicU64::new(0));
         let renderer = Renderer {
             engine,
             commands: queue,
+            source_commands: source_queue,
+            source_commands_applied: 0,
+            source_report: Arc::clone(&source_report),
+            released: released_in,
             channels: usize::from(config.channels),
         };
         let (errors_in, errors) = rtrb::RingBuffer::new(ERROR_QUEUE_CAPACITY);
@@ -179,6 +226,10 @@ impl AudioOutput {
                 buffer_frames,
             },
             commands,
+            source_commands,
+            source_commands_sent: 0,
+            source_report,
+            released,
             errors,
             _stream: stream,
         })
@@ -200,6 +251,46 @@ impl AudioOutput {
         if self.commands.push(command).is_err() {
             tracing::warn!("engine command queue full; {command:?} dropped");
         }
+    }
+
+    /// Plays `source`, at the engine rate, from frame `from` of it, in place of any
+    /// Source playing.
+    pub fn play_source(&mut self, source: Arc<StereoBuffer>, from: FrameCount) {
+        self.send_source(SourceCommand::Play(source, from));
+    }
+
+    /// Stops the Source where it is.
+    pub fn stop_source(&mut self) {
+        self.send_source(SourceCommand::Stop);
+    }
+
+    fn send_source(&mut self, command: SourceCommand) {
+        self.drop_released();
+        if self.source_commands.push(command).is_err() {
+            tracing::warn!("engine Source queue full; command dropped");
+            return;
+        }
+        self.source_commands_sent = (self.source_commands_sent + 1) % COMMAND_COUNT_WRAP;
+    }
+
+    /// Where the Source player is, as of the last buffer the device asked for.
+    pub fn source_playback(&mut self) -> SourcePlayback {
+        self.drop_released();
+        let report = self.source_report.load(Ordering::Acquire);
+        if (report >> REPORT_COUNT_SHIFT) as u32 != self.source_commands_sent {
+            return SourcePlayback::Pending;
+        }
+        let position = FrameCount((report & (REPORT_PLAYING - 1)) as usize);
+        if report & REPORT_PLAYING == 0 {
+            SourcePlayback::Stopped(position)
+        } else {
+            SourcePlayback::Playing(position)
+        }
+    }
+
+    /// Drops the Sources the engine let go of.
+    fn drop_released(&mut self) {
+        while self.released.pop().is_ok() {}
     }
 
     /// Logs the errors the stream reported since the last call. Call it from the UI
@@ -238,6 +329,11 @@ where
 struct Renderer {
     engine: Engine,
     commands: rtrb::Consumer<PadCommand>,
+    source_commands: rtrb::Consumer<SourceCommand>,
+    /// Source commands applied, wrapping at [`COMMAND_COUNT_WRAP`].
+    source_commands_applied: u32,
+    source_report: Arc<AtomicU64>,
+    released: rtrb::Producer<Arc<StereoBuffer>>,
     channels: usize,
 }
 
@@ -258,6 +354,21 @@ impl Renderer {
                 }
             }
         }
+        while let Ok(command) = self.source_commands.pop() {
+            match command {
+                SourceCommand::Play(source, from) => {
+                    if let Some(old) = self.engine.play_source(source, from)
+                        && let Err(rtrb::PushError::Full(old)) = self.released.push(old)
+                    {
+                        // Leaked rather than freed here (ADR-0005); the queue holds
+                        // more than the UI ever leaves in it.
+                        std::mem::forget(old);
+                    }
+                }
+                SourceCommand::Stop => self.engine.stop_source(),
+            }
+            self.source_commands_applied = (self.source_commands_applied + 1) % COMMAND_COUNT_WRAP;
+        }
         let mut stereo = [[0.0_f32; 2]; RENDER_STEP_FRAMES];
         for out in data.chunks_mut(RENDER_STEP_FRAMES * self.channels) {
             let stereo = &mut stereo[..out.len() / self.channels];
@@ -274,6 +385,20 @@ impl Renderer {
                 }
             }
         }
+        self.report_source();
+    }
+
+    /// Publishes where the Source player is, for [`AudioOutput::source_playback`]: the
+    /// count of applied Source commands, whether it plays, and its position.
+    fn report_source(&self) {
+        let (playing, FrameCount(position)) = self
+            .engine
+            .source_position()
+            .unwrap_or((false, FrameCount(0)));
+        let report = (u64::from(self.source_commands_applied) << REPORT_COUNT_SHIFT)
+            | if playing { REPORT_PLAYING } else { 0 }
+            | (position as u64 & (REPORT_PLAYING - 1));
+        self.source_report.store(report, Ordering::Release);
     }
 }
 

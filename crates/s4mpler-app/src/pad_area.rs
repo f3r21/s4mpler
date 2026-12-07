@@ -1,5 +1,5 @@
-//! The Pad area of the Play View: the 16 Pads of the shown Bank, the Pad keys that play
-//! them and the arrow keys that switch Bank.
+//! The Pad area of the Play View and the Chop View: the 16 Pads of the shown Bank, the
+//! Pad keys that play them and the arrow keys that switch Bank.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -90,6 +90,12 @@ impl PadArea {
         self.selected
     }
 
+    /// Selects `pad` and shows its Bank.
+    pub(crate) fn select(&mut self, pad: PadId) {
+        self.selected = pad;
+        self.bank = pad.bank();
+    }
+
     /// The length of the Chop on `pad`, as its Pad shows it; `None` without a Chop.
     pub(crate) fn chop_length(&self, pad: PadId) -> Option<&str> {
         self.chops[&pad].length.as_deref()
@@ -145,10 +151,15 @@ impl PadArea {
         commands
     }
 
-    /// Draws the Bank, the 4 × 4 grid of the shown Bank's Pads and the key legend. A Pad
-    /// pressed with the pointer is selected and plays until the button goes up. Returns
-    /// what the engine has to do.
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui, project: &Project) -> Vec<PadCommand> {
+    /// Draws the Bank, the 4 × 4 grid of the shown Bank's Pads in `size` and the key
+    /// legend. A Pad pressed with the pointer is selected and plays until the button goes
+    /// up. Returns what the engine has to do.
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: &Project,
+        size: PadSize,
+    ) -> Vec<PadCommand> {
         let kit = active_kit(ui.ctx());
         let tokens = tokens();
         let mut commands = Vec::new();
@@ -164,7 +175,7 @@ impl PadArea {
 
         let gap = tokens.space.s2;
         let width = (ui.available_width() - gap * (GRID_COLUMNS - 1) as f32) / GRID_COLUMNS as f32;
-        let height = Pad::height(PadSize::Large);
+        let height = Pad::height(size);
         let origin = ui.cursor().min;
         let pointer_pressed = ui.input(|input| input.pointer.primary_pressed());
         let selected_before = self.selected;
@@ -185,7 +196,7 @@ impl PadArea {
                 origin + vec2(column as f32 * (width + gap), row as f32 * (height + gap)),
                 vec2(width, height),
             );
-            let response = ui.put(rect, Pad::new(&state).size(PadSize::Large));
+            let response = ui.put(rect, Pad::new(&state).size(size));
             if pointer_pressed && response.contains_pointer() {
                 self.selected = id;
                 commands.push(PadCommand::Press(engine_pad(id)));
@@ -227,7 +238,7 @@ fn pad_of(bank: Bank, index: usize) -> PadId {
 }
 
 /// The Pad position of Pad `index` (0 to 15), which picks its colour in every Bank.
-fn position(index: usize) -> PadPosition {
+pub(crate) fn position(index: usize) -> PadPosition {
     let number = u8::try_from(index + 1).expect("a Pad index is 0 to 15");
     PadPosition::new(number).expect("a Pad index is 0 to 15")
 }
@@ -253,6 +264,15 @@ pub(crate) fn pad_name(id: PadId) -> String {
     format!("{}{}", bank_name(id.bank()), id.number())
 }
 
+/// A Chop's length as Pads and the Chop Strip show it: `ms` under 1 s, then `s`.
+pub(crate) fn format_length(seconds: f64) -> String {
+    if seconds < 1.0 {
+        format!("{:.0} ms", seconds * 1000.0)
+    } else {
+        format!("{seconds:.2} s")
+    }
+}
+
 /// The label of the Pad key that plays `id` in its Bank, e.g. `Q`.
 pub(crate) fn key_label(id: PadId) -> &'static str {
     PAD_KEYS[usize::from(id.number() - 1)].1
@@ -265,12 +285,7 @@ pub(crate) fn pad_position(id: PadId) -> PadPosition {
 
 /// The Chop's length as a Pad shows it: `ms` under 1 s, then `s`.
 fn length(chop: &StereoBuffer) -> String {
-    let seconds = chop.frames().len() as f64 / f64::from(chop.sample_rate().hz());
-    if seconds < 1.0 {
-        format!("{:.0} ms", seconds * 1000.0)
-    } else {
-        format!("{seconds:.2} s")
-    }
+    format_length(chop.frames().len() as f64 / f64::from(chop.sample_rate().hz()))
 }
 
 /// The Chop's `length` and the modes that differ from the defaults, as a Pad shows

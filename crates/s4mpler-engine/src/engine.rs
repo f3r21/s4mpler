@@ -1,8 +1,12 @@
 //! The real-time engine: 64 Pads and the Voices they start.
 
+use std::sync::Arc;
 use std::time::Duration;
 
-use crate::{Filter, FilterType, PadId, PadSettings, Pads, SampleRate, TriggerMode, VoiceMode};
+use crate::{
+    Filter, FilterType, FrameCount, PadId, PadSettings, Pads, SampleRate, StereoBuffer,
+    TriggerMode, VoiceMode,
+};
 
 /// At most this many Voices sound at once.
 pub const MAX_VOICES: usize = 64;
@@ -261,7 +265,18 @@ fn hermite([before, current, next, after]: [f32; 4], fraction: f32) -> f32 {
     ((c3 * fraction + c2) * fraction + c1) * fraction + current
 }
 
-/// Plays the 64 Pads. Lives on the audio thread once built.
+/// The shown Source as the Chop View plays it, from a playhead.
+#[derive(Debug)]
+struct SourcePlayer {
+    /// The Source at the engine rate. The UI keeps its own reference, so dropping this
+    /// one never frees the audio.
+    audio: Arc<StereoBuffer>,
+    /// The next frame to play.
+    position: usize,
+    playing: bool,
+}
+
+/// Plays the 64 Pads and the shown Source. Lives on the audio thread once built.
 ///
 /// Every method but [`Engine::new`] runs on the audio thread and never allocates,
 /// frees, locks or blocks (ADR-0005).
@@ -273,6 +288,8 @@ pub struct Engine {
     voices: [Option<Voice>; MAX_VOICES],
     /// Voices started so far.
     started: u64,
+    /// The Source last played, if any.
+    source: Option<SourcePlayer>,
 }
 
 impl Engine {
@@ -295,6 +312,7 @@ impl Engine {
             pads,
             voices: [None; MAX_VOICES],
             started: 0,
+            source: None,
         })
     }
 
@@ -348,6 +366,45 @@ impl Engine {
         real_time(|| self.stop_voices(|voice, _| voice == pad));
     }
 
+    /// Plays `source`, which must be at the engine rate, from frame `from`, alongside
+    /// the Pads, until its end or [`Engine::stop_source`]. Returns the Source played
+    /// before, if any: the caller drops it, off the audio thread if it may be the last
+    /// reference (ADR-0005).
+    #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn play_source(
+        &mut self,
+        source: Arc<StereoBuffer>,
+        from: FrameCount,
+    ) -> Option<Arc<StereoBuffer>> {
+        real_time(|| {
+            let player = SourcePlayer {
+                position: from.0.min(source.frames().len()),
+                audio: source,
+                playing: true,
+            };
+            self.source.replace(player).map(|old| old.audio)
+        })
+    }
+
+    /// Stops the Source at the frame it reached.
+    #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn stop_source(&mut self) {
+        real_time(|| {
+            if let Some(player) = &mut self.source {
+                player.playing = false;
+            }
+        });
+    }
+
+    /// Whether the Source plays, and the next frame of it to play: where it stopped
+    /// when it doesn't. `None` before any Source played.
+    #[must_use]
+    pub fn source_position(&self) -> Option<(bool, FrameCount)> {
+        self.source
+            .as_ref()
+            .map(|player| (player.playing, FrameCount(player.position)))
+    }
+
     /// Gives `pad` the Pad Settings `settings`. Voices started from now on play with
     /// them, and releasing the Pad follows its new Trigger Mode and release; Voices
     /// already sounding keep the volume, pan, tune, attack, filter, reverse and loop
@@ -390,6 +447,16 @@ impl Engine {
                         fade.elapsed += 1;
                     }
                 }
+            }
+            if let Some(player) = self.source.as_mut().filter(|player| player.playing) {
+                let frames = player.audio.frames();
+                let rest = frames.get(player.position..).unwrap_or_default();
+                for (frame, &[left, right]) in out.iter_mut().zip(rest) {
+                    frame[0] += left;
+                    frame[1] += right;
+                }
+                player.position += out.len().min(rest.len());
+                player.playing = player.position < frames.len();
             }
         });
     }

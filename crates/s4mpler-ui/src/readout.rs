@@ -50,6 +50,8 @@ pub struct Readout<'a> {
     text: String,
     align: ReadoutAlign,
     muted: bool,
+    /// Text after the value in `text-4`, not part of it.
+    suffix: Option<String>,
     editable: Option<Editable<'a>>,
 }
 
@@ -62,6 +64,7 @@ impl<'a> Readout<'a> {
             text: text.into(),
             align: ReadoutAlign::Left,
             muted: false,
+            suffix: None,
             editable: None,
         }
     }
@@ -92,6 +95,16 @@ impl<'a> Readout<'a> {
     #[must_use]
     pub fn muted(self, muted: bool) -> Self {
         Self { muted, ..self }
+    }
+
+    /// The Readout with `suffix` after its text in `text-4`, as the transport time shows
+    /// the Source's length. The suffix is not part of the Readout's value.
+    #[must_use]
+    pub fn suffix(self, suffix: impl Into<String>) -> Self {
+        Self {
+            suffix: Some(suffix.into()),
+            ..self
+        }
     }
 
     /// The id of the text field the Readout of `id` edits in.
@@ -137,12 +150,22 @@ impl Widget for Readout<'_> {
             text,
             align,
             muted,
+            suffix,
             editable,
         } = self;
         let Some(Editable { value, unit, range }) = editable else {
             if ui.is_rect_visible(rect) {
                 paint_box(ui, rect, kit.display.edge, None, &kit, tokens);
-                paint_text(ui, rect, &text, align, muted, &kit, tokens);
+                paint_text(
+                    ui,
+                    rect,
+                    &text,
+                    suffix.as_deref(),
+                    align,
+                    muted,
+                    &kit,
+                    tokens,
+                );
             }
             response.widget_info(|| WidgetInfo {
                 current_text_value: Some(text.clone()),
@@ -237,7 +260,16 @@ impl Widget for Readout<'_> {
             }
         } else if ui.is_rect_visible(rect) {
             paint_box(ui, rect, kit.display.edge, None, &kit, tokens);
-            paint_text(ui, rect, &unit.format(*value), align, muted, &kit, tokens);
+            paint_text(
+                ui,
+                rect,
+                &unit.format(*value),
+                suffix.as_deref(),
+                align,
+                muted,
+                &kit,
+                tokens,
+            );
         }
 
         if changed {
@@ -283,10 +315,12 @@ fn paint_box(
     }
 }
 
+#[expect(clippy::too_many_arguments, reason = "the parts of one Readout")]
 fn paint_text(
     ui: &Ui,
     rect: Rect,
     text: &str,
+    suffix: Option<&str>,
     align: ReadoutAlign,
     muted: bool,
     kit: &Kit,
@@ -297,7 +331,11 @@ fn paint_text(
     } else {
         kit.display.ink
     };
-    let galley = ui.fonts_mut(|fonts| fonts.layout_job(tokens.text.value.job(text, color)));
+    let mut job = tokens.text.value.job(text, color);
+    if let Some(suffix) = suffix {
+        job.append(suffix, 0.0, tokens.text.value.format(kit.colors.text_4));
+    }
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
     let inner = rect.shrink2(vec2(tokens.space.s2, 0.0));
     let anchor = match align {
         ReadoutAlign::Left => Align2::LEFT_CENTER,

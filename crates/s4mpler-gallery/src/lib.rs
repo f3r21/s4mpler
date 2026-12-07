@@ -6,9 +6,10 @@ use std::sync::Arc;
 
 use eframe::egui;
 use s4mpler_ui::{
-    Choice, Fader, KeyCap, LedToggle, Pad, PadDrop, PadPosition, PadSize, PadState, PadTone,
-    Readout, SOURCE_LIST_WIDTH, Segmented, Select, SourceItem, SourceItemState, Unit, active_kit,
-    tokens,
+    Button, CHOP_STRIP_HEIGHT, Choice, ChopMark, ChopStrip, ChopStripEntry, Fader, Glyph, KeyCap,
+    LedToggle, OVERVIEW_HEIGHT, Overview, OverviewState, Pad, PadDrop, PadPosition, PadSize,
+    PadState, PadTone, Readout, SOURCE_LIST_WIDTH, Segmented, Select, SourceItem, SourceItemState,
+    Unit, Waveform, ZOOM_HEIGHT, Zoom, ZoomState, active_kit, tokens,
 };
 
 /// Room a Pad or KeyCap story is drawn in: one compact Pad of the Chop View's 4 × 4 grid,
@@ -21,6 +22,11 @@ pub const LARGE_STORY_SIZE: egui::Vec2 = egui::vec2(206.0, 150.0);
 /// gallery canvas, not a design value.
 pub const CHOICE_STORY_SIZE: egui::Vec2 = egui::vec2(320.0, 160.0);
 
+/// Room a Button story is drawn in. A gallery canvas, not a design value.
+pub const BUTTON_STORY_SIZE: egui::Vec2 = egui::vec2(200.0, 58.0);
+/// Width of the waveform view stories: about the Chop View's. A gallery canvas, not a
+/// design value.
+const WAVE_STORY_WIDTH: f32 = 640.0;
 /// Room a Fader story is drawn in: about the width of the Play View's Pad Settings
 /// panel, one row high, plus padding. A gallery canvas, not a design value.
 pub const FADER_STORY_SIZE: egui::Vec2 = egui::vec2(560.0, 60.0);
@@ -68,6 +74,14 @@ pub enum StoryInput {
     },
     /// A row of the Sources list.
     SourceItem(SourceItemState),
+    /// A Button.
+    Button(ButtonStory),
+    /// An Overview of the story Source.
+    Overview(OverviewState),
+    /// A Zoom on the story Source.
+    Zoom(ZoomState),
+    /// A Chop Strip of the story Source's Chops.
+    ChopStrip(Vec<ChopStripEntry>),
     /// A Fader for one of the Pad Settings.
     Fader {
         /// Which Pad Setting the Fader sets, which gives its name, unit and range.
@@ -96,6 +110,193 @@ pub enum StoryInput {
         /// The toggle has keyboard focus.
         focused: bool,
     },
+}
+
+/// The inputs of a Button story.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ButtonStory {
+    /// The label, also the accessible name.
+    pub label: String,
+    /// Shows only the glyph.
+    pub icon_only: bool,
+    /// The glyph at the left.
+    pub glyph: Option<Glyph>,
+    /// The shortcut's KeyCap.
+    pub shortcut: Option<String>,
+    /// Latched (on).
+    pub latched: bool,
+    /// A destructive command.
+    pub danger: bool,
+    /// Can be clicked.
+    pub enabled: bool,
+    /// What it controls is happening now.
+    pub live: bool,
+}
+
+impl ButtonStory {
+    fn labelled(label: &str) -> Self {
+        Self {
+            label: label.to_owned(),
+            icon_only: false,
+            glyph: None,
+            shortcut: None,
+            latched: false,
+            danger: false,
+            enabled: true,
+            live: false,
+        }
+    }
+
+    fn button(&self) -> Button<'_> {
+        let mut button = match (self.icon_only, self.glyph) {
+            (true, Some(glyph)) => Button::icon(&self.label, glyph),
+            (_, Some(glyph)) => Button::new(&self.label).glyph(glyph),
+            (_, None) => Button::new(&self.label),
+        };
+        if let Some(key) = &self.shortcut {
+            button = button.shortcut(key);
+        }
+        if self.danger {
+            button = button.danger();
+        }
+        button
+            .latched(self.latched)
+            .enabled(self.enabled)
+            .live(self.live)
+    }
+}
+
+/// The made-up Source of the waveform stories: 4 s at 48 kHz of a decaying, beating tone
+/// struck every second, computed per column rather than from samples.
+struct StorySource;
+
+/// The story Source's frames per second.
+const STORY_RATE: u32 = 48_000;
+
+impl Waveform for StorySource {
+    fn length(&self) -> u64 {
+        4 * u64::from(STORY_RATE)
+    }
+
+    fn peaks(&self, start: f64, end: f64, columns: &mut [[f32; 2]]) {
+        let per_column = (end - start) / columns.len().max(1) as f64;
+        for (index, column) in columns.iter_mut().enumerate() {
+            let seconds = (start + per_column * (index as f64 + 0.5)) / f64::from(STORY_RATE);
+            let since_hit = seconds.fract() as f32;
+            let beat = 0.4 + 0.6 * (seconds as f32 * 23.0).sin().abs();
+            let level = 0.9 * (-3.0 * since_hit).exp() * beat;
+            *column = [-level, level * 0.9];
+        }
+    }
+}
+
+/// A Chop of the story Source from `start` to `end` seconds, on Pad A`number`.
+fn story_chop(number: u8, start: f64, end: f64, selected: bool) -> ChopMark {
+    let frames = |seconds: f64| (seconds * f64::from(STORY_RATE)) as u64;
+    ChopMark {
+        pad: format!("A{number}"),
+        position: PadPosition::new(number).expect("story Pads are positions 1 to 16"),
+        start: frames(start),
+        end: frames(end),
+        selected,
+    }
+}
+
+/// The story Source's Chops: A1, A2 overlapping A1, the selected A4, and A5.
+fn story_chops() -> Vec<ChopMark> {
+    vec![
+        story_chop(1, 0.0, 0.9, false),
+        story_chop(2, 0.6, 1.4, false),
+        story_chop(4, 1.6, 2.2, true),
+        story_chop(5, 3.0, 3.9, false),
+    ]
+}
+
+/// The Chop Strip entries of the story Source's Chops, with the playhead at `playhead`
+/// seconds.
+fn strip_entries(playhead: Option<f64>) -> Vec<ChopStripEntry> {
+    story_chops()
+        .into_iter()
+        .map(|chop| ChopStripEntry {
+            length: format!(
+                "{:.0} ms",
+                (chop.end - chop.start) as f64 * 1000.0 / f64::from(STORY_RATE)
+            ),
+            playhead: playhead.map(|seconds| (seconds * f64::from(STORY_RATE)) as u64),
+            chop,
+        })
+        .collect()
+}
+
+/// The Zoom on the selected story Chop, with a Chop-length of margin on each side.
+fn story_zoom(selected: bool) -> ZoomState {
+    let chops: Vec<ChopMark> = story_chops()
+        .into_iter()
+        .map(|chop| ChopMark {
+            selected: selected && chop.selected,
+            ..chop
+        })
+        .collect();
+    let rate = u64::from(STORY_RATE);
+    ZoomState {
+        start: rate,
+        end: rate * 28 / 10,
+        sample_rate: STORY_RATE,
+        chops,
+        playhead: Some(rate * 19 / 10),
+    }
+}
+
+/// One story per Button state of `design/components/Button.md` that shows without a
+/// pointer or focus: rest, latched, danger, disabled, and the transport's glyph with its
+/// key, at rest and playing.
+fn button_stories() -> Vec<Story> {
+    let story = |name, input| Story {
+        name,
+        component: "Button",
+        input: StoryInput::Button(input),
+    };
+    let transport = ButtonStory {
+        icon_only: true,
+        glyph: Some(Glyph::Play),
+        shortcut: Some("Space".to_owned()),
+        ..ButtonStory::labelled("Play")
+    };
+    vec![
+        story("button", ButtonStory::labelled("TAP CHOP")),
+        story(
+            "button_latched",
+            ButtonStory {
+                latched: true,
+                ..ButtonStory::labelled("SNAP")
+            },
+        ),
+        story(
+            "button_danger",
+            ButtonStory {
+                danger: true,
+                ..ButtonStory::labelled("DELETE CHOP")
+            },
+        ),
+        story(
+            "button_disabled",
+            ButtonStory {
+                enabled: false,
+                shortcut: Some("Return".to_owned()),
+                ..ButtonStory::labelled("MAKE CHOP")
+            },
+        ),
+        story("button_glyph", transport.clone()),
+        story(
+            "button_glyph_live",
+            ButtonStory {
+                label: "Stop".to_owned(),
+                glyph: Some(Glyph::Stop),
+                live: true,
+                ..transport
+            },
+        ),
+    ]
 }
 
 /// The Pad Settings the Fader stories show, as the Play View's Pad Settings panel sets
@@ -165,6 +366,15 @@ pub fn stories() -> Vec<Story> {
             PadState::empty("B5", "Q", position(5)),
         ),
         ("pad_filled", "pad_large_filled", filled("A5", "Q", 5)),
+        // Every mode at once: more text than the Pad is wide, which ends in "…".
+        (
+            "pad_modes",
+            "pad_large_modes",
+            PadState {
+                chop: Some("500 ms Gate · Poly · Loop · Rev · Choke 1".to_owned()),
+                ..filled("A8", "R", 8)
+            },
+        ),
         (
             "pad_selected",
             "pad_large_selected",
@@ -288,6 +498,44 @@ pub fn stories() -> Vec<Story> {
             led_toggle("led_toggle_disabled", "SYNC TO BPM", false, false, false),
             led_toggle("led_toggle_focused", "REVERSE", false, true, true),
         ])
+        .chain(button_stories())
+        .chain([
+            Story {
+                name: "overview",
+                component: "Overview",
+                input: StoryInput::Overview(OverviewState {
+                    length: StorySource.length(),
+                    chops: story_chops(),
+                    zoom: Some([u64::from(STORY_RATE), u64::from(STORY_RATE) * 28 / 10]),
+                    playhead: Some(u64::from(STORY_RATE) * 19 / 10),
+                }),
+            },
+            Story {
+                name: "zoom",
+                component: "Zoom",
+                input: StoryInput::Zoom(story_zoom(true)),
+            },
+            Story {
+                name: "zoom_no_selection",
+                component: "Zoom",
+                input: StoryInput::Zoom(story_zoom(false)),
+            },
+            Story {
+                name: "chop_strip",
+                component: "ChopStrip",
+                input: StoryInput::ChopStrip(strip_entries(None)),
+            },
+            Story {
+                name: "chop_strip_playing",
+                component: "ChopStrip",
+                input: StoryInput::ChopStrip(strip_entries(Some(1.9))),
+            },
+            Story {
+                name: "chop_strip_empty",
+                component: "ChopStrip",
+                input: StoryInput::ChopStrip(Vec::new()),
+            },
+        ])
         .collect()
 }
 
@@ -392,6 +640,10 @@ impl Story {
             StoryInput::Pad(_, PadSize::Compact) | StoryInput::KeyCap(_) => STORY_SIZE,
             StoryInput::Segmented { .. } | StoryInput::Select { .. } => CHOICE_STORY_SIZE,
             StoryInput::SourceItem(_) => SOURCE_ITEM_STORY_SIZE,
+            StoryInput::Button(_) => BUTTON_STORY_SIZE,
+            StoryInput::Overview(_) => egui::vec2(WAVE_STORY_WIDTH, OVERVIEW_HEIGHT + 32.0),
+            StoryInput::Zoom(_) => egui::vec2(WAVE_STORY_WIDTH, ZOOM_HEIGHT + 52.0),
+            StoryInput::ChopStrip(_) => egui::vec2(WAVE_STORY_WIDTH, CHOP_STRIP_HEIGHT + 32.0),
             StoryInput::Fader { .. } => FADER_STORY_SIZE,
             StoryInput::Readout { .. } | StoryInput::LedToggle { .. } => CONTROL_STORY_SIZE,
         }
@@ -428,6 +680,18 @@ impl Story {
                 }
                 StoryInput::SourceItem(state) => {
                     ui.add(SourceItem::new(state));
+                }
+                StoryInput::Button(story) => {
+                    ui.add(story.button());
+                }
+                StoryInput::Overview(state) => {
+                    Overview::new(state, Some(&StorySource)).show(ui);
+                }
+                StoryInput::Zoom(state) => {
+                    Zoom::new(state, Some(&StorySource)).show(ui);
+                }
+                StoryInput::ChopStrip(entries) => {
+                    ChopStrip::new(entries, Some(&StorySource), "No Chops of this Source").show(ui);
                 }
                 StoryInput::Fader {
                     setting,
@@ -489,6 +753,34 @@ impl Story {
                 ui.checkbox(&mut state.shown, "Shown");
                 ui.checkbox(&mut state.missing, "Missing");
             }
+            StoryInput::Button(story) => {
+                ui.label("Label");
+                ui.text_edit_singleline(&mut story.label);
+                ui.checkbox(&mut story.icon_only, "Glyph only");
+                ui.horizontal(|ui| {
+                    ui.radio_value(&mut story.glyph, None, "No glyph");
+                    ui.radio_value(&mut story.glyph, Some(Glyph::Play), "Play");
+                    ui.radio_value(&mut story.glyph, Some(Glyph::Stop), "Stop");
+                });
+                ui.checkbox(&mut story.latched, "Latched");
+                ui.checkbox(&mut story.danger, "Danger");
+                ui.checkbox(&mut story.enabled, "Enabled");
+                ui.checkbox(&mut story.live, "Live");
+            }
+            StoryInput::Overview(state) => {
+                edit_chops(ui, &mut state.chops);
+                edit_playhead(ui, &mut state.playhead);
+            }
+            StoryInput::Zoom(state) => {
+                edit_chops(ui, &mut state.chops);
+                edit_playhead(ui, &mut state.playhead);
+            }
+            StoryInput::ChopStrip(entries) => {
+                for entry in entries {
+                    let label = format!("{} selected", entry.chop.pad);
+                    ui.checkbox(&mut entry.chop.selected, label);
+                }
+            }
             StoryInput::Fader {
                 setting,
                 value,
@@ -531,6 +823,19 @@ impl Story {
             }
         }
     }
+}
+
+fn edit_chops(ui: &mut egui::Ui, chops: &mut [ChopMark]) {
+    for chop in chops {
+        let label = format!("{} selected", chop.pad);
+        ui.checkbox(&mut chop.selected, label);
+    }
+}
+
+fn edit_playhead(ui: &mut egui::Ui, playhead: &mut Option<u64>) {
+    let mut frame = playhead.unwrap_or(0);
+    ui.add(egui::Slider::new(&mut frame, 0..=StorySource.length()).text("Playhead"));
+    *playhead = Some(frame);
 }
 
 fn edit_choices(ui: &mut egui::Ui, choices: &mut [Choice<String>], value: &mut String) {

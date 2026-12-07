@@ -1,7 +1,10 @@
 //! Media for s4mpler: decoding Source files through Symphonia, the converted copy at the
-//! engine rate through rubato, and the content hash a Project keeps for each Source.
+//! engine rate through rubato, the content hash a Project keeps for each Source, and
+//! the peak pyramid every waveform view draws from.
 //!
 //! No UI and no Project types live here (see `docs/specs/v1-overview.md`).
+
+mod peaks;
 
 use std::time::Duration;
 
@@ -15,6 +18,8 @@ use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
+
+pub use peaks::{BUCKET_FRAMES, PeakPyramid, PendingPeaks};
 
 /// The longest Source s4mpler takes (`docs/specs/v1-overview.md`, Limits).
 pub const MAX_SOURCE_DURATION: Duration = Duration::from_secs(15 * 60);
@@ -128,6 +133,16 @@ impl SourceAudio {
             channels,
             samples,
         })
+    }
+
+    /// Stereo audio already decoded: `frames` at `sample_rate`.
+    #[must_use]
+    pub fn from_stereo(audio: &StereoBuffer) -> Self {
+        Self {
+            sample_rate: audio.sample_rate().hz(),
+            channels: 2,
+            samples: audio.frames().as_flattened().to_vec(),
+        }
     }
 
     /// Frames per second of the file.
