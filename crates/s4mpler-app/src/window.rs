@@ -1,0 +1,239 @@
+//! The main window, frame by frame: the menu and key commands, the layout of the two
+//! views, and what their input does.
+
+use eframe::egui;
+use s4mpler_ui::PadSize;
+
+use crate::chop_view::{self, ChopViewState, ShownSource, SourceWaveform};
+use crate::menu::MenuCommand;
+use crate::{App, Transport, View};
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.audio.log_errors();
+        self.audio.drop_released();
+        self.convert_sources_to(self.audio.sample_rate());
+        for loaded in self.loaded.values_mut() {
+            loaded.collect_peaks();
+        }
+        // A text field takes every key, its own undo included; a focused control takes
+        // the arrows.
+        let typing = ui.ctx().text_edit_focused();
+        let control_focused = ui.ctx().memory(|memory| memory.focused().is_some());
+        let mut menu_commands: Vec<MenuCommand> = self.menu_commands.pending().collect();
+        menu_commands.extend(ui.input_mut(key_commands));
+        if !typing {
+            menu_commands.extend(ui.input_mut(undo_keys));
+        }
+        for command in menu_commands {
+            match command {
+                MenuCommand::OpenSettings => self.open_settings(),
+                MenuCommand::Import => {
+                    let picked = (self.pick_sources)();
+                    self.import(&picked);
+                }
+                MenuCommand::New => self.new_project(),
+                MenuCommand::Open => self.open_project(),
+                MenuCommand::Save => self.save_project(),
+                MenuCommand::SaveAs => self.save_project_as(),
+                MenuCommand::Undo => self.undo_or_redo(false),
+                MenuCommand::Redo => self.undo_or_redo(true),
+            }
+        }
+        let dropped = ui.input(|input| {
+            input
+                .raw
+                .dropped_files
+                .iter()
+                .map(|file| file.path().to_owned())
+                .collect::<Vec<_>>()
+        });
+        self.import(&dropped);
+        self.keep_recovery_copy(ui.ctx());
+
+        if !typing && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Tab))
+        {
+            // Tab switches the view rather than moving keyboard focus.
+            ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+            self.view = match self.view {
+                View::Chop => View::Play,
+                View::Play => View::Chop,
+            };
+        }
+        if self.view == View::Chop
+            && !typing
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Space))
+        {
+            self.toggle_source();
+        }
+        if self.view == View::Chop
+            && !typing
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+        {
+            self.make_chop();
+        }
+        self.follow_playback(&ctx);
+        // After following playback, so the tap lands where the Source has played to.
+        if self.view == View::Chop
+            && !typing
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::T))
+        {
+            self.tap();
+        }
+
+        let mut commands = if typing {
+            Vec::new()
+        } else {
+            ui.input(|input| self.pad_area.handle_keys(input, !control_focused))
+        };
+        let kit = s4mpler_ui::active_kit(ui.ctx());
+        let tokens = s4mpler_ui::tokens();
+        let panel = egui::Frame::new()
+            .fill(kit.colors.panel)
+            .inner_margin(tokens.space.s4);
+        egui::Panel::top("toolbar")
+            .resizable(false)
+            .frame(panel)
+            .show(ui, |ui| self.toolbar(ui));
+        if self.view == View::Chop {
+            egui::Panel::left("sources")
+                .resizable(false)
+                .exact_size(s4mpler_ui::SOURCE_LIST_WIDTH)
+                .frame(panel)
+                .show(ui, |ui| self.source_list(ui));
+        }
+        let frame = egui::Frame::new()
+            .fill(kit.colors.ground)
+            .inner_margin(tokens.space.s4);
+        let mut moved = None;
+        egui::CentralPanel::default()
+            .frame(frame)
+            .show(ui, |ui| match self.view {
+                View::Play => {
+                    // The Pad area on the left half, the Pad Settings of the selected Pad
+                    // on the right.
+                    let width = (ui.available_width() - tokens.space.s6) / 2.0;
+                    let column = egui::Layout::top_down(egui::Align::LEFT);
+                    ui.horizontal_top(|ui| {
+                        let size = egui::vec2(width, ui.available_height());
+                        ui.allocate_ui_with_layout(size, column, |ui| {
+                            ui.set_width(width);
+                            let pads =
+                                self.pad_area
+                                    .show(ui, self.project.project(), PadSize::Large);
+                            commands.extend(pads.commands);
+                            moved = pads.moved;
+                        });
+                        ui.add_space(tokens.space.s6 - ui.spacing().item_spacing.x);
+                        ui.allocate_ui_with_layout(size, column, |ui| {
+                            ui.set_width(width);
+                            self.pad_settings(ui);
+                        });
+                    });
+                }
+                View::Chop => {
+                    let zoom_view = self.zoom_view();
+                    let shown = self.shown_source.and_then(|id| {
+                        let source = self.project.project().source(id)?;
+                        let waveform = self.loaded.get(&id).and_then(|loaded| {
+                            Some(SourceWaveform {
+                                audio: &loaded.audio,
+                                peaks: loaded.peaks.as_ref()?,
+                            })
+                        });
+                        Some(ShownSource { source, waveform })
+                    });
+                    let state = ChopViewState {
+                        project: self.project.project(),
+                        shown,
+                        playhead: self.playhead,
+                        playing: self.transport == Transport::Playing,
+                        range: self.range,
+                        zoom: zoom_view.unwrap_or_default(),
+                        dragged: self.dragged_chop,
+                    };
+                    let input = chop_view::show(ui, &state, &mut self.pad_area);
+                    commands.extend(input.commands);
+                    moved = input.moved;
+                    if let Some(pad) = input.delete_chop {
+                        self.delete_chop(pad);
+                        ui.ctx().request_repaint();
+                    }
+                    if let Some(pad) = input.select {
+                        self.pad_area.select(pad);
+                        ui.ctx().request_repaint();
+                    }
+                    if let Some(range) = input.range {
+                        self.range = Some(range);
+                        ui.ctx().request_repaint();
+                    }
+                    if input.make_chop {
+                        self.make_chop();
+                        ui.ctx().request_repaint();
+                    }
+                    if let (Some(view), Some((on, _))) = (input.zoom, self.zoom) {
+                        self.zoom = Some((on, view));
+                        ui.ctx().request_repaint();
+                    }
+                    if let Some(drag) = input.edge {
+                        self.drag_edge(drag);
+                        ui.ctx().request_repaint();
+                    }
+                    if let Some(playhead) = input.playhead {
+                        self.playhead = playhead;
+                        if self.transport == Transport::Playing {
+                            self.play_source();
+                        }
+                        ui.ctx().request_repaint();
+                    }
+                }
+            });
+        for command in commands {
+            self.audio.send(command);
+        }
+        if let Some((from, to)) = moved {
+            self.move_pad(from, to);
+            ui.ctx().request_repaint();
+        }
+        self.show_settings(ui.ctx());
+    }
+}
+
+/// The menu commands whose shortcuts were pressed in the window this frame. The menu
+/// bar takes them first in the real app; this lets the app answer them without it, as
+/// in tests. ⇧⌘S is matched before ⌘S, which would also match it.
+fn key_commands(input: &mut egui::InputState) -> Vec<MenuCommand> {
+    let command = egui::Modifiers::COMMAND;
+    [
+        (command, egui::Key::Comma, MenuCommand::OpenSettings),
+        (
+            command | egui::Modifiers::SHIFT,
+            egui::Key::S,
+            MenuCommand::SaveAs,
+        ),
+        (command, egui::Key::S, MenuCommand::Save),
+        (command, egui::Key::N, MenuCommand::New),
+        (command, egui::Key::O, MenuCommand::Open),
+        (command, egui::Key::I, MenuCommand::Import),
+    ]
+    .into_iter()
+    .filter(|&(modifiers, key, _)| input.consume_key(modifiers, key))
+    .map(|(_, _, command)| command)
+    .collect()
+}
+
+/// The undo and redo commands of the keys pressed this frame, taken out of `input`: the
+/// native menu's accelerators take them in the app, egui gets them in tests.
+fn undo_keys(input: &mut egui::InputState) -> Vec<MenuCommand> {
+    let command = egui::Modifiers::COMMAND;
+    // ⇧⌘Z first: matching ignores an extra ⇧.
+    [
+        (command | egui::Modifiers::SHIFT, MenuCommand::Redo),
+        (command, MenuCommand::Undo),
+    ]
+    .into_iter()
+    .filter(|&(modifiers, _)| input.consume_key(modifiers, egui::Key::Z))
+    .map(|(_, command)| command)
+    .collect()
+}

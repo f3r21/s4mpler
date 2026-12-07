@@ -10,7 +10,7 @@ use s4mpler_project::{Bank, PadId, PadSettings, Project, TriggerMode, VoiceMode}
 use s4mpler_ui::{KeyCap, Pad, PadDrop, PadPosition, PadSize, PadState, active_kit, tokens};
 
 use crate::audio::PadCommand;
-use crate::engine_pad;
+use crate::engine_mapping::engine_pad;
 
 /// The Pad keys in Pad order, matched by physical position, with the US QWERTY label
 /// their KeyCaps show.
