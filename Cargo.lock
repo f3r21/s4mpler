@@ -2982,6 +2982,8 @@ dependencies = [
  "s4mpler-media",
  "s4mpler-project",
  "s4mpler-ui",
+ "serde",
+ "serde_json",
  "tempfile",
  "tracing",
 ]

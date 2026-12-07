@@ -2,7 +2,7 @@
 
 One of the 16 playable positions of a Bank, showing its name, key, colour and Chop.
 
-**Anatomy.** `raised` box, 1 px `line` border, `radius-1`. Top row: Pad name (A1–D16) in its Pad colour and its `KeyCap`. A 3 px bar in the Pad colour when it holds a Chop. Bottom: the Chop length and active modes in `value` style. The Play View size (118 px tall) adds the Chop's waveform in the Pad colour.
+**Anatomy.** `raised` box, 1 px `line` border, `radius-1`. Top row: Pad name (A1–D16) in its Pad colour and its `KeyCap`. A 3 px bar in the Pad colour when it holds a Chop. Bottom: the Chop length and active modes in `value` style. The Play View size (118 px tall) adds the Chop's waveform in the Pad colour: a 40 px Display well under the top row, in place of the bar, with the Chop length and modes under it; an empty large Pad keeps the bar just above "Empty". The bar and the waveform use the bright tone on the selected Pad and the `-dim` tone otherwise (M1-AC-28); the name keeps the bright tone, since the `-dim` tones are below 4.5:1 for text.
 
 **States.** Empty (name `text-4`, bar `line`, "Empty"); filled; selected (2 px `text` border); sounding (`signal` LED at the top right, for as long as any Voice of it sounds); drop target while dragging another Pad (2 px dashed `text-3`, with what will happen: "Drop: move" or "Drop: swap"); Source missing (name, bar and text in `danger`).
 
