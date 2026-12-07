@@ -186,7 +186,8 @@ impl PadPosition {
     }
 }
 
-/// Which tone of a Pad's colour: bright for selected Chops and filled Pads, dim for others.
+/// Which tone of a Pad's colour: bright for the selected Pad and Chop, dim for the others
+/// (M1-AC-28).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PadTone {
     /// The `pad-NN` tone.

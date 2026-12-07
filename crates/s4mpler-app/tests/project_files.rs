@@ -232,6 +232,15 @@ fn m1_ac_23_a_project_opened_saved_as_and_reopened_is_equal() {
         &reopened,
         "break.wav, 0:00.100 · 44.1 kHz · mono · 1 Chop"
     ));
+    // 4 210 frames at 44.1 kHz, and 8 620: the Pads play the reopened Chops.
+    assert!(label_exists(
+        &reopened,
+        "Pad A1, key 1, Chop 95 ms Gate · Poly"
+    ));
+    assert!(label_exists(
+        &reopened,
+        "Pad A2, key 2, Chop 195 ms Rev · Choke 1"
+    ));
 }
 
 #[test]

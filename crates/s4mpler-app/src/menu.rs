@@ -10,6 +10,8 @@ use crate::APP_NAME;
 
 /// The id of File > Import….
 const IMPORT: &str = "import";
+/// The id of s4mpler > Settings….
+const SETTINGS: &str = "settings";
 /// The ids of File > New, Open…, Save and Save As….
 const NEW: &str = "new";
 const OPEN: &str = "open";
@@ -21,6 +23,8 @@ const SAVE_AS: &str = "save-as";
 pub enum MenuCommand {
     /// Import Sources from files the user picks (⌘I).
     Import,
+    /// Open the Settings window (⌘,).
+    OpenSettings,
     /// Start a new, empty Project (⌘N).
     New,
     /// Open a Project folder the user picks (⌘O).
@@ -36,6 +40,7 @@ impl MenuCommand {
     fn from_id(id: &str) -> Option<Self> {
         match id {
             IMPORT => Some(Self::Import),
+            SETTINGS => Some(Self::OpenSettings),
             NEW => Some(Self::New),
             OPEN => Some(Self::Open),
             SAVE => Some(Self::Save),
@@ -57,6 +62,13 @@ pub fn install_menu_bar() -> anyhow::Result<Menu> {
         true,
         &[
             &PredefinedMenuItem::about(None, None),
+            &PredefinedMenuItem::separator(),
+            &MenuItem::with_id(
+                SETTINGS,
+                "Settings…",
+                true,
+                Some(Accelerator::new(Modifiers::META, Code::Comma)),
+            ),
             &PredefinedMenuItem::separator(),
             &PredefinedMenuItem::services(None),
             &PredefinedMenuItem::separator(),
