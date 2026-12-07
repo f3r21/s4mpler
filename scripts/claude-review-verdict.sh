@@ -6,7 +6,13 @@
 # empty if Claude Code did not run); its `structured_output` holds the findings.
 # Exit 0: pass (no blocking finding, or the API credit is exhausted);
 # exit 1: blocking findings; exit 2: the review did not run.
+# In GitHub Actions it also sets the step output `outcome`: ok, blocking,
+# credit_error or failed.
 set -euo pipefail
+
+outcome() {
+  if [ -n "${GITHUB_OUTPUT:-}" ]; then echo "outcome=$1" >>"$GITHUB_OUTPUT"; fi
+}
 
 result="${1:?usage: $0 <result-file> <body-file>}"
 body="${2:?usage: $0 <result-file> <body-file>}"
@@ -34,9 +40,11 @@ if [ -n "$output" ]; then
   ' <<<"$output" >"$body"
   blocking="$(jq '[.findings[] | select(.blocking)] | length' <<<"$output")"
   if [ "$blocking" -gt 0 ]; then
+    outcome blocking
     echo "::error::The Claude review reported $blocking blocking finding(s)."
     exit 1
   fi
+  outcome ok
   echo "The Claude review reported no blocking finding."
   exit 0
 fi
@@ -49,10 +57,12 @@ if [ -s "$result" ] && jq -e '
   ' "$result" >/dev/null 2>&1; then
   notice="The Claude review was skipped: the monthly API credit is exhausted. The check passes so that merging is not blocked."
   printf '## Claude review\n\n%s\n' "$notice" >"$body"
+  outcome credit_error
   echo "::notice::$notice"
   exit 0
 fi
 
 printf '## Claude review\n\nThe Claude review could not run; see the `claude-review` workflow log.\n' >"$body"
+outcome failed
 echo "::error::The Claude review could not run."
 exit 2

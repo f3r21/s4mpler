@@ -32,7 +32,7 @@ Keep one source of truth per thing: instructions only in `AGENTS.md` (no `CLAUDE
 
 - Pull requests are reviewed by Claude in CI (`claude-review`, ADR-0011, ticket M0-08) with the `code-review` skill.
 - It authenticates through workload identity federation: GitHub's OIDC token is exchanged for short-lived access through a service account of the Claude Console organization linked to the Max plan, and the federation rule accepts only this repository's pull-request workflows. The rule matches on token claims (`repository_owner_id`, `repository`, `event_name` = `pull_request`, `actor_id`), not on `sub`: this repository was created after 2026-07-15, so GitHub issues immutable subjects (`repo:f3r21@31838677/s4mpler@1486894349:…`) and a name-only subject pattern would never match. GitHub also withholds OIDC tokens from `pull_request` runs of forks. No API key exists to leak. That plan's monthly API credit covers the Claude API, the Agent SDK and `claude -p`, but not interactive Claude Code; interactive sessions on the Mac keep using the plan's own limits.
-- Auto-reload stays off in the Console, so CI can never spend beyond the monthly credit; when it runs out, the check passes with a notice until the credit renews.
+- Auto-reload stays off in the Console, so CI can never spend beyond the monthly credit; when it runs out, the check passes with a notice until the credit renews. So that this is not missed, the workflow keeps one open `ready-for-human` issue, "claude-review is not running: credit error", commenting on it at every further credit error and closing it at the next review that runs.
 
 ## Known limits
 

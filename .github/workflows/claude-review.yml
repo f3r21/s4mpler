@@ -33,6 +33,9 @@ jobs:
       github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      # ok, blocking, credit_error or failed, from the verdict script.
+      outcome: ${{ steps.verdict.outputs.outcome }}
     permissions:
       contents: read
       issues: read
@@ -95,6 +98,7 @@ jobs:
             >"$RUNNER_TEMP/claude-review.json"
 
       - name: Post the review and set the check
+        id: verdict
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -103,3 +107,54 @@ jobs:
           scripts/claude-review-verdict.sh "$RUNNER_TEMP/claude-review.json" "$RUNNER_TEMP/claude-review.md" || status=$?
           gh pr review "$PR_NUMBER" --comment --body-file "$RUNNER_TEMP/claude-review.md"
           exit "$status"
+
+  # A credit error passes the check, so it would go unnoticed: keep one open
+  # `ready-for-human` issue about it while it lasts, and close it when a review runs
+  # again. A job of its own, so only this part can write issues.
+  credit-issue:
+    needs: claude-review
+    if: >-
+      always() &&
+      !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["ok", "blocking", "credit_error"]'), needs.claude-review.outputs.outcome)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    concurrency:
+      group: claude-review-credit-issue
+      cancel-in-progress: false
+    steps:
+      - name: Open, comment on or close the credit-error issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OUTCOME: ${{ needs.claude-review.outputs.outcome }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: "claude-review is not running: credit error"
+          LABEL: ready-for-human
+        run: |
+          number="$(gh issue list --state open --label "$LABEL" --limit 100 --json number,title \
+            | jq -r --arg title "$TITLE" 'map(select(.title == $title)) | first | .number // empty')"
+          if [[ "$OUTCOME" == credit_error ]]; then
+            if [[ -n "$number" ]]; then
+              gh issue comment "$number" --body "The Claude review of #$PR_NUMBER was skipped again: the API refused with \"credit balance is too low\". Run: $RUN_URL"
+              exit 0
+            fi
+            if [[ -z "$(gh label list --limit 200 --json name --jq ".[].name | select(. == \"$LABEL\")")" ]]; then
+              gh label create "$LABEL" --description "Needs the maintainer"
+            fi
+            gh issue create --title "$TITLE" --label "$LABEL" --body "$(cat <<EOF
+          The \`claude-review\` check of #$PR_NUMBER passed without a review: the Claude API refused with "credit balance is too low" (M0-AC-19, ADR-0011). Until this is fixed, no pull request gets the independent Claude review.
+
+          - Run: $RUN_URL
+          - Check the API credit balance of the linked Claude Console organization: https://console.anthropic.com/settings/billing
+
+          Every further credit error comments here; the next review that runs closes this issue.
+          EOF
+          )"
+          elif [[ -n "$number" ]]; then
+            gh issue close "$number" --comment "The Claude review ran again on #$PR_NUMBER: $RUN_URL"
+          fi
