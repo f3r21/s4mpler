@@ -24,9 +24,9 @@ pub struct AudioOutput {
 }
 
 impl AudioOutput {
-    /// Starts the engine, playing `pad`, on `host`'s default output device, at a
+    /// Starts the engine, its Pad holding the Chop `chop`, on `host`'s default output device, at a
     /// configuration the device supports (see [`stream_config`]).
-    pub fn open(host: &cpal::Host, pad: StereoBuffer) -> anyhow::Result<Self> {
+    pub fn open(host: &cpal::Host, chop: StereoBuffer) -> anyhow::Result<Self> {
         let device = host
             .default_output_device()
             .context("there is no output device")?;
@@ -36,9 +36,9 @@ impl AudioOutput {
             config.sample_rate, config.buffer_size
         );
         tracing::info!("opening {described}");
-        // The Pad's audio is converted to the device's rate here, off the audio thread.
+        // The Chop is converted to the device's rate here, off the audio thread.
         let sample_rate = SampleRate::from_hz(config.sample_rate);
-        let mut engine = Engine::new(sample_rate, pad.converted_to(sample_rate))?;
+        let mut engine = Engine::new(sample_rate, chop.converted_to(sample_rate))?;
         let (commands, mut queue) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
 
         // Runs on the audio thread: no allocation, lock, I/O or logging (ADR-0005).

@@ -5,9 +5,9 @@ use crate::{SampleRate, StereoBuffer};
 /// Why an [`Engine`] can't be built.
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
-    /// The Pad's audio is at another rate than the engine; resampling comes with import (M1).
-    #[error("the Pad's audio is at {pad} Hz but the engine runs at {engine} Hz")]
-    SampleRateMismatch { pad: u32, engine: u32 },
+    /// The Chop's audio is at another rate than the engine; resampling comes with import (M1).
+    #[error("the Chop's audio is at {chop} Hz but the engine runs at {engine} Hz")]
+    SampleRateMismatch { chop: u32, engine: u32 },
 }
 
 /// Plays one Pad. Lives on the audio thread once built.
@@ -16,21 +16,22 @@ pub enum EngineError {
 /// (ADR-0005).
 #[derive(Debug)]
 pub struct Engine {
-    pad: StereoBuffer,
-    /// Position of the sounding Voice in the Pad's audio, if one sounds.
+    /// The audio of the Chop the Pad holds.
+    chop: StereoBuffer,
+    /// Position of the sounding Voice in the Chop, if one sounds.
     voice: Option<usize>,
 }
 
 impl Engine {
-    /// An engine running at `sample_rate` whose Pad plays `pad`.
-    pub fn new(sample_rate: SampleRate, pad: StereoBuffer) -> Result<Self, EngineError> {
-        if pad.sample_rate() != sample_rate {
+    /// An engine running at `sample_rate` whose Pad holds the Chop `chop`.
+    pub fn new(sample_rate: SampleRate, chop: StereoBuffer) -> Result<Self, EngineError> {
+        if chop.sample_rate() != sample_rate {
             return Err(EngineError::SampleRateMismatch {
-                pad: pad.sample_rate().hz(),
+                chop: chop.sample_rate().hz(),
                 engine: sample_rate.hz(),
             });
         }
-        Ok(Self { pad, voice: None })
+        Ok(Self { chop, voice: None })
     }
 
     /// Starts a Voice of the Pad at the next frame [`Engine::process`] renders,
@@ -44,12 +45,12 @@ impl Engine {
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn process(&mut self, out: &mut [[f32; 2]]) {
         real_time(|| {
-            let pad = self.pad.frames();
+            let chop = self.chop.frames();
             for frame in out {
                 *frame = match self.voice {
-                    Some(position) if position < pad.len() => {
+                    Some(position) if position < chop.len() => {
                         self.voice = Some(position + 1);
-                        pad[position]
+                        chop[position]
                     }
                     _ => {
                         self.voice = None;

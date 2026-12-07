@@ -28,7 +28,7 @@ pub struct RenderSettings {
     pub length: usize,
 }
 
-/// Renders `length` frames of the Pad playing `pad`, with `events` applied at their
+/// Renders `length` frames of the Pad holding the Chop `chop`, with `events` applied at their
 /// frames, through the same processing as the audio device.
 ///
 /// Events may come in any order.
@@ -38,11 +38,11 @@ pub struct RenderSettings {
 /// If `settings.buffer_size` is zero.
 pub fn render_offline(
     settings: RenderSettings,
-    pad: &StereoBuffer,
+    chop: &StereoBuffer,
     events: &[PadEvent],
 ) -> Result<StereoBuffer, EngineError> {
     assert!(settings.buffer_size > 0, "buffer size must not be zero");
-    let mut engine = Engine::new(settings.sample_rate, pad.clone())?;
+    let mut engine = Engine::new(settings.sample_rate, chop.clone())?;
     let mut events = events.to_vec();
     events.sort_by_key(|event| event.at());
     let mut events = events.into_iter().peekable();
