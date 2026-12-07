@@ -3,6 +3,12 @@ name: claude-review
 # Claude reviews every non-draft pull request from a branch of this repository
 # (M0-AC-17..19). pull_request only, never pull_request_target: fork pull requests
 # get no OIDC token and are skipped below, so they never obtain Claude credentials.
+#
+# The review runs `claude -p` (Claude Code in non-interactive mode, the CLI of the
+# Agent SDK), authenticated through workload identity federation: Claude Code
+# exchanges the workflow's GitHub OIDC token, read from ANTHROPIC_IDENTITY_TOKEN_FILE,
+# for short-lived Claude API access through the Console service account. No API key
+# exists; the IDs are repository variables.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -15,9 +21,10 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # The model and the turn limit of the review, set here only.
+  # The model, the turn limit and the Claude Code version of the review, set here only.
   CLAUDE_MODEL: claude-sonnet-5-5
   CLAUDE_MAX_TURNS: 40
+  CLAUDE_CODE_VERSION: 2.1.337
 
 jobs:
   claude-review:
@@ -37,18 +44,21 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Install Claude Code
+        run: npm install --global "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+
       - name: Review with the code-review skill
-        id: review
         # The verdict step below decides the check, including when the API refuses.
         continue-on-error: true
-        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
-        with:
-          github_token: ${{ github.token }}
-          anthropic_federation_rule_id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
-          anthropic_organization_id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
-          anthropic_service_account_id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
-          anthropic_workspace_id: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
-          prompt: |
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+          ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/github-oidc-token
+          REVIEW_SCHEMA: '{"type":"object","required":["summary","findings"],"properties":{"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"object","required":["blocking","title","detail"],"properties":{"blocking":{"type":"boolean"},"axis":{"type":"string","enum":["standards","spec"]},"location":{"type":"string"},"title":{"type":"string"},"detail":{"type":"string"}}}}}}'
+          REVIEW_PROMPT: |
             You review pull request #${{ github.event.pull_request.number }} of ${{ github.repository }} in CI.
             Nobody answers questions here: never ask, decide.
 
@@ -66,22 +76,28 @@ jobs:
             the change breaks a hard rule: a rule of CONTRIBUTING.md, an ADR (for example the
             real-time audio thread rules of ADR-0005), a rule under "Rules that are easy to
             break" in AGENTS.md, or an acceptance criterion of the ticket that is missing or
-            implemented wrongly. Code smells and other judgement calls are never blocking.
-          claude_args: |
-            --model ${{ env.CLAUDE_MODEL }}
-            --max-turns ${{ env.CLAUDE_MAX_TURNS }}
-            --permission-mode default
-            --allowedTools "Read,Grep,Glob,Skill,Agent,Task,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(git ls-files:*),Bash(git merge-base:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*)"
-            --json-schema '{"type":"object","required":["summary","findings"],"properties":{"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"object","required":["blocking","title","detail"],"properties":{"blocking":{"type":"boolean"},"axis":{"type":"string","enum":["standards","spec"]},"location":{"type":"string"},"title":{"type":"string"},"detail":{"type":"string"}}}}}}'
+            implemented wrongly. Name the rule or criterion in the finding. Code smells and
+            other judgement calls are never blocking.
+        run: |
+          umask 077
+          curl -sSf -G -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            --data-urlencode "audience=https://api.anthropic.com" "$ACTIONS_ID_TOKEN_REQUEST_URL" \
+            | jq -er .value >"$ANTHROPIC_IDENTITY_TOKEN_FILE"
+          claude -p "$REVIEW_PROMPT" \
+            --model "$CLAUDE_MODEL" \
+            --max-turns "$CLAUDE_MAX_TURNS" \
+            --output-format json \
+            --json-schema "$REVIEW_SCHEMA" \
+            --permission-mode dontAsk \
+            --allowedTools "Read,Grep,Glob,Skill,Agent,Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git rev-parse *),Bash(git ls-files *),Bash(git merge-base *),Bash(gh pr view *),Bash(gh pr diff *),Bash(gh issue view *)" \
+            >"$RUNNER_TEMP/claude-review.json"
 
       - name: Post the review and set the check
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          STRUCTURED_OUTPUT: ${{ steps.review.outputs.structured_output }}
-          EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
         run: |
           status=0
-          scripts/claude-review-verdict.sh "$RUNNER_TEMP/claude-review.md" || status=$?
+          scripts/claude-review-verdict.sh "$RUNNER_TEMP/claude-review.json" "$RUNNER_TEMP/claude-review.md" || status=$?
           gh pr review "$PR_NUMBER" --comment --body-file "$RUNNER_TEMP/claude-review.md"
           exit "$status"
