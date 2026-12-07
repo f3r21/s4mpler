@@ -108,6 +108,19 @@ impl ChokeGroup {
 /// The sound controls of one Pad that the engine plays so far.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PadSettings {
+    /// Level in dB, from −∞ (`f32::NEG_INFINITY`, silent) to +6.
+    pub volume: f32,
+    /// Balance from L100 (−100) through centre (0) to R100 (100). The centre plays
+    /// both channels at full level; panning turns the opposite channel down linearly,
+    /// to silence at 100.
+    pub pan: i8,
+    /// Tune in semitones, −24 to +24.
+    pub semitones: i8,
+    /// Fine tune in cents, −100 to +100.
+    pub cents: i8,
+    /// How long a Voice takes to rise linearly from silence to full level, 0 to 2 s;
+    /// zero starts it at full level.
+    pub attack: Duration,
     pub trigger_mode: TriggerMode,
     pub voice_mode: VoiceMode,
     /// Starting this Pad fades out the Voices of the other Pads in the same group.

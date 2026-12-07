@@ -5,8 +5,8 @@ mod support;
 use std::time::Duration;
 
 use s4mpler_engine::{
-    Bank, ChokeGroup, FrameCount, OutputFrame, PadEvent, PadId, Pads, RenderSettings, SampleRate,
-    StereoBuffer, TriggerMode, VoiceMode, render_offline, test_sound,
+    Bank, ChokeGroup, FrameCount, OutputFrame, PadEvent, PadId, PadSettings, Pads, RenderSettings,
+    SampleRate, StereoBuffer, TriggerMode, VoiceMode, render_offline, test_sound,
 };
 use support::{assert_matches_golden, in_child_process, run_in_child_process};
 
@@ -322,6 +322,213 @@ fn m1_ac_19_a_65th_voice_stops_the_oldest_voice_in_release_first() {
     // At frame 100, 20 frames into the release, Pad 10's Voice is at 1 - 20 / 48000.
     let expected = (2080.0 - 21.0 - 11.0 * 20.0 / 48_000.0 + 1.0) / 4096.0;
     assert_level(&output, 100..101, expected, "after the 65th press");
+}
+
+/// A Chop of `length` frames of a sine at `frequency` Hz and amplitude 0.5, the same
+/// on both channels.
+fn sine(frequency: f64, length: usize) -> StereoBuffer {
+    let frames = (0..length)
+        .map(|n| {
+            let phase = std::f64::consts::TAU * frequency * n as f64 / f64::from(SAMPLE_RATE.hz());
+            [(0.5 * phase.sin()) as f32; 2]
+        })
+        .collect();
+    StereoBuffer::new(SAMPLE_RATE, frames)
+}
+
+/// Renders `length` frames of one press of A1 at frame 0, the Pad holding `chop` and
+/// the Pad Settings that `change` makes.
+fn render_one_press(
+    chop: StereoBuffer,
+    length: usize,
+    change: impl FnOnce(&mut PadSettings),
+) -> StereoBuffer {
+    let a1 = pad(Bank::A, 1);
+    let mut pads = Pads::new();
+    pads[a1].chop = Some(chop);
+    change(&mut pads[a1].settings);
+    render_offline(settings(length), &pads, &[press(a1, 0)]).expect("rates match")
+}
+
+#[test]
+fn m1_ac_14_volume_scales_the_chop_by_its_gain_in_decibels() {
+    // −20 dB is a gain of 0.1.
+    let output = render_one_press(constant(0.5, 1000), 1000, |settings| {
+        settings.volume = -20.0;
+    });
+
+    assert_level(&output, 0..1000, 0.05, "0.5 at −20 dB");
+}
+
+#[test]
+fn m1_ac_14_volume_minus_infinity_is_silent() {
+    let output = render_one_press(constant(0.5, 1000), 1000, |settings| {
+        settings.volume = f32::NEG_INFINITY;
+    });
+
+    assert_level(&output, 0..1000, 0.0, "silent volume");
+}
+
+#[test]
+fn m1_ac_14_volume_matches_golden() {
+    let output = render_one_press(sine(440.0, 4800), 4800, |settings| {
+        settings.volume = 6.0;
+    });
+
+    assert_matches_golden("m1_ac_14_volume", &output, 1e-5);
+}
+
+/// Fails unless every frame of `output` in `frames` is `[left, right]`, within
+/// rounding.
+fn assert_stereo(output: &StereoBuffer, frames: std::ops::Range<usize>, expected: [f32; 2]) {
+    for frame in frames {
+        let actual = output.frames()[frame];
+        assert!(
+            (actual[0] - expected[0]).abs() <= 1e-6 && (actual[1] - expected[1]).abs() <= 1e-6,
+            "frame {frame} is {actual:?}, not {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn m1_ac_14_pan_turns_down_the_opposite_channel_and_keeps_the_centre_at_full_level() {
+    let centre = render_one_press(constant(0.5, 100), 100, |_| {});
+    let right_50 = render_one_press(constant(0.5, 100), 100, |settings| settings.pan = 50);
+    let left_100 = render_one_press(constant(0.5, 100), 100, |settings| settings.pan = -100);
+
+    assert_stereo(&centre, 0..100, [0.5, 0.5]);
+    assert_stereo(&right_50, 0..100, [0.25, 0.5]);
+    assert_stereo(&left_100, 0..100, [0.5, 0.0]);
+}
+
+#[test]
+fn m1_ac_14_pan_matches_golden() {
+    let output = render_one_press(sine(440.0, 4800), 4800, |settings| settings.pan = -30);
+
+    assert_matches_golden("m1_ac_14_pan", &output, 1e-5);
+}
+
+/// The frames of `output` up to its last frame that isn't silent.
+fn sounding_frames(output: &StereoBuffer) -> usize {
+    output
+        .frames()
+        .iter()
+        .rposition(|&frame| frame != [0.0, 0.0])
+        .map_or(0, |last| last + 1)
+}
+
+#[test]
+fn m1_ac_15_tune_up_12_semitones_plays_a_1_s_chop_in_half_a_second() {
+    let output = render_one_press(constant(0.5, 48_000), 48_000, |settings| {
+        settings.semitones = 12;
+    });
+
+    let length = sounding_frames(&output);
+    assert!(
+        length.abs_diff(24_000) <= 1,
+        "the Chop lasted {length} frames, not 24 000"
+    );
+}
+
+#[test]
+fn m1_ac_14_tune_down_12_semitones_plays_the_sine_an_octave_lower() {
+    // 480 Hz is 100 frames per period at 48 kHz; an octave down it is 240 Hz.
+    let output = render_one_press(sine(480.0, 4800), 9600, |settings| {
+        settings.semitones = -12;
+    });
+
+    let expected = |frame: usize| {
+        (0.5 * (std::f64::consts::TAU * 240.0 * frame as f64 / 48_000.0).sin()) as f32
+    };
+    // Frames 0 and the last 2 depend on the Chop's edges; between them, the
+    // interpolation follows the sine.
+    for frame in 2..9596 {
+        let sample = output.frames()[frame][0];
+        assert!(
+            (sample - expected(frame)).abs() <= 1e-4,
+            "frame {frame} is {sample}, the sine is at {}",
+            expected(frame)
+        );
+    }
+}
+
+#[test]
+fn m1_ac_14_tune_100_cents_is_one_semitone() {
+    let cents = render_one_press(sine(440.0, 4800), 4800, |settings| settings.cents = 100);
+    let semitone = render_one_press(sine(440.0, 4800), 4800, |settings| {
+        settings.semitones = 1;
+    });
+
+    for (frame, (a, b)) in cents.frames().iter().zip(semitone.frames()).enumerate() {
+        assert!(
+            (a[0] - b[0]).abs() <= 1e-6,
+            "frame {frame}: {a:?} and {b:?}"
+        );
+    }
+}
+
+#[test]
+fn m1_ac_14_tune_matches_golden() {
+    let output = render_one_press(sine(440.0, 4800), 4800, |settings| {
+        settings.semitones = -5;
+        settings.cents = 37;
+    });
+
+    assert_matches_golden("m1_ac_14_tune", &output, 1e-5);
+}
+
+#[test]
+fn m1_ac_14_attack_rises_linearly_from_silence_to_full_level() {
+    // 10 ms: 480 frames at 48 kHz.
+    let output = render_one_press(constant(0.5, 2000), 2000, |settings| {
+        settings.attack = Duration::from_millis(10);
+    });
+
+    assert_level(&output, 0..1, 0.0, "the first frame");
+    assert_level(&output, 120..121, 0.125, "a quarter of the attack");
+    assert_level(&output, 240..241, 0.25, "half the attack");
+    assert_level(&output, 480..2000, 0.5, "after the attack");
+}
+
+#[test]
+fn m1_ac_14_release_during_the_attack_falls_from_the_level_reached() {
+    let a1 = pad(Bank::A, 1);
+    let mut pads = Pads::new();
+    pads[a1].chop = Some(constant(0.5, 2000));
+    pads[a1].settings.trigger_mode = TriggerMode::Gate;
+    pads[a1].settings.attack = Duration::from_millis(10);
+    pads[a1].settings.release = Duration::from_millis(10);
+    let events = [press(a1, 0), release(a1, 240)];
+
+    let output = render_offline(settings(2000), &pads, &events).expect("rates match");
+
+    // Half the attack is 0.25; half the release from there is 0.125.
+    assert_level(&output, 240..241, 0.25, "the release starts");
+    assert_level(&output, 480..481, 0.125, "half the release");
+    assert_level(&output, 720..2000, 0.0, "after the release");
+}
+
+#[test]
+fn m1_ac_14_attack_matches_golden() {
+    let output = render_one_press(sine(440.0, 4800), 4800, |settings| {
+        settings.attack = Duration::from_millis(50);
+    });
+
+    assert_matches_golden("m1_ac_14_attack", &output, 1e-5);
+}
+
+#[test]
+fn m1_ac_14_release_matches_golden() {
+    let a1 = pad(Bank::A, 1);
+    let mut pads = Pads::new();
+    pads[a1].chop = Some(sine(440.0, 4800));
+    pads[a1].settings.trigger_mode = TriggerMode::Gate;
+    pads[a1].settings.release = Duration::from_millis(30);
+    let events = [press(a1, 0), release(a1, 2400)];
+
+    let output = render_offline(settings(4800), &pads, &events).expect("rates match");
+
+    assert_matches_golden("m1_ac_14_release", &output, 1e-5);
 }
 
 /// Proves the allocation guard that wraps engine processing in tests: an allocation

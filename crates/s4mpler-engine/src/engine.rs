@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use crate::{PadId, Pads, SampleRate, TriggerMode, VoiceMode};
+use crate::{PadId, PadSettings, Pads, SampleRate, TriggerMode, VoiceMode};
 
 /// At most this many Voices sound at once.
 pub const MAX_VOICES: usize = 64;
@@ -35,11 +35,17 @@ struct Voice {
     pad: PadId,
     /// When the Voice started, in Voices started by the engine: lower is older.
     started: u64,
-    /// The next frame of the Chop to play.
-    position: usize,
+    /// Frames the Voice has played so far.
+    played: usize,
+    /// Chop frames per played frame, from tune.
+    rate: f64,
+    /// Frames from silence to full level at the start.
+    attack: usize,
     stage: Stage,
     /// The fall to silence the Voice is in, if any.
     fade: Option<Fade>,
+    /// The gain of the left and right channel, from volume and pan.
+    gains: [f32; 2],
 }
 
 /// A linear fall from a level to silence.
@@ -61,19 +67,71 @@ impl Fade {
 }
 
 impl Voice {
-    fn new(pad: PadId, started: u64) -> Self {
+    /// A Voice of `pad` with its Pad Settings, whose attack lasts `attack` frames.
+    fn new(pad: PadId, started: u64, settings: &PadSettings, attack: usize) -> Self {
+        // 10^(dB / 20); −∞ dB gives silence.
+        let volume = 10_f32.powf(settings.volume / 20.0);
+        let pan = f32::from(settings.pan.clamp(-100, 100)) / 100.0;
+        let balance = [(1.0 - pan).min(1.0), (1.0 + pan).min(1.0)];
+        // The spec's rate also has the Source-to-engine rate ratio, but the Chop is
+        // already at the engine rate (`Engine::new` checks it), so that ratio is 1.
+        let octaves = f64::from(settings.semitones) / 12.0 + f64::from(settings.cents) / 1200.0;
         Self {
             pad,
             started,
-            position: 0,
+            played: 0,
+            rate: octaves.exp2(),
+            attack,
             stage: Stage::Sounding,
             fade: None,
+            gains: balance.map(|gain| gain * volume),
         }
     }
 
-    /// The level of the next frame, from 0 to 1.
+    /// The next frame of `chop` the Voice plays, or `None` once the Chop is over.
+    fn next_frame(&self, chop: &[[f32; 2]]) -> Option<[f32; 2]> {
+        // From the played frame count, not by adding up `rate`, so no error builds up.
+        let position = self.played as f64 * self.rate;
+        let index = position as usize;
+        if index >= chop.len() {
+            return None;
+        }
+        let fraction = (position - index as f64) as f32;
+        // Outside the Chop is silence.
+        let at = |offset: isize| {
+            index
+                .checked_add_signed(offset)
+                .and_then(|i| chop.get(i))
+                .copied()
+                .unwrap_or([0.0, 0.0])
+        };
+        let (before, current, next, after) = (at(-1), chop[index], at(1), at(2));
+        Some([0, 1].map(|channel| {
+            hermite(
+                [
+                    before[channel],
+                    current[channel],
+                    next[channel],
+                    after[channel],
+                ],
+                fraction,
+            )
+        }))
+    }
+
+    /// The level of the next frame, from 0 to 1: rising through the attack, then
+    /// full, until a fade takes over from the level reached.
     fn gain(&self) -> f32 {
-        self.fade.map_or(1.0, Fade::gain)
+        self.fade.map_or_else(
+            || {
+                if self.played >= self.attack {
+                    1.0
+                } else {
+                    self.played as f32 / self.attack as f32
+                }
+            },
+            Fade::gain,
+        )
     }
 
     /// Makes the Voice fall linearly from its level to silence over `frames` frames,
@@ -85,6 +143,15 @@ impl Voice {
             elapsed: 0,
         });
     }
+}
+
+/// 4-point, 3rd-order Hermite interpolation of four neighbouring samples, at
+/// `fraction` of the way from the second to the third.
+fn hermite([before, current, next, after]: [f32; 4], fraction: f32) -> f32 {
+    let c1 = 0.5 * (next - before);
+    let c2 = before - 2.5 * current + 2.0 * next - 0.5 * after;
+    let c3 = 0.5 * (after - before) + 1.5 * (current - next);
+    ((c3 * fraction + c2) * fraction + c1) * fraction + current
 }
 
 /// Plays the 64 Pads. Lives on the audio thread once built.
@@ -144,7 +211,8 @@ impl Engine {
                 });
             }
             let slot = self.free_slot();
-            self.voices[slot] = Some(Voice::new(pad, self.started));
+            let attack = self.frames_in(settings.attack);
+            self.voices[slot] = Some(Voice::new(pad, self.started, &settings, attack));
             self.started += 1;
         });
     }
@@ -187,7 +255,7 @@ impl Engine {
                 };
                 let chop = chop.frames();
                 for frame in out.iter_mut() {
-                    let Some(&[left, right]) = chop.get(voice.position) else {
+                    let Some([left, right]) = voice.next_frame(chop) else {
                         *slot = None;
                         break;
                     };
@@ -196,9 +264,9 @@ impl Engine {
                         break;
                     }
                     let gain = voice.gain();
-                    frame[0] += left * gain;
-                    frame[1] += right * gain;
-                    voice.position += 1;
+                    frame[0] += left * gain * voice.gains[0];
+                    frame[1] += right * gain * voice.gains[1];
+                    voice.played += 1;
                     if let Some(fade) = &mut voice.fade {
                         fade.elapsed += 1;
                     }
