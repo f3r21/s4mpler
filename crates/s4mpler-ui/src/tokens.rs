@@ -30,11 +30,32 @@ pub const PAD_WAVEFORM_HEIGHT: f32 = 40.0;
 pub const PAD_DROP_DASH: f32 = 4.0;
 /// Gap of a Pad's dashed drop-target border.
 pub const PAD_DROP_GAP: f32 = 3.0;
+/// Width and height of a glyph on a Button (`design/README.md`, Iconography: 10–14 px).
+pub const BUTTON_GLYPH: f32 = 10.0;
 /// Width and height of the triangle on a Select field (`design/components/Select.md`).
 pub const SELECT_GLYPH: f32 = 8.0;
 /// Width of the Sources list on the left of the Chop View
 /// (`design/screens/m1/chop-view.png`).
 pub const SOURCE_LIST_WIDTH: f32 = 280.0;
+/// Height of the Overview (`design/screens/m1/chop-view.png`).
+pub const OVERVIEW_HEIGHT: f32 = 60.0;
+/// Height of one Chop marker of the Overview (`design/components/Overview.md`).
+pub const OVERVIEW_MARKER_HEIGHT: f32 = 3.0;
+/// Height of the Zoom's well (`design/screens/m1/chop-view.png`).
+pub const ZOOM_HEIGHT: f32 = 250.0;
+/// Width of a Chop edge's grab tab in the Zoom (`design/components/Zoom.md`).
+pub const ZOOM_TAB_WIDTH: f32 = 14.0;
+/// Height of a Chop edge's grab tab in the Zoom (`design/components/Zoom.md`).
+pub const ZOOM_TAB_HEIGHT: f32 = 18.0;
+/// How strongly the selected Chop's range is tinted with its Pad colour in the Zoom
+/// (`design/components/Zoom.md`).
+pub const ZOOM_TINT: f32 = 0.10;
+/// The least room between two times of the Zoom's ruler.
+pub const ZOOM_RULER_SPACING: f32 = 80.0;
+/// Height of a Chop Strip entry (`design/screens/m1/chop-view.png`).
+pub const CHOP_STRIP_HEIGHT: f32 = 104.0;
+/// Widest a Chop Strip entry gets (`design/components/ChopStrip.md`).
+pub const CHOP_STRIP_ENTRY_MAX_WIDTH: f32 = 200.0;
 
 /// Every size, space and type style the widgets read.
 #[derive(Clone, Debug)]

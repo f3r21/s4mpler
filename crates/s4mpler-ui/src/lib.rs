@@ -4,16 +4,19 @@
 //! Call [`install`] once on a new egui context. Widgets read their colours from
 //! [`active_kit`] every frame, so [`set_kit`] changes the whole look from the next frame.
 
+mod button;
 mod choice;
 mod fonts;
 mod kit;
 mod source_item;
 mod style;
 mod tokens;
+mod waveform;
 mod widgets;
 
 use std::sync::{Arc, LazyLock};
 
+pub use button::{Button, Glyph};
 pub use choice::{Choice, Segmented, Select};
 pub use kit::{
     CapMaterial, CapProfile, Caps, Display, DisplayStyle, Glow, Kit, KitColors, KitError,
@@ -22,9 +25,15 @@ pub use kit::{
 };
 pub use source_item::{SourceItem, SourceItemState};
 pub use tokens::{
-    PAD_BAR_HEIGHT, PAD_DROP_DASH, PAD_DROP_GAP, PAD_H_LARGE, PAD_WAVEFORM_HEIGHT, Radius,
-    SELECT_GLYPH, SOURCE_LIST_WIDTH, Sizes, Spacing, Tokens, TypeStyle, TypeStyles, Typeface,
-    tokens,
+    BUTTON_GLYPH, CHOP_STRIP_ENTRY_MAX_WIDTH, CHOP_STRIP_HEIGHT, OVERVIEW_HEIGHT,
+    OVERVIEW_MARKER_HEIGHT, PAD_BAR_HEIGHT, PAD_DROP_DASH, PAD_DROP_GAP, PAD_H_LARGE,
+    PAD_WAVEFORM_HEIGHT, Radius, SELECT_GLYPH, SOURCE_LIST_WIDTH, Sizes, Spacing, Tokens,
+    TypeStyle, TypeStyles, Typeface, ZOOM_HEIGHT, ZOOM_RULER_SPACING, ZOOM_TAB_HEIGHT,
+    ZOOM_TAB_WIDTH, ZOOM_TINT, tokens,
+};
+pub use waveform::{
+    ChopMark, ChopStrip, ChopStripEntry, Overview, OverviewState, ViewResponse, Waveform, Zoom,
+    ZoomState,
 };
 pub use widgets::{KeyCap, Pad, PadDrop, PadSize, PadState};
 

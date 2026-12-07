@@ -35,14 +35,14 @@ impl<'a> KeyCap<'a> {
         Self { key }
     }
 
-    fn layout(&self, ui: &Ui, kit: &Kit, tokens: &Tokens) -> (Arc<Galley>, Vec2) {
+    pub(crate) fn layout(&self, ui: &Ui, kit: &Kit, tokens: &Tokens) -> (Arc<Galley>, Vec2) {
         let style = tokens.text.key_cap;
         let galley = ui.fonts_mut(|fonts| fonts.layout_job(style.job(self.key, kit.colors.text_3)));
         let width = (galley.size().x + 2.0 * tokens.space.s1).max(style.line_height);
         (galley, vec2(width, style.line_height))
     }
 
-    fn paint(ui: &Ui, rect: Rect, galley: Arc<Galley>, kit: &Kit, tokens: &Tokens) {
+    pub(crate) fn paint(ui: &Ui, rect: Rect, galley: Arc<Galley>, kit: &Kit, tokens: &Tokens) {
         let painter = ui.painter();
         painter.rect_stroke(
             rect,
@@ -274,7 +274,7 @@ impl<'a> Pad<'a> {
             (None, Some(chop)) => text.value.job(chop, detail_color),
             (None, None) => text.body.job("Empty", detail_color),
         };
-        let detail = ui.fonts_mut(|f| f.layout_job(detail));
+        let detail = ui.fonts_mut(|f| f.layout_job(one_line(detail, inner.width())));
         let below_row = row.bottom() + tokens.space.s1;
         let bar_at = |top: f32| {
             Rect::from_min_size(pos2(inner.left(), top), vec2(inner.width(), PAD_BAR_HEIGHT))
@@ -312,6 +312,14 @@ impl<'a> Pad<'a> {
             }
         }
     }
+}
+
+/// `job` kept to one line of at most `width`, ending in "…" when it is longer.
+fn one_line(mut job: egui::text::LayoutJob, width: f32) -> egui::text::LayoutJob {
+    job.wrap.max_width = width;
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    job
 }
 
 /// Draws `waveform` across `well` in `color`: one vertical line per `stroke` of width,

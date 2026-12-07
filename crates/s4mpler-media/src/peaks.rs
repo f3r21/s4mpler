@@ -41,9 +41,10 @@ impl PeakPyramid {
             let next = last
                 .chunks(2)
                 .map(|pair| {
-                    pair.iter().fold([f32::MAX, f32::MIN], |[low, high], &[l, h]| {
-                        [low.min(l), high.max(h)]
-                    })
+                    pair.iter()
+                        .fold([f32::MAX, f32::MIN], |[low, high], &[l, h]| {
+                            [low.min(l), high.max(h)]
+                        })
                 })
                 .collect();
             levels.push(next);

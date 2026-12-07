@@ -95,6 +95,50 @@ fn painted_colors(story: &Story) -> BTreeSet<[u8; 3]> {
         .collect()
 }
 
+/// A Pad's text ends in "…" rather than running past the Pad: every vertex of a Pad
+/// story lies inside the Pad, which fills the story canvas less its `space-4` padding.
+#[test]
+fn pad_text_stays_inside_the_pad() {
+    let padding = s4mpler_ui::tokens().space.s4;
+    let ground = Kit::instrument().colors.ground;
+    let mut checked = 0;
+    for story in stories() {
+        let StoryInput::Pad(..) = &story.input else {
+            continue;
+        };
+        let story_size = story.size();
+        let s = story.clone();
+        let mut harness = Harness::builder()
+            .with_size(story_size)
+            .with_context_setup(s4mpler_ui::install)
+            .build_ui(move |ui| s.show(ui));
+        harness.run();
+        let output = harness.output().clone();
+        let right = story_size.x - padding;
+        let outside: Vec<f32> = harness
+            .ctx
+            .tessellate(output.shapes, output.pixels_per_point)
+            .into_iter()
+            .filter_map(|clipped| match clipped.primitive {
+                eframe::egui::epaint::Primitive::Mesh(mesh) => Some(mesh),
+                _ => None,
+            })
+            .flat_map(|mesh| mesh.vertices)
+            // The story's own background fills the whole canvas.
+            .filter(|vertex| vertex.color != ground && vertex.color.a() > 0)
+            .map(|vertex| vertex.pos.x)
+            .filter(|&x| x > right + 0.5)
+            .collect();
+        assert!(
+            outside.is_empty(),
+            "{}: paints right of the Pad's edge at {right}: {outside:?}",
+            story.name
+        );
+        checked += 1;
+    }
+    assert!(checked >= 16, "every Pad story is checked");
+}
+
 /// `pad-NN` and `pad-NN-dim` of the Instrument Kit for `position` (1 to 16), read from
 /// the Kit file's text rather than through the Kit loader.
 fn instrument_pad_tones(position: u8) -> ([u8; 3], [u8; 3]) {
