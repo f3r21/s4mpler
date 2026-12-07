@@ -12,6 +12,7 @@ ignore = []
 allow = [
     "MIT",
     "Apache-2.0",
+    "BSD-1-Clause",
     "BSD-2-Clause",
     "BSD-3-Clause",
     "ISC",
@@ -22,12 +23,6 @@ allow = [
 confidence-threshold = 0.8
 # MPL-2.0 is allowed ahead of its first user (Symphonia).
 unused-allowed-license = "allow"
-exceptions = [
-    # ADR-0005 names assert_no_alloc (test-only, M0-04 #5). BSD-1-Clause is a BSD licence,
-    # so it fits ADR-0008's "BSD", but the allow list above names only 2- and 3-Clause.
-    # Pending maintainer decision on adding BSD-1-Clause to that list.
-    { crate = "assert_no_alloc", allow = ["BSD-1-Clause"] },
-]
 
 [bans]
 multiple-versions = "allow"
