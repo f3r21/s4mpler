@@ -48,7 +48,7 @@ impl Engine {
     /// Renders the next `out.len()` frames into `out`.
     pub fn process(&mut self, out: &mut [[f32; 2]]) {
         let pad = self.pad.frames();
-        let mut history: Vec<[f32; 2]> = Vec::with_capacity(out.len());
+        let mut peak = 0.0_f32;
         for frame in out.iter_mut() {
             *frame = match self.voice {
                 Some(position) if position < pad.len() => {
@@ -60,8 +60,8 @@ impl Engine {
                     [0.0, 0.0]
                 }
             };
-            history.push(*frame);
+            peak = peak.max(frame[0].abs());
         }
-        self.last_peak = history.iter().map(|f| f[0].abs()).fold(0.0, f32::max);
+        self.last_peak = peak;
     }
 }
