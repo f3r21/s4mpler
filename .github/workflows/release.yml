@@ -2,7 +2,8 @@ name: release
 
 # M0-AC-12: a pushed `v*` tag builds the ad-hoc signed app and attaches
 # s4mpler-<version>-macos-arm64.zip to a GitHub Release for that tag.
-# A tag with a hyphen (v0.0.1-rc.1) makes a pre-release.
+# A tag with a hyphen (v0.0.1-rc.1) makes a pre-release. The tag must be
+# exactly `v` + the workspace version in Cargo.toml, the single source.
 on:
   push:
     tags:
@@ -27,14 +28,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install the pinned toolchain
         run: rustup toolchain install
+      - name: Check the tag matches the workspace version
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version="$(cargo metadata --no-deps --format-version 1 --locked \
+            | jq -r '.packages[] | select(.name == "s4mpler-app") | .version')"
+          if [[ "$TAG" != "v$version" ]]; then
+            echo "::error::Tag $TAG does not match the workspace version $version in Cargo.toml. Push the tag v$version, or set the workspace version to ${TAG#v} first."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo xtask bundle
       - name: Zip the app
         id: zip
         env:
-          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
-          zip="s4mpler-${TAG#v}-macos-arm64.zip"
+          zip="s4mpler-$VERSION-macos-arm64.zip"
           # ditto keeps the bundle's signature, symlinks and extended attributes intact.
           ditto -c -k --keepParent target/bundle/s4mpler.app "$zip"
           echo "file=$zip" >> "$GITHUB_OUTPUT"
