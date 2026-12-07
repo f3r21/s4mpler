@@ -1,0 +1,17 @@
+# PROTOTYPE (M0-06, #7): throwaway spike, not a workspace member and not part
+# of the release build. See docs/research/signalsmith-stretch-spike.md.
+[package]
+name = "s4mpler-stretch"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Its own workspace root, so the repository workspace neither builds nor
+# lints it.
+[workspace]
+
+[dependencies]
+
+[build-dependencies]
+cc = "1.13.0"
