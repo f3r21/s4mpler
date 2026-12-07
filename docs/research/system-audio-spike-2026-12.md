@@ -1,6 +1,6 @@
 # System-audio spike (M0-05), December 2026
 
-Can s4mpler record system audio through cpal from an ad-hoc signed build (ADR-0003, ADR-0004)? This note answers M0-AC-15 of #1 for ticket #6. Facts established from sources are cited; results that need a person at the Mac are marked **TODO (observed)** until the maintainer runs the prototype.
+Can s4mpler record system audio through cpal from an ad-hoc signed build (ADR-0003, ADR-0004)? This note answers M0-AC-15 of #1 for ticket #6. Facts established from sources are cited; the results under "Observed results" come from the maintainer's run of the prototype on 2026-12-07.
 
 Prototype: `spikes/system-audio/` on branch `m0-05-system-audio-spike` (throwaway, its own Cargo workspace, not part of the release build). `spikes/system-audio/run-spike.sh` builds an ad-hoc signed `.app`, records 8 s three times (first run, second run, run after a rebuild) and writes `results/<timestamp>/summary.md`.
 
@@ -34,32 +34,40 @@ Consequence for the bundle: s4mpler's Info.plist must declare `NSAudioCaptureUsa
 
 ## Observed results
 
-Run by the maintainer with `spikes/system-audio/run-spike.sh` on a Mac with the built-in output selected.
+Run by the maintainer with `spikes/system-audio/run-spike.sh` on 2026-12-07 (16:38 UTC), on a MacBook Air (arm64) with the built-in speakers as the output. Each run recorded for 8 s while audio was playing.
 
 | Question | Result |
 |---|---|
-| macOS version and build | TODO (observed) |
-| Default output device; `supports_input` | TODO (observed) |
-| ≥ 5 s of system audio recorded (run 2: `RESULT: SIGNAL`, recorded seconds) | TODO (observed) |
-| Permission prompt on first run: title and text | TODO (observed) |
-| Prompt accepted or refused | TODO (observed) |
-| Run 1 result while the prompt was open (silence, signal or error) | TODO (observed) |
-| Prompt after a rebuild (run 3) | TODO (observed) |
-| System Settings pane listing the app | TODO (observed) |
-| Sample format | TODO (observed) |
-| Sample rate, channels | TODO (observed) |
-| Supported buffer-size range | TODO (observed) |
-| `Stream::buffer_size()` and callback buffer min/max (frames) | TODO (observed) |
-| `tccutil reset AudioCapture <bundle id>` accepted | TODO (observed) |
+| macOS version and build | macOS 27.2.1 (26B131), arm64. Not tested on 14.6. |
+| Default output device; `supports_input` | "MacBook Air Speakers" (`BuiltInSpeakerDevice`); `supports_input` false, so cpal took the process-tap path. |
+| ≥ 5 s of system audio recorded | Yes, in all three runs: `RESULT: SIGNAL`, 7.97 s (run 1), 7.99 s (run 2), 7.99 s (run 3) at 48 kHz. Non-zero samples 750 329 / 764 928, 550 106 / 766 976 and 481 344 / 766 976; peak 0.389, 0.359, 0.359. |
+| Permission prompt on first run: title and text | A system alert with a red record icon badged with a blue hand, a "?" help button, the title "“SystemAudioSpike” would like access to record your system audio.", the body "s4mpler spike: records system audio to test cpal loopback capture." (the bundle's `NSAudioCaptureUsageDescription`) and the buttons "Don't Allow" and "Allow". The wording was taken from the run 3 prompt (screenshot kept by the maintainer); the run 1 prompt was not transcribed but was reported as the same. |
+| Prompt accepted or refused | Accepted ("Allow") in runs 1 and 3. "Don't Allow" was not exercised. |
+| Run 1 result while the prompt was open (silence, signal or error) | Signal, no error. `build_input_stream` took 2 145 ms on run 1 against 26 ms on run 2, which suggests it waited for the answer before recording; the run delivered 747 callbacks against 749 on the other runs. |
+| Prompt after a rebuild (run 3) | Yes, asked again. Build A had cdhash `b42c7d54…`, build B (rebuild) `74160776…`, each the designated requirement. Run 2 (same build A) was not asked. The permission did **not** survive the rebuild. |
+| System Settings pane listing the app | Privacy & Security > Screen & System Audio Recording, section "System Audio Recording Only": "SystemAudioSpike" listed and on. One entry, also after the rebuild: the entry persists, but the grant is asked again for the new cdhash. |
+| Sample format | `F32` |
+| Sample rate, channels | 48 000 Hz, 2 channels (`default_output_config`) |
+| Supported buffer-size range | `Range { min: 15, max: 4096 }` frames |
+| `Stream::buffer_size()` and callback buffer min/max (frames) | Stream config `BufferSize::Default`; `Stream::buffer_size()` 512; every callback 512 frames (min = max = 512) in all three runs. |
+| `tccutil reset AudioCapture <bundle id>` accepted | Run before the test; it reported no prior entry for `io.github.f3r21.s4mpler.spike.systemaudio` (OSStatus -10814), so the run started from a clean state. Whether it clears an existing grant was not tested. |
+
+Timing of `build_input_stream`: 2 145 ms (run 1), 26 ms (run 2), 19 298 ms (run 3). The run 3 figure includes the time the prompt stayed open; it is not the cost of opening a tap.
+
+Limits of this run:
+
+- Only macOS 27.2.1 was tested. ADR-0004's minimum, 14.6, was not; the prompt, its wording and the tap behaviour there are taken from the sources above, not observed.
+- The "Don't Allow" path was not exercised, so it is unknown whether a refusal makes cpal return an error, deliver silence, or block.
+- One machine, one output device (built-in speakers). The input-capable output device pitfall above was not reproduced.
 
 ## Go or no-go for M4
 
-TODO (observed): go or no-go, once the table above is filled in.
+**Go.** cpal 0.18.2 recorded about 8 s of system audio, three times out of three, from an ad-hoc signed `.app` on macOS 27.2.1, after the system audio recording prompt was allowed. Consequences for M4:
 
-Provisional expectation, not observed: **go**, with consequences for M4.
-
-1. cpal's tap path records system audio and the permission can be granted to an ad-hoc signed app. Nothing in Apple's documentation ties process taps to a Developer ID.
-2. The permission will **not** survive a rebuild (TN3127; the cdhash requirement above). Every new release asks again. M4-AC-09 (explain a denied permission, open the System Settings pane) becomes a path users meet after every update, not an edge case, and the user-facing docs should say so. Developers rebuilding locally will be asked on every build.
+1. Nothing in the run ties process taps to a Developer ID: an ad-hoc signed app can be granted the permission.
+2. The permission does **not** survive a rebuild, as TN3127 predicts: the rebuilt app was asked again although System Settings kept a single, enabled entry. Every release will ask again. M4-AC-09 (explain a denied permission, open the System Settings pane) becomes a path users meet after every update, not an edge case, and the user-facing docs should say so. Developers rebuilding locally will be asked on every build. Because the entry stays listed and on after an update, a toggle that looks on in System Settings does not prove the current build is allowed.
 3. M4 must not rely on cpal when the default output device has inputs (see the pitfall above). Either create the tap and aggregate device in s4mpler, or detect the case and tell the user.
+4. The bundle needs `NSAudioCaptureUsageDescription`: its text is the body of the prompt.
+5. `build_input_stream` appears to wait while the prompt is open (19 s in run 3), so M4 must not open the system-audio stream on the UI thread, and must test the "Don't Allow" path on a real Mac and on macOS 14.6 before M4 closes.
 
-If the run shows no-go (no prompt, or silence after Allow), the alternative to evaluate is ScreenCaptureKit audio capture (`SCStreamConfiguration.capturesAudio`, macOS 13+: https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration/capturesaudio). It is also a TCC-protected capture, so expect the same ad-hoc signature problem.
+ScreenCaptureKit audio capture (`SCStreamConfiguration.capturesAudio`, macOS 13+: https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration/capturesaudio) stays the fallback if a later macOS breaks the tap path. It is also a TCC-protected capture, so expect the same ad-hoc signature problem.
