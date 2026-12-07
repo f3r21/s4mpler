@@ -1,0 +1,87 @@
+name: claude-review
+
+# Claude reviews every non-draft pull request from a branch of this repository
+# (M0-AC-17..19). pull_request only, never pull_request_target: fork pull requests
+# get no OIDC token and are skipped below, so they never obtain Claude credentials.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  # The model and the turn limit of the review, set here only.
+  CLAUDE_MODEL: claude-sonnet-5-5
+  CLAUDE_MAX_TURNS: 40
+
+jobs:
+  claude-review:
+    if: >-
+      !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+      # The OIDC token that workload identity federation exchanges for Claude API access.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Review with the code-review skill
+        id: review
+        # The verdict step below decides the check, including when the API refuses.
+        continue-on-error: true
+        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296
+        with:
+          github_token: ${{ github.token }}
+          anthropic_federation_rule_id: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          anthropic_organization_id: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          anthropic_service_account_id: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          anthropic_workspace_id: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+          prompt: |
+            You review pull request #${{ github.event.pull_request.number }} of ${{ github.repository }} in CI.
+            Nobody answers questions here: never ask, decide.
+
+            Run the `code-review` skill with the fixed point `origin/${{ github.event.pull_request.base.ref }}`.
+            - Spec: the ticket the pull request closes (`Closes #n` in its body or commit
+              messages; read them with `gh pr view ${{ github.event.pull_request.number }} --json title,body,commits`)
+              and its acceptance criteria, which are defined in the spec issue the ticket is
+              part of (`Part of #n`). Read issues with `gh issue view <n> --json title,body`.
+            - Standards: CONTRIBUTING.md, AGENTS.md, GLOSSARY.md and docs/adr/.
+
+            Do not edit files, commit or post anything to GitHub: the workflow posts your
+            findings as one pull-request review.
+
+            Return every finding in the structured output. Mark a finding blocking only if
+            the change breaks a hard rule: a rule of CONTRIBUTING.md, an ADR (for example the
+            real-time audio thread rules of ADR-0005), a rule under "Rules that are easy to
+            break" in AGENTS.md, or an acceptance criterion of the ticket that is missing or
+            implemented wrongly. Code smells and other judgement calls are never blocking.
+          claude_args: |
+            --model ${{ env.CLAUDE_MODEL }}
+            --max-turns ${{ env.CLAUDE_MAX_TURNS }}
+            --permission-mode default
+            --allowedTools "Read,Grep,Glob,Skill,Agent,Task,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git rev-parse:*),Bash(git ls-files:*),Bash(git merge-base:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh issue view:*)"
+            --json-schema '{"type":"object","required":["summary","findings"],"properties":{"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"object","required":["blocking","title","detail"],"properties":{"blocking":{"type":"boolean"},"axis":{"type":"string","enum":["standards","spec"]},"location":{"type":"string"},"title":{"type":"string"},"detail":{"type":"string"}}}}}}'
+
+      - name: Post the review and set the check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          STRUCTURED_OUTPUT: ${{ steps.review.outputs.structured_output }}
+          EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
+        run: |
+          status=0
+          scripts/claude-review-verdict.sh "$RUNNER_TEMP/claude-review.md" || status=$?
+          gh pr review "$PR_NUMBER" --comment --body-file "$RUNNER_TEMP/claude-review.md"
+          exit "$status"
