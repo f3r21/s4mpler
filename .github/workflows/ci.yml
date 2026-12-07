@@ -56,6 +56,22 @@ jobs:
           tool: cargo-deny@0.22.3
       - run: scripts/m0-scenario.sh
 
+  # The spikes are workspaces of their own, so `cargo xtask ci` never checks their
+  # dependencies. Check their licences against the root deny.toml (ADR-0008).
+  spike-licenses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-deny@0.22.3
+      - name: Check the licences of the stretch spike
+        run: cargo deny --locked --manifest-path spikes/s4mpler-stretch/Cargo.toml --config deny.toml check licenses
+      - name: Check the licences of the system-audio spike
+        run: cargo deny --locked --manifest-path spikes/system-audio/Cargo.toml --config deny.toml check licenses
+
   # PROTOTYPE (M0-06, #7): the Signalsmith Stretch spike. Builds cold, without
   # a cache, so its log gives honest build timings. Delete this job with
   # spikes/s4mpler-stretch when the real stretch crate lands (M5).
