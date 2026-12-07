@@ -228,8 +228,9 @@ fn strip_entries(playhead: Option<f64>) -> Vec<ChopStripEntry> {
         .collect()
 }
 
-/// The Zoom on the selected story Chop, with a Chop-length of margin on each side.
-fn story_zoom(selected: bool) -> ZoomState {
+/// The Zoom on the selected story Chop, with a Chop-length of margin on each side, and
+/// `selection` selected.
+fn story_zoom(selected: bool, selection: Option<[u64; 2]>) -> ZoomState {
     let chops: Vec<ChopMark> = story_chops()
         .into_iter()
         .map(|chop| ChopMark {
@@ -243,8 +244,28 @@ fn story_zoom(selected: bool) -> ZoomState {
         end: rate * 28 / 10,
         sample_rate: STORY_RATE,
         chops,
+        selection,
         playhead: Some(rate * 19 / 10),
     }
+}
+
+/// The Overview of the story Source with the Zoom framed and `selection` selected.
+fn story_overview(selection: Option<[u64; 2]>) -> OverviewState {
+    let rate = u64::from(STORY_RATE);
+    OverviewState {
+        length: StorySource.length(),
+        chops: story_chops(),
+        zoom: Some([rate, rate * 28 / 10]),
+        selection,
+        playhead: Some(rate * 19 / 10),
+    }
+}
+
+/// A range selected across the story Source, from 2.3 s to 2.6 s: past the selected
+/// Chop's end, between Chops.
+fn story_range() -> [u64; 2] {
+    let rate = u64::from(STORY_RATE);
+    [rate * 23 / 10, rate * 26 / 10]
 }
 
 /// One story per Button state of `design/components/Button.md` that shows without a
@@ -503,22 +524,27 @@ pub fn stories() -> Vec<Story> {
             Story {
                 name: "overview",
                 component: "Overview",
-                input: StoryInput::Overview(OverviewState {
-                    length: StorySource.length(),
-                    chops: story_chops(),
-                    zoom: Some([u64::from(STORY_RATE), u64::from(STORY_RATE) * 28 / 10]),
-                    playhead: Some(u64::from(STORY_RATE) * 19 / 10),
-                }),
+                input: StoryInput::Overview(story_overview(None)),
+            },
+            Story {
+                name: "overview_range_selected",
+                component: "Overview",
+                input: StoryInput::Overview(story_overview(Some(story_range()))),
             },
             Story {
                 name: "zoom",
                 component: "Zoom",
-                input: StoryInput::Zoom(story_zoom(true)),
+                input: StoryInput::Zoom(story_zoom(true, None)),
             },
             Story {
                 name: "zoom_no_selection",
                 component: "Zoom",
-                input: StoryInput::Zoom(story_zoom(false)),
+                input: StoryInput::Zoom(story_zoom(false, None)),
+            },
+            Story {
+                name: "zoom_range_selected",
+                component: "Zoom",
+                input: StoryInput::Zoom(story_zoom(true, Some(story_range()))),
             },
             Story {
                 name: "chop_strip",
@@ -769,10 +795,12 @@ impl Story {
             }
             StoryInput::Overview(state) => {
                 edit_chops(ui, &mut state.chops);
+                edit_selection(ui, &mut state.selection);
                 edit_playhead(ui, &mut state.playhead);
             }
             StoryInput::Zoom(state) => {
                 edit_chops(ui, &mut state.chops);
+                edit_selection(ui, &mut state.selection);
                 edit_playhead(ui, &mut state.playhead);
             }
             StoryInput::ChopStrip(entries) => {
@@ -836,6 +864,15 @@ fn edit_playhead(ui: &mut egui::Ui, playhead: &mut Option<u64>) {
     let mut frame = playhead.unwrap_or(0);
     ui.add(egui::Slider::new(&mut frame, 0..=StorySource.length()).text("Playhead"));
     *playhead = Some(frame);
+}
+
+fn edit_selection(ui: &mut egui::Ui, selection: &mut Option<[u64; 2]>) {
+    let mut selected = selection.is_some();
+    ui.checkbox(&mut selected, "Range selected");
+    let [mut start, mut end] = selection.unwrap_or_else(story_range);
+    ui.add(egui::Slider::new(&mut start, 0..=StorySource.length()).text("Range start"));
+    ui.add(egui::Slider::new(&mut end, 0..=StorySource.length()).text("Range end"));
+    *selection = selected.then_some([start.min(end), start.max(end)]);
 }
 
 fn edit_choices(ui: &mut egui::Ui, choices: &mut [Choice<String>], value: &mut String) {

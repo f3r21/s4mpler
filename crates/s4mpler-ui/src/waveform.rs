@@ -12,8 +12,9 @@ use egui::{
 use crate::active_kit;
 use crate::kit::{Kit, PadPosition, PadTone};
 use crate::tokens::{
-    CHOP_STRIP_ENTRY_MAX_WIDTH, CHOP_STRIP_HEIGHT, OVERVIEW_HEIGHT, OVERVIEW_MARKER_HEIGHT, Tokens,
-    ZOOM_HEIGHT, ZOOM_RULER_SPACING, ZOOM_TAB_HEIGHT, ZOOM_TAB_WIDTH, ZOOM_TINT, tokens,
+    CHOP_STRIP_ENTRY_MAX_WIDTH, CHOP_STRIP_HEIGHT, OVERVIEW_HEIGHT, OVERVIEW_MARKER_HEIGHT,
+    SELECTION_TINT, Tokens, ZOOM_HEIGHT, ZOOM_RULER_SPACING, ZOOM_TAB_HEIGHT, ZOOM_TAB_WIDTH,
+    ZOOM_TINT, tokens,
 };
 use crate::widgets::corner;
 
@@ -60,12 +61,15 @@ impl ChopMark {
     }
 }
 
-/// What a click on the Overview or the Zoom did.
+/// What a click or a drag on the Overview or the Zoom did.
 pub struct ViewResponse {
     /// The view's response.
     pub response: Response,
     /// The frame clicked, which becomes the playhead.
     pub clicked_frame: Option<u64>,
+    /// While the pointer drags across the view: the frames from where the drag started
+    /// to where the pointer is, first frame first. It becomes the selected range.
+    pub dragged_range: Option<[u64; 2]>,
 }
 
 /// The x of `frame` in `rect`, which shows the frames from `start` to `end`.
@@ -88,6 +92,52 @@ fn clicked_frame(response: &Response, rect: Rect, start: f64, end: f64) -> Optio
         .interact_pointer_pos()
         .map_or(rect.center().x, |pos| pos.x);
     Some(frame_at(x, rect, start, end))
+}
+
+/// The frames from where the pointer was pressed to where it is, in order, while
+/// `response` is dragged across `rect`, which shows the frames from `start` to `end`.
+fn dragged_range(
+    ui: &Ui,
+    response: &Response,
+    rect: Rect,
+    start: f64,
+    end: f64,
+) -> Option<[u64; 2]> {
+    if !response.dragged() {
+        return None;
+    }
+    let (origin, now) =
+        ui.input(|input| (input.pointer.press_origin(), input.pointer.latest_pos()));
+    let (from, to) = (
+        frame_at(origin?.x, rect, start, end),
+        frame_at(now?.x, rect, start, end),
+    );
+    Some([from.min(to), from.max(to)])
+}
+
+/// A selected range from `start` to `end` across `rect`, which shows the frames from
+/// `span.0` to `span.1`: tinted with `text`, with 1 px `text-2` edges, inside the
+/// well's border.
+fn paint_selection(
+    painter: &Painter,
+    rect: Rect,
+    [start, end]: [u64; 2],
+    span: (f64, f64),
+    kit: &Kit,
+    tokens: &Tokens,
+) {
+    let left = x_of(start as f64, rect, span.0, span.1);
+    let right = x_of(end as f64, rect, span.0, span.1);
+    let rect = rect.shrink2(vec2(0.0, tokens.size.stroke));
+    painter.rect_filled(
+        Rect::from_x_y_ranges(left..=right, rect.y_range()),
+        corner(tokens.radius.r0),
+        kit.colors.text.gamma_multiply(SELECTION_TINT),
+    );
+    let stroke = Stroke::new(tokens.size.stroke, kit.colors.text_2);
+    for x in [left, right] {
+        painter.vline(x, rect.y_range(), stroke);
+    }
 }
 
 /// Draws the frames from `start` to `end` of `waveform` across `rect` as one mesh, one
@@ -150,6 +200,8 @@ pub struct OverviewState {
     pub chops: Vec<ChopMark>,
     /// The frames the Zoom shows, framed; `None` draws no frame.
     pub zoom: Option<[u64; 2]>,
+    /// The selected range, from its first frame to the frame after its last.
+    pub selection: Option<[u64; 2]>,
     /// The playhead's frame.
     pub playhead: Option<u64>,
 }
@@ -176,7 +228,7 @@ impl<'a> Overview<'a> {
         let tokens = tokens();
         let state = self.state;
         let size = vec2(ui.available_width(), OVERVIEW_HEIGHT);
-        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
         let span = (0.0, state.length as f64);
         if ui.is_rect_visible(rect) {
             let painter = ui.painter_at(rect);
@@ -189,6 +241,9 @@ impl<'a> Overview<'a> {
                 inner.min,
                 pos2(inner.right(), inner.bottom() - markers_height),
             );
+            if let Some(selection) = state.selection {
+                paint_selection(&painter, inner, selection, span, &kit, tokens);
+            }
             if let Some(waveform) = self.waveform {
                 paint_wave(&painter, wave, waveform, span, |_| kit.display.wave, tokens);
             }
@@ -226,10 +281,13 @@ impl<'a> Overview<'a> {
             }
         }
         response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Overview"));
-        let clicked_frame = clicked_frame(&response, rect.shrink(tokens.space.s1), span.0, span.1);
+        let inner = rect.shrink(tokens.space.s1);
+        let clicked_frame = clicked_frame(&response, inner, span.0, span.1);
+        let dragged_range = dragged_range(ui, &response, inner, span.0, span.1);
         ViewResponse {
             response,
             clicked_frame,
+            dragged_range,
         }
     }
 }
@@ -267,6 +325,8 @@ pub struct ZoomState {
     pub sample_rate: u32,
     /// The Chops of the shown Source.
     pub chops: Vec<ChopMark>,
+    /// The selected range, from its first frame to the frame after its last.
+    pub selection: Option<[u64; 2]>,
     /// The playhead's frame.
     pub playhead: Option<u64>,
 }
@@ -277,6 +337,9 @@ pub struct ZoomState {
 pub struct Zoom<'a> {
     state: &'a ZoomState,
     waveform: Option<&'a dyn Waveform>,
+    /// The height of the ruler and the well together; `None` gives the well
+    /// [`ZOOM_HEIGHT`].
+    height: Option<f32>,
 }
 
 impl<'a> Zoom<'a> {
@@ -284,7 +347,21 @@ impl<'a> Zoom<'a> {
     /// are being built.
     #[must_use]
     pub fn new(state: &'a ZoomState, waveform: Option<&'a dyn Waveform>) -> Self {
-        Self { state, waveform }
+        Self {
+            state,
+            waveform,
+            height: None,
+        }
+    }
+
+    /// The same Zoom, `height` tall with its ruler, so a view can give it the room it
+    /// has left.
+    #[must_use]
+    pub fn height(self, height: f32) -> Self {
+        Self {
+            height: Some(height),
+            ..self
+        }
     }
 
     /// Draws the ruler and the Zoom.
@@ -293,10 +370,11 @@ impl<'a> Zoom<'a> {
         let tokens = tokens();
         let state = self.state;
         let ruler_height = tokens.text.value_sm.line_height + tokens.space.s1;
-        let size = vec2(ui.available_width(), ruler_height + ZOOM_HEIGHT);
+        let height = self.height.unwrap_or(ruler_height + ZOOM_HEIGHT);
+        let size = vec2(ui.available_width(), height.max(ruler_height));
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         let (ruler, well) = rect.split_top_bottom_at_y(rect.top() + ruler_height);
-        let response = ui.interact(well, ui.scope_id().with("zoom"), Sense::click());
+        let response = ui.interact(well, ui.scope_id().with("zoom"), Sense::click_and_drag());
         let span = (state.start as f64, state.end as f64);
         if ui.is_rect_visible(rect) {
             self.paint_ruler(ui, ruler, &kit, tokens);
@@ -314,6 +392,9 @@ impl<'a> Zoom<'a> {
                     corner(tokens.radius.r0),
                     tint,
                 );
+            }
+            if let Some(selection) = state.selection {
+                paint_selection(&painter, well, selection, span, &kit, tokens);
             }
             if let Some(waveform) = self.waveform {
                 let color_at = |frame: f64| {
@@ -363,9 +444,11 @@ impl<'a> Zoom<'a> {
         }
         response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Zoom"));
         let clicked_frame = clicked_frame(&response, well, span.0, span.1);
+        let dragged_range = dragged_range(ui, &response, well, span.0, span.1);
         ViewResponse {
             response,
             clicked_frame,
+            dragged_range,
         }
     }
 

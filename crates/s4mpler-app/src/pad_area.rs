@@ -47,6 +47,17 @@ struct ChopView {
     waveform: Arc<[[f32; 2]]>,
 }
 
+impl ChopView {
+    /// What a Pad shows of `chop`, or of no Chop.
+    fn of(chop: Option<&StereoBuffer>) -> Self {
+        chop.map(|chop| Self {
+            length: Some(length(chop)),
+            waveform: waveform(chop),
+        })
+        .unwrap_or_default()
+    }
+}
+
 /// The Pad area's state: what each Pad's Chop looks like, the shown Bank, the selected
 /// Pad and which Pads the keys and the pointer hold.
 pub(crate) struct PadArea {
@@ -64,17 +75,7 @@ impl PadArea {
     /// selected.
     pub(crate) fn new(pads: &Pads) -> Self {
         let chops = PadId::all()
-            .map(|id| {
-                let view = pads[engine_pad(id)]
-                    .chop
-                    .as_ref()
-                    .map(|chop| ChopView {
-                        length: Some(length(chop)),
-                        waveform: waveform(chop),
-                    })
-                    .unwrap_or_default();
-                (id, view)
-            })
+            .map(|id| (id, ChopView::of(pads[engine_pad(id)].chop.as_ref())))
             .collect();
         Self {
             chops,
@@ -83,6 +84,17 @@ impl PadArea {
             held_keys: [None; 16],
             held_click: None,
         }
+    }
+
+    /// Shows `chop` as the Chop of `pad`, after the Pad's Chop changed; `None` shows the
+    /// Pad empty.
+    pub(crate) fn set_chop(&mut self, pad: PadId, chop: Option<&StereoBuffer>) {
+        self.chops.insert(pad, ChopView::of(chop));
+    }
+
+    /// The shown Bank, whose Pads the Pad keys play.
+    pub(crate) fn bank(&self) -> Bank {
+        self.bank
     }
 
     /// The selected Pad, whose Pad Settings the Play View shows.
@@ -216,6 +228,10 @@ impl PadArea {
             && let Some(held) = self.held_click.take()
         {
             commands.push(PadCommand::Release(engine_pad(held)));
+        }
+        if size == PadSize::Compact {
+            // The Chop View has no room for the key legend (`chop-view.png`).
+            return commands;
         }
         ui.add_space(tokens.space.s3);
 

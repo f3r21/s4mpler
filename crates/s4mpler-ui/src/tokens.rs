@@ -52,6 +52,9 @@ pub const OVERVIEW_HEIGHT: f32 = 60.0;
 pub const OVERVIEW_MARKER_HEIGHT: f32 = 3.0;
 /// Height of the Zoom's well (`design/screens/m1/chop-view.png`).
 pub const ZOOM_HEIGHT: f32 = 250.0;
+/// The least height of the Zoom's ruler and well together, however little room a view
+/// leaves it.
+pub const ZOOM_MIN_HEIGHT: f32 = 120.0;
 /// Width of a Chop edge's grab tab in the Zoom (`design/components/Zoom.md`).
 pub const ZOOM_TAB_WIDTH: f32 = 14.0;
 /// Height of a Chop edge's grab tab in the Zoom (`design/components/Zoom.md`).
@@ -59,6 +62,9 @@ pub const ZOOM_TAB_HEIGHT: f32 = 18.0;
 /// How strongly the selected Chop's range is tinted with its Pad colour in the Zoom
 /// (`design/components/Zoom.md`).
 pub const ZOOM_TINT: f32 = 0.10;
+/// How strongly a selected range is tinted with `text` in the Overview and the Zoom
+/// (`design/components/Overview.md`, `Zoom.md`).
+pub const SELECTION_TINT: f32 = 0.10;
 /// The least room between two times of the Zoom's ruler.
 pub const ZOOM_RULER_SPACING: f32 = 80.0;
 /// Height of a Chop Strip entry (`design/screens/m1/chop-view.png`).

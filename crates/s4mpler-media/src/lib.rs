@@ -194,6 +194,29 @@ impl SourceAudio {
         StereoBuffer::new(rate, frames)
     }
 
+    /// The frames from `start` up to `end`, stereo at the Source's own rate, a mono
+    /// Source on both channels: the audio of a Chop. `None` unless `start <= end <=`
+    /// [`SourceAudio::frames`].
+    #[must_use]
+    pub fn stereo_range(&self, start: u64, end: u64) -> Option<StereoBuffer> {
+        let channels = self.channels;
+        let first = usize::try_from(start).ok()?.checked_mul(channels)?;
+        let last = usize::try_from(end).ok()?.checked_mul(channels)?;
+        let samples = self.samples.get(first..last)?;
+        let frames = samples
+            .chunks_exact(channels)
+            .map(|frame| match *frame {
+                [mono] => [mono, mono],
+                [left, right] => [left, right],
+                _ => unreachable!("a SourceAudio has one or two channels"),
+            })
+            .collect();
+        Some(StereoBuffer::new(
+            SampleRate::from_hz(self.sample_rate),
+            frames,
+        ))
+    }
+
     /// The samples of `channel` at `rate`.
     fn channel_at(&self, channel: usize, rate: u32) -> Vec<f32> {
         let samples: Vec<f32> = self

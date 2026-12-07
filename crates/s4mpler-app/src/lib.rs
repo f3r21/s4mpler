@@ -148,6 +148,13 @@ pub struct App {
     view: View,
     /// Where the shown Source plays from.
     playhead: SourceFrames,
+    /// The range of the shown Source selected in the Overview or the Zoom, first frame
+    /// first; Return or Make Chop turns it into a Chop.
+    range: Option<[SourceFrames; 2]>,
+    /// The Chop each Pad's audio in the engine was cut for; a Pad without one is absent.
+    engine_chops: BTreeMap<PadId, Chop>,
+    /// Why the last Chop could not be made.
+    chop_message: Option<String>,
     transport: Transport,
     /// Redraws the window when a Source's peaks are built in the background.
     egui_ctx: egui::Context,
@@ -248,6 +255,9 @@ impl App {
             .unwrap_or_default();
         let audio = AudioOutput::open(&host, &pads, &settings)?;
         Ok(Self {
+            range: None,
+            engine_chops: chops_of(&project),
+            chop_message: None,
             host,
             pads,
             settings,
@@ -335,6 +345,7 @@ impl App {
             self.project_messages.push(warning);
         }
         self.pads = engine_pads(&project, &sources);
+        self.engine_chops = chops_of(&project);
         self.pad_area = PadArea::new(&self.pads);
         self.draft = None;
         match AudioOutput::open(&self.host, &self.pads, &self.settings) {
@@ -351,6 +362,8 @@ impl App {
         // The new audio output plays no Source.
         self.transport = Transport::Stopped;
         self.playhead = SourceFrames(0);
+        self.range = None;
+        self.chop_message = None;
         self.last_written = project.clone();
         self.project = OpenProject::new(project);
         self.project_folder = folder;
@@ -564,6 +577,68 @@ impl App {
         };
         if changed {
             self.play_project_settings();
+            self.play_project_chops();
+        }
+    }
+
+    /// Gives the engine, and the Pads as they show, the audio of every Pad whose Chop
+    /// changed since the engine last got one, after an edit, an undo or a redo. A Chop
+    /// whose Source has no audio stays silent.
+    ///
+    /// Each changed Chop is cut from its Source here, converted and swapped into the
+    /// running engine without stopping audio (ADR-0005); `self.pads` keeps it for the
+    /// next audio restart.
+    fn play_project_chops(&mut self) {
+        for pad in PadId::all() {
+            let chop = self.project.project().pad(pad).chop;
+            if self.engine_chops.get(&pad).copied() == chop {
+                continue;
+            }
+            let audio = chop.and_then(|chop| {
+                let loaded = self.loaded.get(&chop.source)?;
+                loaded.audio.stereo_range(chop.start.0, chop.end.0)
+            });
+            match chop {
+                Some(chop) => self.engine_chops.insert(pad, chop),
+                None => self.engine_chops.remove(&pad),
+            };
+            self.pad_area.set_chop(pad, audio.as_ref());
+            self.audio.set_chop(engine_pad(pad), audio.as_ref());
+            self.pads[engine_pad(pad)].chop = audio;
+        }
+    }
+
+    /// Return or Make Chop in the Chop View: turns the selected range of the shown Source
+    /// into a Chop on the Pad the assignment rule gives, and selects that Pad. When all
+    /// 64 Pads hold Chops, the Project stays unchanged and a message says why.
+    fn make_chop(&mut self) {
+        let (Some(source), Some([start, end])) = (self.shown_source, self.range) else {
+            return;
+        };
+        if start >= end {
+            return;
+        }
+        let (selected, bank) = (self.pad_area.selected(), self.pad_area.bank());
+        let pad = self.project.project().pad_for_new_chop(selected, bank);
+        let chop = Chop { source, start, end };
+        match self.project.apply(Edit::CreateChop {
+            chop,
+            selected,
+            bank,
+        }) {
+            Ok(()) => {
+                self.range = None;
+                self.chop_message = None;
+                if let Some(pad) = pad {
+                    self.pad_area.select(pad);
+                }
+                self.play_project_chops();
+            }
+            Err(err) => {
+                let message = format!("The Chop can't be made: {err}.");
+                tracing::warn!("{message}");
+                self.chop_message = Some(message);
+            }
         }
     }
 
@@ -680,6 +755,7 @@ impl App {
             self.stop_source();
             self.transport = Transport::Stopped;
             self.playhead = SourceFrames(0);
+            self.range = None;
         }
         self.shown_source = Some(id);
     }
@@ -841,7 +917,12 @@ impl App {
                 clicked = Some(source.id);
             }
         }
-        for message in self.project_messages.iter().chain(&self.import_messages) {
+        for message in self
+            .project_messages
+            .iter()
+            .chain(&self.import_messages)
+            .chain(&self.chop_message)
+        {
             ui.add_space(tokens.space.s3);
             ui.label(tokens.text.body.job(message, kit.colors.danger));
         }
@@ -855,6 +936,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.audio.log_errors();
+        self.audio.drop_released();
         self.convert_sources_to(self.audio.sample_rate());
         for loaded in self.loaded.values_mut() {
             loaded.collect_peaks();
@@ -908,6 +990,12 @@ impl eframe::App for App {
             && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Space))
         {
             self.toggle_source();
+        }
+        if self.view == View::Chop
+            && !typing
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
+        {
+            self.make_chop();
         }
         self.follow_playback(&ctx);
 
@@ -976,11 +1064,20 @@ impl eframe::App for App {
                         shown,
                         playhead: self.playhead,
                         playing: self.transport == Transport::Playing,
+                        range: self.range,
                     };
                     let input = chop_view::show(ui, &state, &mut self.pad_area);
                     commands.extend(input.commands);
                     if let Some(pad) = input.select {
                         self.pad_area.select(pad);
+                        ui.ctx().request_repaint();
+                    }
+                    if let Some(range) = input.range {
+                        self.range = Some(range);
+                        ui.ctx().request_repaint();
+                    }
+                    if input.make_chop {
+                        self.make_chop();
                         ui.ctx().request_repaint();
                     }
                     if let Some(playhead) = input.playhead {
@@ -1035,6 +1132,13 @@ fn undo_keys(input: &mut egui::InputState) -> Vec<MenuCommand> {
     .filter(|&(modifiers, _)| input.consume_key(modifiers, egui::Key::Z))
     .map(|(_, command)| command)
     .collect()
+}
+
+/// The Chop of each Pad of `project` that holds one.
+fn chops_of(project: &Project) -> BTreeMap<PadId, Chop> {
+    PadId::all()
+        .filter_map(|pad| Some((pad, project.pad(pad).chop?)))
+        .collect()
 }
 
 /// The engine's id of the Project's Pad `id`.
