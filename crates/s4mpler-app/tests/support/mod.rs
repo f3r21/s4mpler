@@ -4,6 +4,8 @@
 //! allocator below, a heap allocation or deallocation inside it aborts the test binary.
 
 pub mod simulated_device;
+#[path = "../../../s4mpler-engine/tests/support/wav.rs"]
+pub mod wav;
 
 use egui_kittest::{Harness, HarnessBuilder};
 use s4mpler_app::App;

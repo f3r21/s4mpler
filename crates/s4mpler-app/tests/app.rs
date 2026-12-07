@@ -3,8 +3,8 @@
 mod support;
 
 use egui_kittest::kittest::Queryable as _;
-use s4mpler_engine::test_sound;
-use support::{BUFFER_FRAMES, SimulatedDevice, start_app, start_app_rendered};
+use s4mpler_engine::{SampleRate, test_sound};
+use support::{BUFFER_FRAMES, SimulatedDevice, start_app, start_app_rendered, wav::read_golden};
 
 #[test]
 fn m0_ac_04_window_shows_the_app_name_and_one_pad() {
@@ -54,13 +54,13 @@ fn m0_ac_07_scenario_key_1_plays_the_golden_test_sound() {
         env!("CARGO_MANIFEST_DIR"),
         "/../s4mpler-engine/tests/golden/m0_ac_06_pad_event_at_frame_0.wav"
     );
-    let mut golden = hound::WavReader::open(GOLDEN).expect("open the M0-AC-06 golden WAV");
-    assert_eq!(golden.spec().channels, 2, "the golden is stereo");
-    assert_eq!(golden.spec().sample_rate, 48_000, "the golden is at 48 kHz");
-    let golden: Vec<f32> = golden
-        .samples::<f32>()
-        .collect::<Result<_, _>>()
-        .expect("read the golden samples");
+    let golden = read_golden(GOLDEN.as_ref());
+    assert_eq!(
+        golden.sample_rate(),
+        SampleRate::from_hz(48_000),
+        "the golden is at 48 kHz"
+    );
+    let golden: Vec<f32> = golden.frames().iter().flatten().copied().collect();
     let buffers = golden.len() / 2 / BUFFER_FRAMES;
 
     let device = SimulatedDevice::new();

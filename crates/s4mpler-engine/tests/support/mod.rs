@@ -9,9 +9,12 @@
 // Each test binary uses only part of this module.
 #![allow(dead_code)]
 
+mod wav;
+
 use std::path::PathBuf;
 
-use s4mpler_engine::{SampleRate, StereoBuffer};
+use s4mpler_engine::StereoBuffer;
+use wav::{read_golden, wav_spec};
 
 #[global_allocator]
 static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
@@ -20,15 +23,6 @@ fn golden_path(name: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("tests/golden")
         .join(format!("{name}.wav"))
-}
-
-fn wav_spec(sample_rate: SampleRate) -> hound::WavSpec {
-    hound::WavSpec {
-        channels: 2,
-        sample_rate: sample_rate.hz(),
-        bits_per_sample: 32,
-        sample_format: hound::SampleFormat::Float,
-    }
 }
 
 /// Fails unless `actual` matches the golden WAV `name` within `tolerance`
@@ -46,21 +40,13 @@ pub fn assert_matches_golden(name: &str, actual: &StereoBuffer, tolerance: f32) 
         return;
     }
 
-    let mut reader = hound::WavReader::open(&path).unwrap_or_else(|err| {
-        panic!(
-            "cannot open golden file {}: {err}; run `cargo xtask bless`",
-            path.display()
-        )
-    });
+    let expected = read_golden(&path);
     assert_eq!(
-        reader.spec(),
-        wav_spec(actual.sample_rate()),
-        "WAV format of {name}"
+        expected.sample_rate(),
+        actual.sample_rate(),
+        "sample rate of {name}"
     );
-    let expected: Vec<f32> = reader
-        .samples::<f32>()
-        .collect::<Result<_, _>>()
-        .expect("read golden samples");
+    let expected: Vec<f32> = expected.frames().iter().flatten().copied().collect();
     let actual: Vec<f32> = actual.frames().iter().flatten().copied().collect();
     assert_eq!(actual.len(), expected.len(), "sample count of {name}");
     let (index, difference) = actual
