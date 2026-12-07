@@ -5,8 +5,9 @@ mod support;
 use std::time::Duration;
 
 use s4mpler_engine::{
-    Bank, ChokeGroup, FrameCount, OutputFrame, PadEvent, PadId, PadSettings, Pads, RenderSettings,
-    SampleRate, StereoBuffer, TriggerMode, VoiceMode, render_offline, test_sound,
+    Bank, ChokeGroup, Filter, FilterType, FrameCount, OutputFrame, PadEvent, PadId, PadSettings,
+    Pads, RenderSettings, SampleRate, StereoBuffer, TriggerMode, VoiceMode, render_offline,
+    test_sound,
 };
 use support::{assert_matches_golden, in_child_process, run_in_child_process};
 
@@ -529,6 +530,267 @@ fn m1_ac_14_release_matches_golden() {
     let output = render_offline(settings(4800), &pads, &events).expect("rates match");
 
     assert_matches_golden("m1_ac_14_release", &output, 1e-5);
+}
+
+/// A Chop of `length` frames rising in steps of 1/`length`, from 1/`length` at the
+/// first frame to 1 at the last, the same on both channels.
+fn ramp(length: usize) -> StereoBuffer {
+    let frames = (1..=length)
+        .map(|n| [n as f32 / length as f32; 2])
+        .collect();
+    StereoBuffer::new(SAMPLE_RATE, frames)
+}
+
+#[test]
+fn m1_ac_14_reverse_plays_the_chop_from_its_end_to_its_start() {
+    let output = render_one_press(ramp(16), 32, |settings| settings.reverse = true);
+
+    for frame in 0..16 {
+        let expected = (16 - frame) as f32 / 16.0;
+        assert_level(&output, frame..frame + 1, expected, "reversed ramp");
+    }
+    assert_level(&output, 16..32, 0.0, "after the Chop");
+}
+
+#[test]
+fn m1_ac_14_reverse_matches_golden() {
+    let output = render_one_press(sine(440.0, 4800), 4800, |settings| {
+        settings.reverse = true;
+        settings.semitones = 3;
+    });
+
+    assert_matches_golden("m1_ac_14_reverse", &output, 1e-5);
+}
+
+/// 10 ms at 48 kHz: the loop crossfade.
+const CROSSFADE_FRAMES: usize = 480;
+
+#[test]
+fn m1_ac_14_loop_crossfades_the_chop_end_into_its_start_with_equal_power() {
+    // A 2000-frame ramp: each pass after the first starts at frame 480, and the last
+    // 480 frames of each pass cross into the first 480 frames of the Chop.
+    let output = render_one_press(ramp(2000), 6000, |settings| settings.looping = true);
+    let ramp_at = |frame: usize| (frame + 1) as f32 / 2000.0;
+    let half_power = std::f32::consts::FRAC_1_SQRT_2;
+
+    assert_level(
+        &output,
+        0..1,
+        ramp_at(0),
+        "the first pass starts at the start",
+    );
+    assert_level(&output, 1519..1520, ramp_at(1519), "before the crossfade");
+    assert_level(
+        &output,
+        1760..1761,
+        (ramp_at(1760) + ramp_at(240)) * half_power,
+        "halfway through the crossfade",
+    );
+    assert_level(&output, 2000..2001, ramp_at(480), "the second pass");
+    // The second pass is 1520 frames long.
+    assert_level(&output, 3520..3521, ramp_at(480), "the third pass");
+}
+
+#[test]
+fn m1_ac_14_loop_reversed_repeats_from_the_end_to_the_start() {
+    let output = render_one_press(ramp(2000), 4000, |settings| {
+        settings.looping = true;
+        settings.reverse = true;
+    });
+    let reversed_at = |frame: usize| (2000 - frame) as f32 / 2000.0;
+
+    assert_level(&output, 0..1, reversed_at(0), "the first pass");
+    assert_level(&output, 2000..2001, reversed_at(480), "the second pass");
+}
+
+#[test]
+fn m1_ac_14_loop_matches_golden() {
+    let output = render_one_press(sine(440.0, 2000), 9600, |settings| {
+        settings.looping = true;
+    });
+
+    assert_matches_golden("m1_ac_14_loop", &output, 1e-5);
+}
+
+#[test]
+fn m1_ac_14_a_looping_gate_pad_loops_until_released_then_releases() {
+    let a1 = pad(Bank::A, 1);
+    let mut pads = Pads::new();
+    pads[a1].chop = Some(constant(0.5, 1000));
+    pads[a1].settings.looping = true;
+    pads[a1].settings.trigger_mode = TriggerMode::Gate;
+    pads[a1].settings.release = Duration::from_millis(10);
+    let events = [press(a1, 0), release(a1, 5000)];
+
+    let output = render_offline(settings(8000), &pads, &events).expect("rates match");
+
+    // Passes after the first are 520 frames, from frame 1000 on, and cross into the
+    // next pass in their last 480: frame 4130 is early in the eighth pass.
+    assert_level(&output, 4130..4131, 0.5, "held past seven passes");
+    // The release lasts 480 frames.
+    assert_level(&output, 5480..8000, 0.0, "after the release");
+}
+
+#[test]
+fn m1_ac_14_a_looping_one_shot_pad_loops_past_its_release_until_stopped() {
+    let a1 = pad(Bank::A, 1);
+    let mut pads = Pads::new();
+    pads[a1].chop = Some(constant(0.5, 1000));
+    pads[a1].settings.looping = true;
+    let events = [
+        press(a1, 0),
+        release(a1, 100),
+        PadEvent::Stop {
+            pad: a1,
+            at: OutputFrame(10_000),
+        },
+    ];
+
+    let output = render_offline(settings(12_000), &pads, &events).expect("rates match");
+
+    // Frame 9330 is early in the eighteenth pass, before its crossfade.
+    assert_level(&output, 9330..9331, 0.5, "still looping, 17 passes in");
+    assert_level(&output, 10_000 + FADE_FRAMES..12_000, 0.0, "after the stop");
+}
+
+#[test]
+fn m1_ac_20_the_loop_joint_is_no_steeper_than_the_crossfade_allows() {
+    // 480 Hz is 100 frames per period; 4825 frames end a quarter period in, at the
+    // sine's peak, so a joint without a crossfade would jump by 0.5.
+    let (amplitude, frequency, length) = (0.5_f64, 480.0_f64, 4825);
+    let output = render_one_press(sine(frequency, length), 5 * length, |settings| {
+        settings.looping = true;
+    });
+
+    // The crossfade sums the sine at two phases, a·cos + b·sin over 480 frames. Its
+    // step per frame is at most √2 times the sine's steepest step plus √2 times
+    // the amplitude times the steepest step of the crossfade gains, π/2 per 480 frames.
+    let sine_step = std::f64::consts::TAU * frequency / 48_000.0 * amplitude;
+    let gain_step = std::f64::consts::FRAC_PI_2 / CROSSFADE_FRAMES as f64 * amplitude;
+    let allowed = (std::f64::consts::SQRT_2 * (sine_step + gain_step)) as f32;
+    let frames = output.frames();
+    for frame in 1..frames.len() {
+        let step = (frames[frame][0] - frames[frame - 1][0]).abs();
+        assert!(
+            step <= allowed,
+            "frame {frame} steps by {step}, more than {allowed}"
+        );
+    }
+    assert!(
+        frames[5 * length - 1][0] != 0.0,
+        "the loop stopped before the end of the render"
+    );
+}
+
+/// The amplitude of the steady sine in the left channel of `output`'s last 9600
+/// frames, from their RMS. 9600 frames hold whole periods of every sine these tests
+/// use: 250, 1000 and 4000 Hz at 48 kHz.
+fn steady_amplitude(output: &StereoBuffer) -> f64 {
+    let frames = output.frames();
+    let tail = &frames[frames.len() - 9600..];
+    let power = tail
+        .iter()
+        .map(|frame| f64::from(frame[0]).powi(2))
+        .sum::<f64>()
+        / tail.len() as f64;
+    (2.0 * power).sqrt()
+}
+
+/// Renders a 0.5-amplitude sine at `frequency` Hz through the filter for 0.5 s and
+/// returns the gain of its steady part.
+fn filter_gain(frequency: f64, filter: Filter) -> f64 {
+    let output = render_one_press(sine(frequency, 24_000), 24_000, |settings| {
+        settings.filter = filter;
+    });
+    steady_amplitude(&output) / 0.5
+}
+
+/// The gain at `frequency` of the 2-pole analogue filter with quality `q` and cutoff
+/// `cutoff`, moved to 48 kHz by the bilinear transform with the cutoff prewarped:
+/// textbook formulas, `low_pass` 1 / |1 − w² + jw/q| and high-pass w² times that,
+/// with w = tan(π·frequency/48 000) / tan(π·cutoff/48 000).
+fn bilinear_gain(low_pass: bool, frequency: f64, cutoff: f64, q: f64) -> f64 {
+    let warp = |hz: f64| (std::f64::consts::PI * hz / 48_000.0).tan();
+    let w = warp(frequency) / warp(cutoff);
+    let low = 1.0 / ((1.0 - w * w).powi(2) + (w / q).powi(2)).sqrt();
+    if low_pass { low } else { w * w * low }
+}
+
+fn filter(filter_type: FilterType, cutoff: f32, resonance: f32) -> Filter {
+    Filter {
+        filter_type,
+        cutoff,
+        resonance,
+    }
+}
+
+/// Fails unless `actual` is within 1 % of `expected`.
+fn assert_gain(actual: f64, expected: f64, what: &str) {
+    assert!(
+        (actual / expected - 1.0).abs() <= 0.01,
+        "{what}: gain {actual}, expected {expected}"
+    );
+}
+
+#[test]
+fn m1_ac_14_low_pass_passes_low_frequencies_and_cuts_high_ones_at_12_db_per_octave() {
+    let low_pass = filter(FilterType::LowPass, 1000.0, 0.0);
+    let butterworth = std::f64::consts::FRAC_1_SQRT_2;
+
+    for frequency in [250.0, 1000.0, 4000.0] {
+        assert_gain(
+            filter_gain(frequency, low_pass),
+            bilinear_gain(true, frequency, 1000.0, butterworth),
+            &format!("{frequency} Hz"),
+        );
+    }
+}
+
+#[test]
+fn m1_ac_14_low_pass_at_full_resonance_peaks_at_q_10_at_the_cutoff() {
+    let gain = filter_gain(1000.0, filter(FilterType::LowPass, 1000.0, 100.0));
+
+    assert_gain(gain, 10.0, "at the cutoff");
+}
+
+#[test]
+fn m1_ac_14_high_pass_passes_high_frequencies_and_cuts_low_ones_at_12_db_per_octave() {
+    let high_pass = filter(FilterType::HighPass, 1000.0, 0.0);
+    let butterworth = std::f64::consts::FRAC_1_SQRT_2;
+
+    for frequency in [250.0, 1000.0, 4000.0] {
+        assert_gain(
+            filter_gain(frequency, high_pass),
+            bilinear_gain(false, frequency, 1000.0, butterworth),
+            &format!("{frequency} Hz"),
+        );
+    }
+}
+
+#[test]
+fn m1_ac_14_high_pass_at_half_resonance_has_the_q_halfway_from_0_707_to_10() {
+    // 0.707 + (10 − 0.707) / 2 = 5.354.
+    let gain = filter_gain(1000.0, filter(FilterType::HighPass, 1000.0, 50.0));
+
+    assert_gain(gain, 5.354, "at the cutoff");
+}
+
+#[test]
+fn m1_ac_14_low_pass_matches_golden() {
+    let output = render_one_press(sine(440.0, 4800), 4800, |settings| {
+        settings.filter = filter(FilterType::LowPass, 300.0, 40.0);
+    });
+
+    assert_matches_golden("m1_ac_14_low_pass", &output, 1e-5);
+}
+
+#[test]
+fn m1_ac_14_high_pass_matches_golden() {
+    let output = render_one_press(sine(440.0, 4800), 4800, |settings| {
+        settings.filter = filter(FilterType::HighPass, 2000.0, 40.0);
+    });
+
+    assert_matches_golden("m1_ac_14_high_pass", &output, 1e-5);
 }
 
 /// Proves the allocation guard that wraps engine processing in tests: an allocation
