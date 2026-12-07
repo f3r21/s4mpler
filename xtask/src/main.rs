@@ -51,16 +51,9 @@ const CI_STEPS: &[&[&str]] = &[
 ];
 
 fn ci() -> ExitCode {
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let cargo = cargo();
     for args in CI_STEPS {
-        let shown = args.join(" ");
-        eprintln!("xtask ci: cargo {shown}");
-        let status = Command::new(&cargo)
-            .args(*args)
-            .status()
-            .unwrap_or_else(|err| panic!("failed to start `cargo {shown}`: {err}"));
-        if !status.success() {
-            eprintln!("xtask ci: `cargo {shown}` failed ({status})");
+        if !run("ci", Command::new(&cargo).args(*args)) {
             return ExitCode::FAILURE;
         }
     }
@@ -71,16 +64,11 @@ fn ci() -> ExitCode {
 /// Runs the tests with the variables that make them write their golden files:
 /// `S4MPLER_BLESS` for golden WAVs, `UPDATE_SNAPSHOTS` for egui_kittest image snapshots.
 fn bless() -> ExitCode {
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
-    eprintln!("xtask bless: cargo test --workspace --locked");
-    let status = Command::new(&cargo)
-        .args(["test", "--workspace", "--locked"])
+    let mut test = Command::new(cargo());
+    test.args(["test", "--workspace", "--locked"])
         .env("S4MPLER_BLESS", "1")
-        .env("UPDATE_SNAPSHOTS", "1")
-        .status()
-        .unwrap_or_else(|err| panic!("failed to start `cargo test`: {err}"));
-    if !status.success() {
-        eprintln!("xtask bless: `cargo test` failed ({status})");
+        .env("UPDATE_SNAPSHOTS", "1");
+    if !run("bless", &mut test) {
         return ExitCode::FAILURE;
     }
     eprintln!("xtask bless: golden files written; review the diff before committing");
@@ -100,7 +88,7 @@ const MICROPHONE_USAGE: &str =
 /// Builds `s4mpler-app` in release mode, assembles `target/bundle/s4mpler.app`,
 /// signs it and checks the signature with `codesign --verify --deep --strict`.
 fn bundle() -> ExitCode {
-    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned());
+    let cargo = cargo();
     let target = std::env::var_os("CARGO_TARGET_DIR")
         .map_or_else(|| workspace_root().join("target"), PathBuf::from);
 
@@ -191,6 +179,11 @@ fn app_version(cargo: &str) -> String {
         .next()
         .expect("rsplit yields one part or more")
         .to_owned()
+}
+
+/// The cargo that runs xtask, so every step uses the same toolchain.
+fn cargo() -> String {
+    std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_owned())
 }
 
 fn workspace_root() -> PathBuf {
