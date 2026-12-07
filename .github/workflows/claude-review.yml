@@ -45,7 +45,7 @@ jobs:
            {"type":"result","subtype":"success","is_error":true,"result":"Credit balance is too low"}]
           EOF
           echo "execution_file=$RUNNER_TEMP/simulated-execution.json" >> "$GITHUB_OUTPUT"
-          echo 'structured_output={"summary":"Simulated review.","findings":[{"blocking":true,"axis":"standards","location":"crates/s4mpler-engine/src/lib.rs:8","title":"Simulated: allocates on the audio thread","detail":"ADR-0005."}]}' >> "$GITHUB_OUTPUT"
+          echo 'structured_output={"summary":"Simulated review.","findings":[{"blocking":false,"axis":"standards","title":"Simulated: a non-blocking nit","detail":"n/a"}]}' >> "$GITHUB_OUTPUT"
 
       - name: Review with the code-review skill
         if: false
