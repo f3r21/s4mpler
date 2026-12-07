@@ -171,6 +171,35 @@ fn m0_ac_05_key_1_plays_the_test_sound_on_a_mono_16_bit_integer_device() {
     );
 }
 
+/// The stop-Pad event travels the engine queue like a press: Shift with key `1` fades
+/// the test sound out within 2 ms (96 frames, inside the next 128-frame buffer).
+#[test]
+fn m1_ac_30_shift_and_key_1_stops_the_test_sound() {
+    let device = SimulatedDevice::new();
+    let mut harness = start_app(&device);
+    harness.key_press(eframe::egui::Key::Num1);
+    harness.run();
+    let playing = device.render_buffer();
+    assert!(
+        playing.iter().flatten().any(|&sample| sample != 0.0),
+        "key 1 plays the test sound"
+    );
+
+    harness.key_press_modifiers(eframe::egui::Modifiers::SHIFT, eframe::egui::Key::Num1);
+    harness.run();
+    let fading = device.render_buffer();
+    let after = device.render_buffer();
+
+    assert!(
+        fading[96..].iter().flatten().all(|&sample| sample == 0.0),
+        "the test sound is silent 2 ms after Shift+1"
+    );
+    assert!(
+        after.iter().flatten().all(|&sample| sample == 0.0),
+        "the test sound stays stopped"
+    );
+}
+
 #[test]
 fn m0_ac_08_window_matches_the_approved_snapshot() {
     let device = SimulatedDevice::new();

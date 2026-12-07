@@ -2,23 +2,326 @@
 
 mod support;
 
+use std::time::Duration;
+
 use s4mpler_engine::{
-    FrameCount, OutputFrame, PadEvent, RenderSettings, SampleRate, render_offline, test_sound,
+    Bank, ChokeGroup, FrameCount, OutputFrame, PadEvent, PadId, Pads, RenderSettings, SampleRate,
+    StereoBuffer, TriggerMode, VoiceMode, render_offline, test_sound,
 };
 use support::{assert_matches_golden, in_child_process, run_in_child_process};
 
+const SAMPLE_RATE: SampleRate = SampleRate::from_hz(48_000);
+/// 2 ms at 48 kHz: the longest a fade-out may take.
+const FADE_FRAMES: usize = 96;
+
+fn settings(length: usize) -> RenderSettings {
+    RenderSettings {
+        sample_rate: SAMPLE_RATE,
+        buffer_size: FrameCount(128),
+        length: FrameCount(length),
+    }
+}
+
+fn pad(bank: Bank, number: u8) -> PadId {
+    PadId::new(bank, number).expect("Pad numbers run from 1 to 16")
+}
+
+/// A Chop of `length` frames of `level` on both channels.
+fn constant(level: f32, length: usize) -> StereoBuffer {
+    StereoBuffer::new(SAMPLE_RATE, vec![[level, level]; length])
+}
+
+/// A Chop of `length` frames whose first frame is 1 and whose others are silent.
+fn impulse(length: usize) -> StereoBuffer {
+    let mut frames = vec![[0.0, 0.0]; length];
+    frames[0] = [1.0, 1.0];
+    StereoBuffer::new(SAMPLE_RATE, frames)
+}
+
+fn press(pad: PadId, at: u64) -> PadEvent {
+    PadEvent::Press {
+        pad,
+        at: OutputFrame(at),
+    }
+}
+
+fn release(pad: PadId, at: u64) -> PadEvent {
+    PadEvent::Release {
+        pad,
+        at: OutputFrame(at),
+    }
+}
+
 #[test]
 fn m0_ac_06_pad_event_at_frame_0_matches_golden() {
-    let settings = RenderSettings {
-        sample_rate: SampleRate::from_hz(48_000),
-        buffer_size: FrameCount(128),
-        length: FrameCount(100 * 128),
-    };
-    let events = [PadEvent::Press { at: OutputFrame(0) }];
+    let mut pads = Pads::new();
+    pads[pad(Bank::A, 1)].chop = Some(test_sound());
+    let events = [press(pad(Bank::A, 1), 0)];
 
-    let output = render_offline(settings, &test_sound(), &events).expect("rates match");
+    let output = render_offline(settings(100 * 128), &pads, &events).expect("rates match");
 
     assert_matches_golden("m0_ac_06_pad_event_at_frame_0", &output, 1e-6);
+}
+
+#[test]
+fn m1_ac_11_a_press_starts_a_voice_in_the_next_rendered_buffer() {
+    let mut pads = Pads::new();
+    pads[pad(Bank::C, 7)].chop = Some(impulse(16));
+    // The press arrives between two buffers of 128 frames.
+    let events = [press(pad(Bank::C, 7), 256)];
+
+    let output = render_offline(settings(512), &pads, &events).expect("rates match");
+
+    for (frame, &[left, right]) in output.frames().iter().enumerate() {
+        let expected = if frame == 256 { 1.0 } else { 0.0 };
+        assert_eq!((left, right), (expected, expected), "frame {frame}");
+    }
+}
+
+#[test]
+fn m1_ac_11_a_pad_without_a_chop_stays_silent() {
+    let mut pads = Pads::new();
+    pads[pad(Bank::A, 1)].chop = Some(constant(0.5, 1024));
+    let events = [press(pad(Bank::A, 2), 0), press(pad(Bank::D, 16), 100)];
+
+    let output = render_offline(settings(1024), &pads, &events).expect("rates match");
+
+    assert!(
+        output
+            .frames()
+            .iter()
+            .flatten()
+            .all(|&sample| sample == 0.0),
+        "pressing Pads without a Chop played something"
+    );
+}
+
+#[test]
+fn m1_ac_16_a_held_gate_pad_sounds_and_enters_release_when_released() {
+    let a1 = pad(Bank::A, 1);
+    let mut pads = Pads::new();
+    pads[a1].chop = Some(constant(0.5, 48_000));
+    pads[a1].settings.trigger_mode = TriggerMode::Gate;
+    // 10 ms: 480 frames at 48 kHz.
+    pads[a1].settings.release = Duration::from_millis(10);
+    let events = [press(a1, 0), release(a1, 1000)];
+
+    let output = render_offline(settings(2000), &pads, &events).expect("rates match");
+
+    let left = |frame: usize| output.frames()[frame][0];
+    for frame in 0..=1000 {
+        assert_eq!(left(frame), 0.5, "frame {frame}, while held");
+    }
+    // Halfway through the release, the level has fallen linearly to half.
+    assert!(
+        (left(1240) - 0.25).abs() <= 1e-6,
+        "frame 1240: {}",
+        left(1240)
+    );
+    assert!(
+        left(1239) > left(1240) && left(1240) > left(1241),
+        "release falls"
+    );
+    for frame in 1480..2000 {
+        assert_eq!(left(frame), 0.0, "frame {frame}, after the release");
+    }
+}
+
+#[test]
+fn m1_ac_16_releasing_a_one_shot_pad_does_not_change_its_voice() {
+    let a1 = pad(Bank::A, 1);
+    let mut pads = Pads::new();
+    pads[a1].chop = Some(constant(0.5, 48_000));
+    pads[a1].settings.trigger_mode = TriggerMode::OneShot;
+    pads[a1].settings.release = Duration::from_millis(10);
+    let events = [press(a1, 0), release(a1, 1000)];
+
+    let output = render_offline(settings(2000), &pads, &events).expect("rates match");
+
+    for (frame, &[left, right]) in output.frames().iter().enumerate() {
+        assert_eq!((left, right), (0.5, 0.5), "frame {frame}");
+    }
+}
+
+/// Fails unless every frame of `output` in `frames` is `level` on both channels,
+/// within rounding.
+fn assert_level(output: &StereoBuffer, frames: std::ops::Range<usize>, level: f32, what: &str) {
+    for frame in frames {
+        for (channel, sample) in output.frames()[frame].into_iter().enumerate() {
+            assert!(
+                (sample - level).abs() <= 1e-6,
+                "{what}: frame {frame}, channel {channel} is {sample}, not {level}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m1_ac_17_pressing_a_sounding_mono_pad_fades_its_voice_and_starts_a_new_one() {
+    let a1 = pad(Bank::A, 1);
+    let mut pads = Pads::new();
+    pads[a1].chop = Some(constant(0.5, 48_000));
+    pads[a1].settings.voice_mode = VoiceMode::Mono;
+    let events = [press(a1, 0), press(a1, 1000)];
+
+    let output = render_offline(settings(4000), &pads, &events).expect("rates match");
+
+    assert_level(&output, 0..1000, 0.5, "one Voice");
+    assert!(
+        output.frames()[1000][0] > 0.5,
+        "the old Voice still sounds, fading, as the new one starts"
+    );
+    assert_level(
+        &output,
+        1000 + FADE_FRAMES..4000,
+        0.5,
+        "the new Voice alone",
+    );
+}
+
+#[test]
+fn m1_ac_17_pressing_a_sounding_poly_pad_layers_both_voices() {
+    let a1 = pad(Bank::A, 1);
+    let mut pads = Pads::new();
+    pads[a1].chop = Some(constant(0.25, 48_000));
+    pads[a1].settings.voice_mode = VoiceMode::Poly;
+    let events = [press(a1, 0), press(a1, 1000)];
+
+    let output = render_offline(settings(4000), &pads, &events).expect("rates match");
+
+    assert_level(&output, 0..1000, 0.25, "one Voice");
+    assert_level(&output, 1000..4000, 0.5, "both Voices");
+}
+
+#[test]
+fn m1_ac_18_starting_a_pad_fades_the_other_pads_of_its_choke_group_only() {
+    let (closed_hat, open_hat, other_group, no_group) = (
+        pad(Bank::A, 2),
+        pad(Bank::B, 5),
+        pad(Bank::A, 3),
+        pad(Bank::A, 4),
+    );
+    let mut pads = Pads::new();
+    for (pad, level, group) in [
+        (open_hat, 0.125, ChokeGroup::new(1)),
+        (closed_hat, 0.25, ChokeGroup::new(1)),
+        (other_group, 0.0625, ChokeGroup::new(2)),
+        (no_group, 0.03125, None),
+    ] {
+        pads[pad].chop = Some(constant(level, 48_000));
+        pads[pad].settings.choke_group = group;
+    }
+    let events = [
+        press(open_hat, 0),
+        press(other_group, 0),
+        press(no_group, 0),
+        press(closed_hat, 1000),
+    ];
+
+    let output = render_offline(settings(4000), &pads, &events).expect("rates match");
+
+    assert_level(
+        &output,
+        0..1000,
+        0.125 + 0.0625 + 0.03125,
+        "before the choke",
+    );
+    assert_level(
+        &output,
+        1000 + FADE_FRAMES..4000,
+        0.25 + 0.0625 + 0.03125,
+        "the open hat choked, the others still sounding",
+    );
+}
+
+#[test]
+fn m1_ac_30_a_stop_pad_event_fades_every_voice_of_that_pad() {
+    let (stopped, other) = (pad(Bank::A, 1), pad(Bank::A, 2));
+    let mut pads = Pads::new();
+    pads[stopped].chop = Some(constant(0.25, 48_000));
+    pads[stopped].settings.voice_mode = VoiceMode::Poly;
+    pads[other].chop = Some(constant(0.125, 48_000));
+    let events = [
+        press(stopped, 0),
+        press(stopped, 10),
+        press(other, 0),
+        PadEvent::Stop {
+            pad: stopped,
+            at: OutputFrame(1000),
+        },
+    ];
+
+    let output = render_offline(settings(4000), &pads, &events).expect("rates match");
+
+    assert_level(&output, 10..1000, 0.25 + 0.25 + 0.125, "all three Voices");
+    assert_level(
+        &output,
+        1000 + FADE_FRAMES..4000,
+        0.125,
+        "the other Pad alone",
+    );
+}
+
+/// All 64 Pads, Poly, each holding a long Chop at its own level: Pad `n` of
+/// [`PadId::all`], counting from 0, at `(n + 1) / 4096`. Every sum of these levels
+/// is exact in `f32`, so the output tells which Voices sound.
+fn pads_at_distinct_levels() -> Pads {
+    let mut pads = Pads::new();
+    for (n, pad) in PadId::all().enumerate() {
+        pads[pad].chop = Some(constant((n + 1) as f32 / 4096.0, 48_000));
+        pads[pad].settings.voice_mode = VoiceMode::Poly;
+    }
+    pads
+}
+
+/// Presses all 64 Pads, one per frame, in reverse order: D16 at frame 0, so D16's
+/// Voice is the oldest, and A1 at frame 63.
+fn press_all_pads_from_d16() -> Vec<PadEvent> {
+    let all: Vec<PadId> = PadId::all().collect();
+    all.iter()
+        .rev()
+        .enumerate()
+        .map(|(frame, &pad)| press(pad, frame as u64))
+        .collect()
+}
+
+#[test]
+fn m1_ac_19_a_65th_voice_stops_the_oldest_voice_when_none_is_in_release() {
+    let pads = pads_at_distinct_levels();
+    let mut events = press_all_pads_from_d16();
+    events.push(press(pad(Bank::A, 1), 100));
+
+    let output = render_offline(settings(400), &pads, &events).expect("rates match");
+
+    // Levels 1 to 64, in 4096ths, sum to 2080.
+    assert_level(&output, 64..100, 2080.0 / 4096.0, "64 Voices");
+    // D16 (64) stopped, a second Voice of A1 (1) added.
+    assert_level(&output, 100..400, 2017.0 / 4096.0, "after the 65th press");
+}
+
+#[test]
+fn m1_ac_19_a_65th_voice_stops_the_oldest_voice_in_release_first() {
+    let mut pads = pads_at_distinct_levels();
+    let all: Vec<PadId> = PadId::all().collect();
+    for &pad in &all {
+        pads[pad].settings.trigger_mode = TriggerMode::Gate;
+        // 48 000 frames.
+        pads[pad].settings.release = Duration::from_secs(1);
+    }
+    // Pads 10 (level 11) and 20 (level 21) enter release at frame 80; Pad 20 was
+    // pressed at frame 43, before Pad 10 at frame 53, so it is the oldest in release.
+    let mut events = press_all_pads_from_d16();
+    events.extend([
+        release(all[10], 80),
+        release(all[20], 80),
+        press(pad(Bank::A, 1), 100),
+    ]);
+
+    let output = render_offline(settings(400), &pads, &events).expect("rates match");
+
+    // At frame 100, 20 frames into the release, Pad 10's Voice is at 1 - 20 / 48000.
+    let expected = (2080.0 - 21.0 - 11.0 * 20.0 / 48_000.0 + 1.0) / 4096.0;
+    assert_level(&output, 100..101, expected, "after the 65th press");
 }
 
 /// Proves the allocation guard that wraps engine processing in tests: an allocation

@@ -3,7 +3,7 @@
 use anyhow::Context as _;
 use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
 use cpal::{FromSample, SampleFormat, SizedSample};
-use s4mpler_engine::{Engine, SampleRate, StereoBuffer};
+use s4mpler_engine::{Engine, PadId, Pads, SampleRate};
 
 /// The rate the app prefers; the test sound is at this rate.
 const PREFERRED_SAMPLE_RATE: SampleRate = SampleRate::from_hz(48_000);
@@ -11,7 +11,7 @@ const PREFERRED_SAMPLE_RATE: SampleRate = SampleRate::from_hz(48_000);
 const PREFERRED_BUFFER_FRAMES: u32 = 128;
 /// The channel count the engine renders; devices with others get a converted copy.
 const ENGINE_CHANNELS: u16 = 2;
-/// Commands waiting for the audio thread; a full queue drops new presses.
+/// Commands waiting for the audio thread; a full queue drops new ones.
 const COMMAND_QUEUE_CAPACITY: usize = 64;
 /// Stream errors waiting to be logged; a full queue drops new ones.
 const ERROR_QUEUE_CAPACITY: usize = 64;
@@ -20,22 +20,28 @@ const ERROR_QUEUE_CAPACITY: usize = 64;
 const RENDER_STEP_FRAMES: usize = 256;
 
 /// What the UI asks of the engine, sent through a lock-free queue (ADR-0005).
-enum EngineCommand {
-    PressPad,
+#[derive(Clone, Copy, Debug)]
+pub enum PadCommand {
+    /// Starts a Voice of the Pad.
+    Press(PadId),
+    /// Starts the release of the Pad's Voices if it is a Gate Pad.
+    Release(PadId),
+    /// Fades out every Voice of the Pad within 2 ms.
+    Stop(PadId),
 }
 
 /// A playing output stream, the queue that sends commands to its engine and the
 /// queue its errors come back through.
 pub struct AudioOutput {
-    commands: rtrb::Producer<EngineCommand>,
+    commands: rtrb::Producer<PadCommand>,
     errors: rtrb::Consumer<cpal::Error>,
     _stream: cpal::Stream,
 }
 
 impl AudioOutput {
-    /// Starts the engine, its Pad holding the Chop `chop`, on `host`'s default output
-    /// device, at a configuration the device supports (see [`stream_config`]).
-    pub fn open(host: &cpal::Host, chop: StereoBuffer) -> anyhow::Result<Self> {
+    /// Starts the engine playing `pads` on `host`'s default output device, at a
+    /// configuration the device supports (see [`stream_config`]).
+    pub fn open(host: &cpal::Host, pads: &Pads) -> anyhow::Result<Self> {
         let device = host
             .default_output_device()
             .context("there is no output device")?;
@@ -45,9 +51,15 @@ impl AudioOutput {
             config.sample_rate, config.channels, config.buffer_size
         );
         tracing::info!("opening {described}");
-        // The Chop is converted to the device's rate here, off the audio thread.
+        // The Chops are converted to the device's rate here, off the audio thread.
         let sample_rate = SampleRate::from_hz(config.sample_rate);
-        let engine = Engine::new(sample_rate, chop.converted_to(sample_rate))?;
+        let mut pads = pads.clone();
+        for pad in PadId::all() {
+            if let Some(chop) = &mut pads[pad].chop {
+                *chop = chop.converted_to(sample_rate);
+            }
+        }
+        let engine = Engine::new(sample_rate, pads)?;
         let (commands, queue) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
         let renderer = Renderer {
             engine,
@@ -78,10 +90,11 @@ impl AudioOutput {
         })
     }
 
-    /// Starts a Voice of the Pad in the next buffer the engine renders.
-    pub fn press_pad(&mut self) {
-        if self.commands.push(EngineCommand::PressPad).is_err() {
-            tracing::warn!("engine command queue full; Pad press dropped");
+    /// Sends `command` to the engine, which applies it before the next buffer it
+    /// renders.
+    pub fn send(&mut self, command: PadCommand) {
+        if self.commands.push(command).is_err() {
+            tracing::warn!("engine command queue full; {command:?} dropped");
         }
     }
 
@@ -120,7 +133,7 @@ where
 /// device's channel count.
 struct Renderer {
     engine: Engine,
-    commands: rtrb::Consumer<EngineCommand>,
+    commands: rtrb::Consumer<PadCommand>,
     channels: usize,
 }
 
@@ -133,7 +146,9 @@ impl Renderer {
     fn render<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T]) {
         while let Ok(command) = self.commands.pop() {
             match command {
-                EngineCommand::PressPad => self.engine.press_pad(),
+                PadCommand::Press(pad) => self.engine.press_pad(pad),
+                PadCommand::Release(pad) => self.engine.release_pad(pad),
+                PadCommand::Stop(pad) => self.engine.stop_pad(pad),
             }
         }
         let mut stereo = [[0.0_f32; 2]; RENDER_STEP_FRAMES];
