@@ -137,6 +137,40 @@ fn m0_ac_05_key_1_plays_the_test_sound_on_a_44_1_khz_device_with_512_frame_buffe
     assert_eq!(sounding, 11_025, "the test sound lasts 250 ms at 44.1 kHz");
 }
 
+/// #17: a mono device that takes only 16-bit integers still opens and plays the test
+/// sound in the first buffer after the key.
+#[test]
+fn m0_ac_05_key_1_plays_the_test_sound_on_a_mono_16_bit_integer_device() {
+    let device = SimulatedDevice::offering_format(1, cpal::SampleFormat::I16);
+    let mut harness = start_app(&device);
+    let silence = device.render_samples::<i16>();
+    assert_eq!(silence.len(), BUFFER_FRAMES, "one sample per frame");
+    assert!(
+        silence.iter().all(|&sample| sample == 0),
+        "the app plays nothing before a key is pressed"
+    );
+
+    harness.key_press(eframe::egui::Key::Num1);
+    harness.run();
+    let played = device.render_samples::<i16>();
+
+    // The test sound is the same on both channels, so mono is that channel, in steps
+    // of 1 / 32768.
+    let test_sound = test_sound();
+    for (frame, (&played, expected)) in played.iter().zip(test_sound.frames()).enumerate() {
+        let played = f32::from(played) / 32_768.0;
+        assert!(
+            (played - expected[0]).abs() <= 1.0 / 32_768.0,
+            "frame {frame}: played {played}, test sound {}",
+            expected[0]
+        );
+    }
+    assert!(
+        played.iter().any(|&sample| sample != 0),
+        "the first buffer after the key is not silent"
+    );
+}
+
 #[test]
 fn m0_ac_08_window_matches_the_approved_snapshot() {
     let device = SimulatedDevice::new();

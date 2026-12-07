@@ -1,8 +1,9 @@
 //! A cpal output device that renders only when a test asks, and keeps what it played.
 //!
 //! The app opens it like any device through the custom cpal host from [`SimulatedDevice::host`].
-//! It offers stereo `f32` at one sample rate and a range of buffer sizes: by default
-//! 48 kHz in buffers of [`BUFFER_FRAMES`], or what [`SimulatedDevice::offering`] sets.
+//! It offers one channel count, sample format and sample rate, and a range of buffer
+//! sizes: by default stereo `f32` at 48 kHz in buffers of [`BUFFER_FRAMES`], or what
+//! [`SimulatedDevice::offering`] or [`SimulatedDevice::offering_format`] sets.
 
 use std::{
     fmt,
@@ -17,8 +18,9 @@ use std::{
 
 use cpal::{
     Data, DeviceDescription, DeviceDescriptionBuilder, DeviceId, Error, ErrorKind, FrameCount,
-    InputCallbackInfo, OutputCallbackInfo, OutputStreamTimestamp, SampleFormat, StreamConfig,
-    StreamInstant, SupportedBufferSize, SupportedStreamConfig, SupportedStreamConfigRange,
+    InputCallbackInfo, OutputCallbackInfo, OutputStreamTimestamp, SampleFormat, SizedSample,
+    StreamConfig, StreamInstant, SupportedBufferSize, SupportedStreamConfig,
+    SupportedStreamConfigRange,
     platform::CustomHost,
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
@@ -38,6 +40,8 @@ struct OpenStream {
 }
 
 struct Shared {
+    channels: u16,
+    sample_format: SampleFormat,
     sample_rate: u32,
     /// Buffer sizes the device accepts; the first is its default.
     buffer_frames: RangeInclusive<FrameCount>,
@@ -51,15 +55,37 @@ struct Shared {
 pub struct SimulatedDevice(Arc<Shared>);
 
 impl SimulatedDevice {
-    /// A device offering 48 kHz in buffers of [`BUFFER_FRAMES`].
+    /// A device offering stereo `f32` at 48 kHz in buffers of [`BUFFER_FRAMES`].
     pub fn new() -> Self {
         Self::offering(SAMPLE_RATE, BUFFER_FRAME_COUNT..=BUFFER_FRAME_COUNT)
     }
 
-    /// A device offering only `sample_rate` and buffers of `buffer_frames`, whose
-    /// default buffer is the smallest of them.
+    /// A device offering only stereo `f32` at `sample_rate` and buffers of
+    /// `buffer_frames`, whose default buffer is the smallest of them.
     pub fn offering(sample_rate: u32, buffer_frames: RangeInclusive<FrameCount>) -> Self {
+        Self::with(CHANNELS, SampleFormat::F32, sample_rate, buffer_frames)
+    }
+
+    /// A device offering only `channels` channels of `sample_format` samples, at 48 kHz
+    /// in buffers of [`BUFFER_FRAMES`].
+    pub fn offering_format(channels: u16, sample_format: SampleFormat) -> Self {
+        Self::with(
+            channels,
+            sample_format,
+            SAMPLE_RATE,
+            BUFFER_FRAME_COUNT..=BUFFER_FRAME_COUNT,
+        )
+    }
+
+    fn with(
+        channels: u16,
+        sample_format: SampleFormat,
+        sample_rate: u32,
+        buffer_frames: RangeInclusive<FrameCount>,
+    ) -> Self {
         Self(Arc::new(Shared {
+            channels,
+            sample_format,
             sample_rate,
             buffer_frames,
             stream: Mutex::new(None),
@@ -74,12 +100,30 @@ impl SimulatedDevice {
     }
 
     /// Asks the app's stream for one buffer, as the device's audio thread would,
-    /// and returns the frames it played.
+    /// and returns the stereo frames it played.
     ///
     /// # Panics
     ///
-    /// If no stream was built on the device or the stream isn't playing.
+    /// If the device isn't stereo `f32`, no stream was built on it or the stream
+    /// isn't playing.
     pub fn render_buffer(&self) -> Vec<[f32; 2]> {
+        assert_eq!(self.0.channels, CHANNELS, "the device is stereo");
+        self.render_samples::<f32>().as_chunks::<2>().0.to_vec()
+    }
+
+    /// Asks the app's stream for one buffer, as the device's audio thread would,
+    /// and returns the interleaved samples it played.
+    ///
+    /// # Panics
+    ///
+    /// If `T` isn't the device's sample format, no stream was built on the device or
+    /// the stream isn't playing.
+    pub fn render_samples<T: SizedSample>(&self) -> Vec<T> {
+        assert_eq!(
+            T::FORMAT,
+            self.0.sample_format,
+            "the device's sample format"
+        );
         assert!(
             self.0.playing.load(Ordering::SeqCst),
             "the app's output stream isn't playing"
@@ -93,16 +137,11 @@ impl SimulatedDevice {
             .expect("the app built no output stream on the simulated device");
         let buffer_frames = *buffer_frames;
 
-        let mut samples = vec![0.0_f32; buffer_frames * usize::from(CHANNELS)];
-        // SAFETY: `samples` holds `samples.len()` initialised f32 values, outlives `data`,
-        // and is not accessed while `data` exists.
-        let mut data = unsafe {
-            Data::from_parts(
-                samples.as_mut_ptr().cast(),
-                samples.len(),
-                SampleFormat::F32,
-            )
-        };
+        let mut samples = vec![T::EQUILIBRIUM; buffer_frames * usize::from(self.0.channels)];
+        // SAFETY: `samples` holds `samples.len()` initialised values of `T`, whose format
+        // is `T::FORMAT`, outlives `data`, and is not accessed while `data` exists.
+        let mut data =
+            unsafe { Data::from_parts(samples.as_mut_ptr().cast(), samples.len(), T::FORMAT) };
         let mut frames_rendered = self.0.frames_rendered.lock().expect("frame count lock");
         let now = instant_at(*frames_rendered, self.0.sample_rate);
         let timestamp = OutputStreamTimestamp {
@@ -112,7 +151,7 @@ impl SimulatedDevice {
         callback(&mut data, &OutputCallbackInfo::new(timestamp));
         *frames_rendered += buffer_frames as u64;
 
-        samples.as_chunks::<2>().0.to_vec()
+        samples
     }
 }
 
@@ -150,14 +189,14 @@ impl fmt::Display for SimulatedDevice {
 impl SimulatedDevice {
     fn output_config_range(&self) -> SupportedStreamConfigRange {
         SupportedStreamConfigRange::new(
-            CHANNELS,
+            self.0.channels,
             self.0.sample_rate,
             self.0.sample_rate,
             SupportedBufferSize::Range {
                 min: *self.0.buffer_frames.start(),
                 max: *self.0.buffer_frames.end(),
             },
-            SampleFormat::F32,
+            self.0.sample_format,
         )
     }
 }
@@ -226,9 +265,9 @@ impl DeviceTrait for SimulatedDevice {
                 Some(frames).filter(|frames| self.0.buffer_frames.contains(frames))
             }
         };
-        let supported = config.channels == CHANNELS
+        let supported = config.channels == self.0.channels
             && config.sample_rate == self.0.sample_rate
-            && sample_format == SampleFormat::F32;
+            && sample_format == self.0.sample_format;
         let Some(buffer_frames) = buffer_frames.filter(|_| supported) else {
             return Err(Error::new(ErrorKind::UnsupportedConfig));
         };
