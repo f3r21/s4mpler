@@ -44,10 +44,14 @@ fetch() {
 closed="$(gh pr view "$pr" --repo "$repo" --json closingIssuesReferences --jq \
   ".closingIssuesReferences[] | select(.repository.owner.login + \"/\" + .repository.name == \"$repo\") | .number")"
 
+# Tickets first, so a closed issue that is also another ticket's parent keeps its
+# ticket role.
+parents=""
 for number in $closed; do
   fetch "$number" ticket
-  if [ -n "$parent" ]; then fetch "$parent" parent; fi
+  parents+="$parent "
 done
+for number in $parents; do fetch "$number" parent; done
 
 fetched="${fetched# }"
 echo "${fetched% }"
