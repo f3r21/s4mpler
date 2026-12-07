@@ -1,6 +1,6 @@
 # Contributing to s4mpler
 
-These are the coding standards that `code-review` checks. Agents and humans follow the same rules. AI-assisted contributions are welcome; say which agent you used in the PR description.
+These are the coding standards that `code-review` checks. Agents and humans follow the same rules. AI-assisted contributions are welcome; outside contributors say which agent they used in the PR description.
 
 ## Rust
 
