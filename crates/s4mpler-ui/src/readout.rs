@@ -1,0 +1,291 @@
+//! The Readout (`design/components/Readout.md`): one value with its unit in a recessed
+//! box; double-click it to type a value.
+
+use std::ops::RangeInclusive;
+
+use egui::text::{CCursor, CCursorRange};
+use egui::{
+    Align2, Color32, Id, Key, Rect, Response, Role, Sense, Stroke, StrokeKind, TextEdit, Ui,
+    Widget, WidgetInfo, accesskit, vec2,
+};
+
+use crate::active_kit;
+use crate::kit::Kit;
+use crate::tokens::{Tokens, tokens};
+use crate::unit::Unit;
+use crate::widgets::corner;
+
+/// A value being typed into a Readout, kept in egui's memory while the Readout edits.
+#[derive(Clone, Debug, Default)]
+struct Typing {
+    text: String,
+    /// The last confirmed text was not a value; the border shows `danger` until the
+    /// text is corrected or the edit is cancelled.
+    invalid: bool,
+    /// The text field has had focus, so losing it now ends the edit.
+    focused: bool,
+}
+
+/// Where the text sits in the box.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ReadoutAlign {
+    /// Alone in a panel.
+    #[default]
+    Left,
+    /// At the end of a Fader.
+    Right,
+}
+
+/// The value a Readout edits and how.
+struct Editable<'a> {
+    value: &'a mut f32,
+    unit: Unit,
+    range: RangeInclusive<f32>,
+}
+
+/// One value with its unit in B612 Mono, in a recessed box
+/// (`design/components/Readout.md`). It fills the width it is given.
+pub struct Readout<'a> {
+    name: &'a str,
+    text: String,
+    align: ReadoutAlign,
+    muted: bool,
+    editable: Option<Editable<'a>>,
+}
+
+impl<'a> Readout<'a> {
+    /// A Readout named `name` (its accessible name) showing `text`.
+    #[must_use]
+    pub fn new(name: &'a str, text: impl Into<String>) -> Self {
+        Self {
+            name,
+            text: text.into(),
+            align: ReadoutAlign::Left,
+            muted: false,
+            editable: None,
+        }
+    }
+
+    /// A Readout named `name` showing `value` in `unit`. Double-click it to type a value:
+    /// Return confirms, clamped to `range`; Esc cancels.
+    #[must_use]
+    pub fn editable(
+        name: &'a str,
+        value: &'a mut f32,
+        unit: Unit,
+        range: RangeInclusive<f32>,
+    ) -> Self {
+        Self {
+            text: unit.format(*value),
+            editable: Some(Editable { value, unit, range }),
+            ..Self::new(name, "")
+        }
+    }
+
+    /// The Readout with its text placed by `align`.
+    #[must_use]
+    pub fn align(self, align: ReadoutAlign) -> Self {
+        Self { align, ..self }
+    }
+
+    /// The Readout with its value in `text-3`, as a Fader at its default shows it.
+    #[must_use]
+    pub fn muted(self, muted: bool) -> Self {
+        Self { muted, ..self }
+    }
+
+    /// The id of the text field the Readout of `id` edits in.
+    fn field_id(id: Id) -> Id {
+        id.with("typing")
+    }
+}
+
+impl Widget for Readout<'_> {
+    fn ui(self, ui: &mut Ui) -> Response {
+        let kit = active_kit(ui.ctx());
+        let tokens = tokens();
+        let size = vec2(ui.available_width(), tokens.size.control_h);
+        let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
+        let id = response.id;
+        let Self {
+            name,
+            text,
+            align,
+            muted,
+            editable,
+        } = self;
+        let Some(Editable { value, unit, range }) = editable else {
+            if ui.is_rect_visible(rect) {
+                paint_box(ui, rect, kit.display.edge, None, &kit, tokens);
+                paint_text(ui, rect, &text, align, muted, &kit, tokens);
+            }
+            response.widget_info(|| WidgetInfo {
+                current_text_value: Some(text.clone()),
+                ..WidgetInfo::labeled(Role::Label, true, name)
+            });
+            return response;
+        };
+
+        let set = |value: &mut f32, typed: f32| {
+            let typed = typed.clamp(*range.start(), *range.end());
+            let changed = typed != *value;
+            *value = typed;
+            changed
+        };
+        let mut changed = false;
+        // Assistive technologies type a value as a SetValue action with text.
+        let typed: Vec<String> = ui.input(|input| {
+            input
+                .accesskit_action_requests(id, accesskit::Action::SetValue)
+                .filter_map(|request| match &request.data {
+                    Some(accesskit::ActionData::Value(text)) => Some(text.to_string()),
+                    _ => None,
+                })
+                .collect()
+        });
+        for text in typed {
+            if let Some(typed) = unit.parse(&text) {
+                changed |= set(value, typed);
+            }
+        }
+
+        let field = Self::field_id(id);
+        let mut typing = ui.data(|data| data.get_temp::<Typing>(id));
+        if typing.is_none() && response.double_clicked() {
+            let text = unit.bare(*value);
+            let mut state = egui::text_edit::TextEditState::default();
+            state
+                .cursor
+                .set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(text.chars().count()))));
+            state.store(ui.ctx(), field);
+            ui.memory_mut(|memory| memory.request_focus(field));
+            typing = Some(Typing {
+                text,
+                ..Typing::default()
+            });
+        }
+
+        if let Some(mut state) = typing {
+            let border = if state.invalid {
+                kit.colors.danger
+            } else {
+                kit.colors.text
+            };
+            paint_box(ui, rect, border, Some(kit.colors.text), &kit, tokens);
+            let inner = rect.shrink2(vec2(tokens.space.s2, 0.0));
+            let style = tokens.text.value;
+            let edit = TextEdit::singleline(&mut state.text)
+                .id(field)
+                .frame(egui::Frame::NONE)
+                .font(style.font_id())
+                .text_color(kit.display.ink)
+                .align(match align {
+                    ReadoutAlign::Left => Align2::LEFT_CENTER,
+                    ReadoutAlign::Right => Align2::RIGHT_CENTER,
+                })
+                .desired_width(inner.width());
+            let edited = ui.put(inner, edit);
+            if edited.changed() {
+                state.invalid = false;
+            }
+            let mut done = false;
+            if edited.has_focus() {
+                state.focused = true;
+            } else if state.focused {
+                if ui.input(|input| input.key_pressed(Key::Enter)) {
+                    match unit.parse(&state.text) {
+                        Some(typed) => {
+                            changed |= set(value, typed);
+                            done = true;
+                        }
+                        None => {
+                            state.invalid = true;
+                            ui.memory_mut(|memory| memory.request_focus(field));
+                        }
+                    }
+                } else {
+                    // Esc, or a click elsewhere, cancels.
+                    done = true;
+                }
+            }
+            ui.data_mut(|data| {
+                if done {
+                    data.remove::<Typing>(id);
+                } else {
+                    data.insert_temp(id, state);
+                }
+            });
+            if done {
+                ui.ctx().request_repaint();
+            }
+        } else if ui.is_rect_visible(rect) {
+            paint_box(ui, rect, kit.display.edge, None, &kit, tokens);
+            paint_text(ui, rect, &unit.format(*value), align, muted, &kit, tokens);
+        }
+
+        if changed {
+            response.mark_changed();
+        }
+        let shown = unit.format(*value);
+        response.widget_info(|| WidgetInfo {
+            current_text_value: Some(shown.clone()),
+            ..WidgetInfo::labeled(Role::Label, true, name)
+        });
+        ui.ctx().accesskit_node_builder(id, |node| {
+            node.add_action(accesskit::Action::SetValue);
+        });
+        response
+    }
+}
+
+/// The recessed box with a `border`, and a focus ring of `focus` when editing.
+fn paint_box(
+    ui: &Ui,
+    rect: Rect,
+    border: Color32,
+    focus: Option<Color32>,
+    kit: &Kit,
+    tokens: &Tokens,
+) {
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        corner(tokens.radius.r1),
+        kit.display.background,
+        Stroke::new(tokens.size.stroke, border),
+        StrokeKind::Inside,
+    );
+    if let Some(focus) = focus {
+        let width = tokens.size.stroke_strong;
+        painter.rect_stroke(
+            rect.expand(width),
+            corner(tokens.radius.r1),
+            Stroke::new(width, focus),
+            StrokeKind::Outside,
+        );
+    }
+}
+
+fn paint_text(
+    ui: &Ui,
+    rect: Rect,
+    text: &str,
+    align: ReadoutAlign,
+    muted: bool,
+    kit: &Kit,
+    tokens: &Tokens,
+) {
+    let color = if muted {
+        kit.display.ink_dim
+    } else {
+        kit.display.ink
+    };
+    let galley = ui.fonts_mut(|fonts| fonts.layout_job(tokens.text.value.job(text, color)));
+    let inner = rect.shrink2(vec2(tokens.space.s2, 0.0));
+    let anchor = match align {
+        ReadoutAlign::Left => Align2::LEFT_CENTER,
+        ReadoutAlign::Right => Align2::RIGHT_CENTER,
+    };
+    let at = anchor.align_size_within_rect(galley.size(), inner).min;
+    ui.painter().galley(at, galley, color);
+}
