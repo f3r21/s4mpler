@@ -36,6 +36,9 @@ pub enum DecodeError {
     /// The file has more than two channels.
     #[error("it has {0} channels")]
     TooManyChannels(usize),
+    /// The file's audio is encrypted by a DRM scheme, such as Apple FairPlay.
+    #[error("it is DRM-protected")]
+    DrmProtected,
     /// The file is not audio Symphonia can decode with the formats this build has.
     #[error("it can't be decoded: {0}")]
     Undecodable(String),
@@ -57,8 +60,11 @@ impl SourceAudio {
     /// # Errors
     ///
     /// [`DecodeError`] when the file lasts longer than [`MAX_SOURCE_DURATION`], has more
-    /// than two channels, or can't be decoded.
+    /// than two channels, is DRM-protected, or can't be decoded.
     pub fn decode(bytes: Vec<u8>, extension: Option<&str>) -> Result<Self, DecodeError> {
+        if is_drm_protected(&bytes) {
+            return Err(DecodeError::DrmProtected);
+        }
         let undecodable = |err: SymphoniaError| DecodeError::Undecodable(err.to_string());
         let stream =
             MediaSourceStream::new(Box::new(std::io::Cursor::new(bytes)), Default::default());
@@ -147,31 +153,55 @@ impl SourceAudio {
     /// off the audio thread, again whenever the device rate changes.
     #[must_use]
     pub fn playback_copy(&self, rate: SampleRate) -> StereoBuffer {
-        let converted = self.converted_to(rate.hz());
-        let frames = if self.channels == 1 {
-            converted.iter().map(|&mono| [mono, mono]).collect()
-        } else {
-            converted.as_chunks::<2>().0.to_vec()
+        // Converting is most of an import's time (NFR-4): one thread per channel.
+        let converted: Vec<Vec<f32>> = std::thread::scope(|scope| {
+            let threads: Vec<_> = (0..self.channels)
+                .map(|channel| scope.spawn(move || self.channel_at(channel, rate.hz())))
+                .collect();
+            threads
+                .into_iter()
+                .map(|thread| {
+                    thread
+                        .join()
+                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .collect()
+        });
+        let frames = match converted.as_slice() {
+            [mono] => mono.iter().map(|&mono| [mono, mono]).collect(),
+            [left, right] => left
+                .iter()
+                .zip(right)
+                .map(|(&left, &right)| [left, right])
+                .collect(),
+            _ => unreachable!("a SourceAudio has one or two channels"),
         };
         StereoBuffer::new(rate, frames)
     }
 
-    /// The interleaved samples at `rate`.
-    fn converted_to(&self, rate: u32) -> Vec<f32> {
-        let frames = self.samples.len() / self.channels;
+    /// The samples of `channel` at `rate`.
+    fn channel_at(&self, channel: usize, rate: u32) -> Vec<f32> {
+        let samples: Vec<f32> = self
+            .samples
+            .iter()
+            .skip(channel)
+            .step_by(self.channels)
+            .copied()
+            .collect();
+        let frames = samples.len();
         if rate == self.sample_rate || frames == 0 {
-            return self.samples.clone();
+            return samples;
         }
         let mut resampler = Fft::<f32>::new(
             self.sample_rate as usize,
             rate as usize,
             RESAMPLER_CHUNK_FRAMES,
-            self.channels,
+            1,
             FixedSync::Input,
         )
         .expect("rubato takes any two non-zero rates");
-        let input = InterleavedSlice::new(&self.samples, self.channels, frames)
-            .expect("the samples hold whole frames");
+        let input =
+            InterleavedSlice::new(&samples, 1, frames).expect("the samples hold whole frames");
         let mut converted = resampler
             .process_all(&input, frames, None)
             .expect("the output buffer is sized by rubato itself")
@@ -179,7 +209,7 @@ impl SourceAudio {
         // rubato rounds the length up; keep the length closest to the same duration.
         let (from, to) = (u64::from(self.sample_rate), u64::from(rate));
         let length = (frames as u64 * to + from / 2) / from;
-        converted.truncate(length as usize * self.channels);
+        converted.truncate(length as usize);
         converted
     }
 }
@@ -203,6 +233,55 @@ fn check_length(frames: u64, sample_rate: u32) -> Result<(), DecodeError> {
     } else {
         Ok(())
     }
+}
+
+/// Sample description types that mean an MPEG-4 track is encrypted: Apple FairPlay
+/// (`drms`, iTunes Store purchases before 2009) and Common Encryption (`enca`,
+/// ISO/IEC 23001-7).
+const PROTECTED_SAMPLE_ENTRIES: [&[u8; 4]; 2] = [b"drms", b"enca"];
+
+/// Boxes on the path from an MPEG-4 file's top level to its sample descriptions.
+const PATH_TO_SAMPLE_DESCRIPTIONS: [&[u8; 4]; 5] = [b"moov", b"trak", b"mdia", b"minf", b"stbl"];
+
+/// Whether `bytes` are an MPEG-4 file (ISO/IEC 14496-12) with an encrypted track.
+/// Other formats s4mpler reads carry no DRM.
+fn is_drm_protected(bytes: &[u8]) -> bool {
+    bytes.get(4..8) == Some(b"ftyp") && has_protected_sample_entry(bytes)
+}
+
+/// Whether the boxes in `bytes` hold, under `moov/trak/mdia/minf/stbl/stsd`, a sample
+/// description of a protected type.
+fn has_protected_sample_entry(bytes: &[u8]) -> bool {
+    boxes(bytes).any(|(kind, body)| {
+        if PATH_TO_SAMPLE_DESCRIPTIONS.contains(&kind) {
+            has_protected_sample_entry(body)
+        } else if kind == b"stsd" {
+            // Version, flags and entry count come before the sample descriptions.
+            body.get(8..).is_some_and(|entries| {
+                boxes(entries).any(|(kind, _)| PROTECTED_SAMPLE_ENTRIES.contains(&kind))
+            })
+        } else {
+            false
+        }
+    })
+}
+
+/// The boxes laid end to end in `bytes`, as type and body; stops at the first box that
+/// does not fit.
+fn boxes(mut bytes: &[u8]) -> impl Iterator<Item = (&[u8; 4], &[u8])> {
+    std::iter::from_fn(move || {
+        let size = u32::from_be_bytes(*bytes.first_chunk::<4>()?);
+        let kind = bytes.get(4..8)?.first_chunk::<4>()?;
+        let (header, size) = match size {
+            0 => (8, bytes.len() as u64),
+            1 => (16, u64::from_be_bytes(*bytes.get(8..)?.first_chunk::<8>()?)),
+            size => (8, u64::from(size)),
+        };
+        let size = usize::try_from(size).ok()?;
+        let body = bytes.get(header..size)?;
+        bytes = &bytes[size..];
+        Some((kind, body))
+    })
 }
 
 /// The content hash a Project keeps for a Source file: `sha256:` and the SHA-256 of

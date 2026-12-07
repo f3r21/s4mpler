@@ -28,6 +28,9 @@ use settings::Settings;
 pub use settings::default_path as default_settings_path;
 use settings_window::Change;
 
+/// Bytes of Source memory above which the app warns (NFR-5): 2 GB.
+const SOURCES_MEMORY_WARNING: u64 = 2_000_000_000;
+
 /// The app's name; the main window carries it as its title.
 pub const APP_NAME: &str = "s4mpler";
 
@@ -80,10 +83,14 @@ pub struct App {
     missing: BTreeMap<SourceId, MissingSource>,
     /// The Source the Chop View shows.
     shown_source: Option<SourceId>,
-    /// Why the files of the last import were refused, one message each.
+    /// Why the files of the last import were refused, one message each, and the memory
+    /// warning if that import brought it.
     import_messages: Vec<String>,
-    /// What went wrong opening or saving the Project, and its missing Sources.
+    /// What went wrong opening or saving the Project, its missing Sources, and the
+    /// memory warning if opening brought it.
     project_messages: Vec<String>,
+    /// Whether this Project session has warned that its Sources take over 2 GB.
+    memory_warned: bool,
     pick_sources: PickSources,
     dialogs: ProjectDialogs,
     menu_commands: MenuCommands,
@@ -176,6 +183,7 @@ impl App {
             shown_source: None,
             import_messages: Vec::new(),
             project_messages: Vec::new(),
+            memory_warned: false,
             pick_sources,
             dialogs: ProjectDialogs::default(),
             menu_commands: MenuCommands::new(&cc.egui_ctx),
@@ -193,6 +201,14 @@ impl App {
     /// The open Project.
     pub fn project(&self) -> &Project {
         self.project.project()
+    }
+
+    /// Whether the Source `id` is ready to play: its copy at the output device's rate is
+    /// built.
+    pub fn is_playable(&self, id: SourceId) -> bool {
+        self.loaded
+            .get(&id)
+            .is_some_and(|loaded| loaded.playback.sample_rate() == self.audio.sample_rate())
     }
 
     /// Replaces the open Project with `project`, kept in `folder`, with an empty history,
@@ -221,6 +237,10 @@ impl App {
                     self.missing.insert(source.id, missing);
                 }
             }
+        }
+        self.memory_warned = false;
+        if let Some(warning) = self.memory_warning() {
+            self.project_messages.push(warning);
         }
         self.pads = engine_pads(&project, &sources);
         self.pad_area = PadArea::new(&project, &self.pads);
@@ -375,6 +395,38 @@ impl App {
                 }
             }
         }
+        if let Some(warning) = self.memory_warning() {
+            self.import_messages.push(warning);
+        }
+    }
+
+    /// The warning that the Sources take over 2 GB of memory (M1-AC-26), the first time
+    /// they do in this Project session.
+    fn memory_warning(&mut self) -> Option<String> {
+        let bytes = self.sources_memory();
+        if bytes <= SOURCES_MEMORY_WARNING || self.memory_warned {
+            return None;
+        }
+        self.memory_warned = true;
+        let message = format!(
+            "The Sources of this Project take {:.2} GB of memory, over 2 GB; \
+             the Mac may run short of memory.",
+            bytes as f64 / 1e9
+        );
+        tracing::warn!("{message}");
+        Some(message)
+    }
+
+    /// Bytes of memory the Sources take: their decoded audio and their engine-rate copies.
+    fn sources_memory(&self) -> u64 {
+        self.loaded
+            .values()
+            .map(|loaded| {
+                let decoded = loaded.audio.frames() * loaded.audio.channels() as u64;
+                let playback = loaded.playback.frames().len() as u64 * 2;
+                (decoded + playback) * size_of::<f32>() as u64
+            })
+            .sum()
     }
 
     fn open_settings(&mut self) {
