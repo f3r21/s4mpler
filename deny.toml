@@ -1,0 +1,47 @@
+# cargo-deny configuration. `cargo xtask ci` runs `cargo deny check`.
+
+[graph]
+# s4mpler ships for Apple Silicon only (ADR-0004); other targets' dependencies never build.
+targets = ["aarch64-apple-darwin"]
+
+[advisories]
+ignore = []
+
+[licenses]
+# Exactly the licences of ADR-0008. Adding one here needs a new ADR, not an exception.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "MPL-2.0",
+]
+confidence-threshold = 0.8
+# MPL-2.0 is allowed ahead of its first user (Symphonia).
+unused-allowed-license = "allow"
+# Unicode-3.0 is outside ADR-0008 but unavoidable: unicode-ident sits under every proc
+# macro, and egui's text stack (via eframe) pulls in the ICU4X helper crates. Each crate
+# is listed by name so no other crate can bring the licence in. Pending maintainer
+# decision on amending ADR-0008 (raised in M0-01, #2).
+exceptions = [
+    { crate = "unicode-ident", allow = ["Unicode-3.0"] },
+    { crate = "unicode-properties", allow = ["Unicode-3.0"] },
+    { crate = "yoke", allow = ["Unicode-3.0"] },
+    { crate = "yoke-derive", allow = ["Unicode-3.0"] },
+    { crate = "zerofrom", allow = ["Unicode-3.0"] },
+    { crate = "zerofrom-derive", allow = ["Unicode-3.0"] },
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+# Workspace path dependencies carry no version.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
