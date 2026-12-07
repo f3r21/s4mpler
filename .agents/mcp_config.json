@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "rust-docs": {
+      "command": "sh",
+      "args": ["-lc", "exec \"$HOME/.cargo/bin/docsrs-mcp\""]
+    },
+    "rust-analyzer": {
+      "command": "sh",
+      "args": ["-lc", "exec \"$HOME/.cargo/bin/rust-analyzer-mcp\" \"$PWD\""]
+    }
+  }
+}

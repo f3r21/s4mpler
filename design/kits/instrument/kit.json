@@ -1,0 +1,110 @@
+{
+  "format": 1,
+  "id": "instrument",
+  "name": "Instrument",
+  "author": "s4mpler",
+  "licence": "MIT OR Apache-2.0",
+  "colors": {
+    "ground": "#0e0f10",
+    "panel": "#151719",
+    "raised": "#1c1e21",
+    "readout": "#090a0b",
+    "line": "#2a2d31",
+    "edge": "#6a6d73",
+    "text": "#e8e6e1",
+    "text-2": "#c9c5bd",
+    "text-3": "#a7a39b",
+    "text-4": "#8a867e",
+    "signal": "#ffb000",
+    "danger": "#ef6a5f",
+    "wave-idle": "#5f6268"
+  },
+  "padPalette": {
+    "bright": [
+      "#d59f5e",
+      "#30a798",
+      "#af9de6",
+      "#c77d58",
+      "#51a67c",
+      "#94a7ed",
+      "#cb7871",
+      "#8abb79",
+      "#76b0eb",
+      "#c7768c",
+      "#a9b363",
+      "#3d9fc4",
+      "#bd78a6",
+      "#c2a958",
+      "#25a4b1",
+      "#c696d6"
+    ],
+    "dim": [
+      "#947045",
+      "#307a6f",
+      "#7a6f9f",
+      "#905e45",
+      "#42795d",
+      "#6875a4",
+      "#925a56",
+      "#628256",
+      "#557ba2",
+      "#905968",
+      "#767d48",
+      "#36748e",
+      "#895a79",
+      "#877641",
+      "#2b7880",
+      "#8a6995"
+    ]
+  },
+  "shell": {
+    "texture": null
+  },
+  "caps": {
+    "profile": "flat",
+    "material": "matte-rubber",
+    "base": "#1c1e21",
+    "edge": "#6a6d73",
+    "legend": "#c9c5bd",
+    "latched": "#e8e6e1",
+    "latchedLegend": "#0e0f10",
+    "accent": "#1c1e21",
+    "accentLegend": "#c9c5bd",
+    "travel": {
+      "depth": 0,
+      "ms": 0
+    },
+    "texture": null
+  },
+  "pads": {
+    "material": "opaque-rubber",
+    "base": "#1c1e21",
+    "edge": "#2a2d31",
+    "texture": null,
+    "overrides": {}
+  },
+  "lights": {
+    "shape": "square",
+    "on": "#ffb000",
+    "off": "#2a2d31",
+    "playhead": "#ffb000",
+    "glow": {
+      "radius": 0,
+      "strength": 0
+    },
+    "pulse": {
+      "enabled": false,
+      "periodMs": 2000,
+      "depth": 0
+    },
+    "decayMs": 0
+  },
+  "display": {
+    "style": "instrument",
+    "background": "#090a0b",
+    "edge": "#2a2d31",
+    "ink": "#e8e6e1",
+    "inkDim": "#a7a39b",
+    "wave": "#5f6268"
+  }
+}

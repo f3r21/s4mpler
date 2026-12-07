@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "rust-docs": {
+      "command": "sh",
+      "args": ["-lc", "exec \"$HOME/.cargo/bin/docsrs-mcp\""]
+    }
+  }
+}

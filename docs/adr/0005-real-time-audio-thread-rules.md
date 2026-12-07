@@ -1,0 +1,3 @@
+# Real-time rules for the audio thread
+
+Code reachable from the audio callback never allocates, frees, locks, blocks, does I/O, logs, or calls into the UI or Objective-C, because any of these can miss a buffer deadline and cause a dropout that only shows under load. The UI and the engine talk through lock-free single-producer single-consumer queues and atomics. Structural changes (a new set of Chops, an edited Pattern) are built off the audio thread, swapped in atomically, and the old object is freed off the audio thread. Tests run engine processing under `assert_no_alloc`, and a nightly CI job runs it under RealtimeSanitizer (`-Zsanitizer=realtime`).

@@ -1,0 +1,5 @@
+# MIT OR Apache-2.0, permissive dependencies only
+
+All s4mpler code is dual-licensed MIT OR Apache-2.0. Dependencies must be MIT, Apache-2.0, BSD, ISC, zlib or MPL-2.0 (file-level copyleft, needed for Symphonia); GPL, LGPL and AGPL are rejected, which excludes aubio, Essentia and Rubber Band. Model weights and bundled sounds count as dependencies. `cargo deny check` enforces the code part in CI.
+
+Amended 2026-12-07 by ADR-0012: font files bundled in the app may also be SIL OFL 1.1. They ship unmodified, with their licence file, and are listed in `design/fonts/README.md`.

@@ -1,0 +1,47 @@
+# s4mpler
+
+s4mpler is an open-source sampler and beat-making app for macOS in the spirit of the SP-404 and Koala Sampler. You import or record **Sources**, cut them into **Chops**, play them on 64 **Pads** from the computer keyboard, sequence them into **Patterns** and a **Song**, and export the result. It is a standalone app only (no plugin), written entirely in Rust, built mostly by coding agents, and maintained by @f3r21.
+
+## Read before you work
+
+- `GLOSSARY.md`: the domain language. Name code, tests, issues and commits with its terms.
+- `docs/adr/`: decisions and constraints. When your work contradicts an ADR, say so in the issue or PR instead of overriding it.
+- `docs/specs/v1-overview.md`: v1 scope, milestones, non-functional targets and the module map.
+- The spec issue of the milestone you are working on, and its tickets (see Issue tracker below).
+- `CONTRIBUTING.md`: coding standards. The `code-review` skill checks changes against it.
+- `docs/research/`: cited background on the stack and on the process. Reach for it when a decision's rationale matters.
+- `docs/agents/tooling.md`: how Claude Code and Antigravity are set up here (skills, MCP servers, rust-analyzer). Reach for it when a tool or skill seems missing.
+- `design/`: the design system (tokens, one guideline per component, fonts). Read `design/README.md` before any UI work.
+
+## Rust: verify, don't remember
+
+Your knowledge of crate APIs, feature flags and versions is older than this repository's `Cargo.lock`. Before relying on any external API, confirm it with the `rust-ground-truth` skill; add dependencies only with `cargo add`, never by typing a version. For design and review choices, use the `rust-guidelines` skill.
+
+## Rules that are easy to break
+
+- **Real-time audio thread.** Code reachable from the audio callback never allocates, frees, locks, blocks, does I/O, logs, or calls into the UI or Objective-C. See ADR-0005; tests enforce it.
+- **Test seams.** Tests live only at the five seams of ADR-0010. A test at any other seam needs the maintainer's approval first.
+- **Dependencies.** Every dependency (model weights included) is MIT, Apache-2.0, BSD, ISC, zlib or MPL-2.0, and `cargo deny check` passes; bundled font files may also be SIL OFL 1.1. See ADR-0008.
+- **Language.** Code, comments, docs, issues, commits and PRs are in English.
+- **Human gates.** Two things need the maintainer: the acceptance criteria of every ticket (tickets start as `needs-triage` and become `ready-for-agent` when approved) and every new or changed UI snapshot (the PR needs the `snapshots-approved` label). Everything else, including merging a green integration PR, proceeds without a human. See ADR-0011.
+- **UI.** Every colour, size and font comes through `s4mpler-ui`: colours and part settings from the active Kit (ADR-0013), sizes and type from `design/tokens.json`; never write a literal one in a view. Every widget follows its guideline in `design/components/` and has a gallery story per state (ADR-0012); the `ui-widget` skill walks through it. The approved mockups linked from each milestone spec show layout. Where a spec, a guideline and a mockup disagree, the spec wins, then the guideline; flag the mismatch.
+
+## Commands
+
+`cargo xtask --help` lists the build, bundle, sign and check commands. CI runs the same commands; see `.github/workflows/`.
+
+## Agent skills
+
+Skills live in `.agents/skills/` (Claude Code reads them through the `.claude/skills` symlink). `.agents/skills/VENDORED.md` lists which are vendored and how to refresh them.
+
+### Issue tracker
+
+Issues and specs live in GitHub Issues of `f3r21/s4mpler`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: one `GLOSSARY.md` and `docs/adr/` at the repo root. See `docs/agents/domain.md`.

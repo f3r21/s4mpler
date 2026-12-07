@@ -1,0 +1,96 @@
+# Spec: M2 Sequencer
+
+## Problem Statement
+
+With Chops on Pads, the producer can play but not build a beat: there is no way to record what they play, fix timing, loop it, or arrange loops into a song.
+
+## Solution
+
+The Play View gains Patterns: loops of 1 to 4 bars, each with its own Time Signature and Swing. The producer records Hits live with Overdub and Quantize, after a Count-in, with the Metronome, then fixes them in the Grid. Patterns chain into a Song.
+
+Mockups: the Play View (Grid, transport, Pattern list, Song) is approved before UI tickets are cut. Link: _(added when approved)_.
+
+## User Stories
+
+1. As a producer, I want to create, duplicate, rename and delete Patterns (up to 99), so that I can sketch variations.
+2. As a producer, I want to set a Pattern's length to 1, 2, 3 or 4 bars, so that loops fit the idea.
+3. As a producer, I want to set a Pattern's Time Signature to 3/4, 4/4, 5/4, 6/8 or 7/8, so that I'm not stuck in 4/4.
+4. As a producer, I want to set the Project Tempo from 40 to 250 BPM in steps of 0.1, so that the beat has the right speed.
+5. As a producer, I want Space to start and stop the current Pattern looping, so that I can listen while I work.
+6. As a producer, I want Return to start Overdub with a one-bar Count-in when stopped, so that I can come in on time.
+7. As a producer, I want Hits I play during Overdub added to the Pattern without removing earlier Hits, so that I can build a beat in layers.
+8. As a producer, I want recorded Hits quantized to 1/4, 1/8, 1/16, 1/32, 1/8T or 1/16T, or not quantized, so that timing is as tight or loose as I want.
+9. As a producer, I want a Gate Pad's Hit to keep how long I held it, so that held sounds play back as performed.
+10. As a producer, I want the Metronome on beats with an accent on beat 1, toggled with M, with its own volume, so that I keep time.
+11. As a producer, I want Swing from 50% to 75% per Pattern, so that beats can shuffle.
+12. As a producer, I want a Grid with the current Bank's 16 Pads as rows and Steps as columns, so that I can see and edit the Pattern.
+13. As a producer, I want to add and remove Hits in the Grid, so that I can fix mistakes without re-recording.
+14. As a producer, I want to set each Hit's velocity (1 to 127) in the Grid, so that I can shape dynamics.
+15. As a producer, I want to set a Gate Hit's length in Steps in the Grid, so that held sounds last as long as I need.
+16. As a producer, I want the Grid's Steps to follow the Quantize resolution, so that I edit at the precision I choose.
+17. As a producer, I want to see which Banks have Hits in the Pattern, so that I don't forget Hits on other Banks.
+18. As a producer, I want to choose another Pattern while one plays and have it start when the current loop ends, so that changes stay in time.
+19. As a producer, I want a Song made of Song Entries (a Pattern and its repeats, 1 to 99) and up to 256 entries, so that I can arrange a full beat.
+20. As a producer, I want to add, remove, reorder and change repeats of Song Entries, so that I can rearrange freely.
+21. As a producer, I want to play the Song from its start or from a chosen entry, and have it stop at the end, so that I can hear the arrangement.
+22. As a producer, I want every sequencer edit to be undoable, so that I can experiment.
+23. As a producer, I want a velocity to change a Hit's loudness, so that Grid edits are audible.
+
+## Implementation Decisions
+
+- Pattern time is in ticks at 960 PPQ. A bar lasts numerator × 3840 / denominator ticks (4/4 = 3840, 6/8 = 2880, 7/8 = 3360). Resolutions in ticks: 1/4 = 960, 1/8 = 480, 1/16 = 240, 1/32 = 120, 1/8T = 320, 1/16T = 160.
+- The Project Tempo counts quarter notes per minute in every Time Signature.
+- Hits store their unswung tick position, Pad (Bank and index), velocity and length in ticks. The length defaults to one Step and is used only while the Pad is in Gate mode. The default Quantize is 1/16.
+- Velocity scales a Voice's gain by (velocity / 127)², so 100 plays about −4.2 dB below 127.
+- Each Pattern has a Swing amount (50% to 75%, default 50%) and a Swing resolution (1/8 or 1/16, default 1/16), independent of the Quantize setting. At playback, a Hit that sits exactly on an odd Step of the Swing resolution is delayed by (2 × swing − 1) × that Step: 50% is straight, 75% delays by half a Step. Stored positions never change.
+- Overdub from stopped: Return plays one bar of Count-in (Metronome always audible during it), then starts the Pattern from its start and records. Overdub while playing: Return starts recording at once. Return again stops recording; playback continues.
+- Quantize at record time: a Hit moves to the nearest Step; a Hit closer to the Pattern's end than to the last Step wraps to Step 0. A Gate Hit's length is rounded to whole Steps, at least one.
+- The Metronome clicks on every beat of the denominator (quarters in 3/4, 4/4 and 5/4; eighths in 6/8 and 7/8), louder on beat 1. Its click is generated by code. Its volume is a Project setting.
+- The engine schedules Hits sample-accurately: a Hit at tick t starts its Voice at the exact frame for t at the Project Tempo, even mid-buffer.
+- Stopping playback releases every Voice started by a Hit, looping ones included; Voices started from the keyboard keep their M1 behaviour.
+- Changing the current Pattern during Pattern playback queues the change for the end of the current loop. Changing the Project Tempo takes effect at once.
+- Shrinking a Pattern or changing its Time Signature removes Hits beyond the new end; the command is undoable and the app says how many Hits were removed.
+- The Song plays its entries in order, each Pattern repeated as set, then stops. Starting from an entry skips the earlier ones.
+- Grid editing gestures follow the approved mockup.
+
+## Acceptance Criteria
+
+- **M2-AC-01** WHEN a Pattern is created, IT SHALL have 1 bar, 4/4, Swing 50% and no Hits, and Patterns beyond 99 SHALL NOT be creatable.
+- **M2-AC-02** WHILE a Pattern plays, IT SHALL loop seamlessly: the Hit at tick 0 of the next pass SHALL start at exactly one Pattern length after the previous pass's tick 0, in frames, rounded once per Hit.
+- **M2-AC-03** WHEN the offline render plays a Pattern at Project Tempo T, A HIT at tick t SHALL start at frame round(t / 960 × 60 / T × sample rate), for T in {40, 93.7, 120, 250} and every Time Signature, with Swing at 50%.
+- **M2-AC-04** WHEN Return is pressed while stopped, THE APP SHALL play one bar of Metronome, then start the Pattern from its start and record Hits.
+- **M2-AC-05** WHILE Overdub is on, WHEN a Pad key is pressed, THE APP SHALL add a Hit for that Pad, keeping every existing Hit.
+- **M2-AC-06** WHILE Quantize is set to resolution r, A RECORDED HIT SHALL be stored at the nearest multiple of r ticks, wrapping to 0 when nearest to the Pattern end.
+- **M2-AC-07** WHILE Quantize is off, A RECORDED HIT SHALL be stored at the tick of its key press, rounded to the nearest tick.
+- **M2-AC-08** WHEN a Gate Pad's key is held during Overdub, ITS HIT SHALL store the held duration, rounded to whole Steps (at least one) when Quantize is on.
+- **M2-AC-09** WHILE a Pattern has Swing s at Swing resolution r, A HIT exactly on an odd Step of r SHALL play (2s − 1) × r ticks late, and other Hits SHALL play on time.
+- **M2-AC-10** WHILE the Metronome is on during playback, IT SHALL click on every beat of the denominator, with beat 1 louder.
+- **M2-AC-11** WHEN a Hit is added, removed, or its velocity or length changed in the Grid, THE NEXT PASS of the Pattern SHALL play the change.
+- **M2-AC-12** WHEN a Hit has velocity v, ITS VOICE gain SHALL be (v/127)² times the Pad's gain, within 0.01 dB.
+- **M2-AC-13** WHILE the Grid is shown, IT SHALL have one row per Pad of the current Bank and one column per Step of the current resolution for the Pattern's length.
+- **M2-AC-14** WHEN another Pattern is chosen during Pattern playback, IT SHALL start at the end of the current pass, with no gap or overlap.
+- **M2-AC-15** WHEN the Project Tempo changes during playback, Hits after the change SHALL follow the new tempo from the next buffer.
+- **M2-AC-16** WHEN a Pattern is shortened or its Time Signature changed, HITS beyond the new end SHALL be removed, the app SHALL report how many, and undo SHALL restore them.
+- **M2-AC-17** WHEN the Song plays, IT SHALL play each Song Entry's Pattern the set number of times, in order, without gaps, and stop after the last.
+- **M2-AC-18** WHEN Song playback starts from entry k, IT SHALL begin with entry k.
+- **M2-AC-19** THE SONG SHALL accept at most 256 Song Entries, each repeating 1 to 99 times.
+- **M2-AC-20** WHEN any sequencer edit is undone and redone, THE PROJECT SHALL return to the before and after states (M1-AC-21 extended to sequencer commands).
+- **M2-AC-21** WHEN a Project with Patterns and a Song is saved and loaded, THE LOADED PROJECT SHALL equal the saved one.
+- **M2-AC-22** WHILE a Pattern plays, THE GRID SHALL mark the Banks that hold Hits in it.
+- **M2-AC-23** WHILE 64 Voices sound from a dense Pattern, RENDERING SHALL meet NFR-2.
+- **M2-AC-24** WHEN playback stops, EVERY Voice started by a Hit SHALL enter release, including looping One-shot Voices.
+
+## Testing Decisions
+
+- Engine offline render (seam 1): Hit timing at several tempos and Time Signatures, loop joints, Swing, velocity, Gate lengths, Pattern changes at loop end, Song order and stop, Metronome placement. Expected frames are computed from the formulas in this spec with exact rational arithmetic, independently of the engine code.
+- Project (seam 3): round trip with property-based Patterns and Songs; undo/redo for every sequencer command.
+- App with simulated device (seam 4): Overdub with simulated key timing (including early and late presses around Step boundaries), Grid edits, Pattern switching, Song playback; snapshots of the Play View for approval.
+- Verification ticket: composite scenarios from this spec only, for example: 6/8 Pattern at 93.7 BPM with Swing 62% at 1/16, Overdub two passes with a Gate Pad held across the loop point, then chain it with a 4/4 Pattern in a Song and render.
+
+## Out of Scope
+
+Export (M3), MIDI input or output, external sync, tempo changes inside a Song, per-Hit pitch or other per-Hit parameters, Pattern lengths over 4 bars, tap tempo.
+
+## Further Notes
+
+None.
