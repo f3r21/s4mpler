@@ -1,0 +1,1388 @@
+{
+  "schema_version": 1,
+  "metadata": {},
+  "sources": [
+    {
+      "id": 0,
+      "file_name": "break.wav",
+      "content_hash": "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+      "sample_rate": 44100,
+      "channels": 2,
+      "length": 441000
+    },
+    {
+      "id": 1,
+      "file_name": "vox.aiff",
+      "content_hash": "sha256:60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+      "sample_rate": 48000,
+      "channels": 1,
+      "length": 96000
+    }
+  ],
+  "banks": {
+    "A": [
+      {
+        "chop": {
+          "source": 0,
+          "start": 0,
+          "end": 22050
+        },
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": {
+          "source": 1,
+          "start": 1000,
+          "end": 48000
+        },
+        "settings": {
+          "volume": null,
+          "pan": -100,
+          "semitones": 12,
+          "cents": -7,
+          "attack": 0.25,
+          "release": 1.5,
+          "filter": {
+            "type": "low_pass",
+            "cutoff": 440.0,
+            "resonance": 25.0
+          },
+          "reverse": true,
+          "loop": true,
+          "trigger_mode": "gate",
+          "voice_mode": "poly",
+          "choke_group": 3
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      }
+    ],
+    "B": [
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": -6.5,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "high_pass",
+            "cutoff": 20.0,
+            "resonance": 100.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      }
+    ],
+    "C": [
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      }
+    ],
+    "D": [
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": null,
+        "settings": {
+          "volume": 0.0,
+          "pan": 0,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      },
+      {
+        "chop": {
+          "source": 0,
+          "start": 400000,
+          "end": 441000
+        },
+        "settings": {
+          "volume": 6.0,
+          "pan": 100,
+          "semitones": 0,
+          "cents": 0,
+          "attack": 0.0,
+          "release": 0.0,
+          "filter": {
+            "type": "off",
+            "cutoff": 20000.0,
+            "resonance": 0.0
+          },
+          "reverse": false,
+          "loop": false,
+          "trigger_mode": "one_shot",
+          "voice_mode": "mono",
+          "choke_group": 0
+        }
+      }
+    ]
+  }
+}
