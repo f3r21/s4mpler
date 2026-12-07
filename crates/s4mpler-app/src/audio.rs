@@ -4,10 +4,11 @@ use anyhow::Context as _;
 use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
 use s4mpler_engine::{Engine, SampleRate, StereoBuffer};
 
-/// The rate the app asks the output device for; the test sound is at this rate.
-const SAMPLE_RATE: u32 = 48_000;
-/// Frames per buffer, the default of NFR-1.
-const BUFFER_FRAMES: u32 = 128;
+/// The rate the app prefers; the test sound is at this rate.
+const PREFERRED_SAMPLE_RATE: u32 = 48_000;
+/// Frames per buffer the app prefers, the default of NFR-1.
+const PREFERRED_BUFFER_FRAMES: u32 = 128;
+const CHANNELS: u16 = 2;
 /// Commands waiting for the audio thread; a full queue drops new presses.
 const COMMAND_QUEUE_CAPACITY: usize = 64;
 
@@ -23,18 +24,22 @@ pub struct AudioOutput {
 }
 
 impl AudioOutput {
-    /// Starts the engine, playing `pad`, on `host`'s default output device.
+    /// Starts the engine, playing `pad`, on `host`'s default output device, at a
+    /// configuration the device supports (see [`stream_config`]).
     pub fn open(host: &cpal::Host, pad: StereoBuffer) -> anyhow::Result<Self> {
         let device = host
             .default_output_device()
             .context("there is no output device")?;
-        let mut engine = Engine::new(SampleRate::from_hz(SAMPLE_RATE), pad)?;
+        let config = stream_config(&device)?;
+        let described = format!(
+            "{device} at {} Hz, stereo, buffer {:?}",
+            config.sample_rate, config.buffer_size
+        );
+        tracing::info!("opening {described}");
+        // The Pad's audio is converted to the device's rate here, off the audio thread.
+        let sample_rate = SampleRate::from_hz(config.sample_rate);
+        let mut engine = Engine::new(sample_rate, pad.converted_to(sample_rate))?;
         let (commands, mut queue) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
-        let config = cpal::StreamConfig {
-            channels: 2,
-            sample_rate: SAMPLE_RATE,
-            buffer_size: cpal::BufferSize::Fixed(BUFFER_FRAMES),
-        };
 
         // Runs on the audio thread: no allocation, lock, I/O or logging (ADR-0005).
         let process = move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
@@ -53,7 +58,7 @@ impl AudioOutput {
                 |err| tracing::error!("audio output failed: {err}"),
                 None,
             )
-            .with_context(|| format!("open {device} at {SAMPLE_RATE} Hz, stereo"))?;
+            .with_context(|| format!("open {described}"))?;
         stream.play().context("start the audio output")?;
         Ok(Self {
             commands,
@@ -67,4 +72,41 @@ impl AudioOutput {
             tracing::warn!("engine command queue full; Pad press dropped");
         }
     }
+}
+
+/// A stereo `f32` configuration `device` supports: 48 kHz when offered, otherwise the
+/// device's default rate; buffers of 128 frames, or the nearest size the device
+/// allows, or the device's default when it doesn't say.
+fn stream_config(device: &cpal::Device) -> anyhow::Result<cpal::StreamConfig> {
+    let ranges: Vec<_> = device
+        .supported_output_configs()
+        .with_context(|| format!("list the configurations of {device}"))?
+        .filter(|range| {
+            range.channels() == CHANNELS && range.sample_format() == cpal::SampleFormat::F32
+        })
+        .collect();
+    let find = |rate| ranges.iter().find(|range| range.contains_rate(rate));
+    let (sample_rate, range) = match find(PREFERRED_SAMPLE_RATE) {
+        Some(range) => (PREFERRED_SAMPLE_RATE, range),
+        None => {
+            let rate = device
+                .default_output_config()
+                .with_context(|| format!("read the default configuration of {device}"))?
+                .sample_rate();
+            let range = find(rate)
+                .with_context(|| format!("{device} offers no stereo f32 output at {rate} Hz"))?;
+            (rate, range)
+        }
+    };
+    let buffer_size = match *range.buffer_size() {
+        cpal::SupportedBufferSize::Range { min, max } => {
+            cpal::BufferSize::Fixed(PREFERRED_BUFFER_FRAMES.clamp(min, max))
+        }
+        cpal::SupportedBufferSize::Unknown => cpal::BufferSize::Default,
+    };
+    Ok(cpal::StreamConfig {
+        channels: CHANNELS,
+        sample_rate,
+        buffer_size,
+    })
 }

@@ -1,11 +1,13 @@
 //! A cpal output device that renders only when a test asks, and keeps what it played.
 //!
 //! The app opens it like any device through the custom cpal host from [`SimulatedDevice::host`].
-//! It offers one configuration: stereo `f32` at 48 kHz in buffers of [`BUFFER_FRAMES`].
+//! It offers stereo `f32` at one sample rate and a range of buffer sizes: by default
+//! 48 kHz in buffers of [`BUFFER_FRAMES`], or what [`SimulatedDevice::offering`] sets.
 
 use std::{
     fmt,
     hash::{Hash, Hasher},
+    ops::RangeInclusive,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -21,7 +23,7 @@ use cpal::{
     traits::{DeviceTrait, HostTrait, StreamTrait},
 };
 
-/// Frames per buffer the simulated device asks for.
+/// Frames per buffer the default simulated device asks for.
 pub const BUFFER_FRAMES: usize = 128;
 const BUFFER_FRAME_COUNT: FrameCount = BUFFER_FRAMES as FrameCount;
 const SAMPLE_RATE: u32 = 48_000;
@@ -29,20 +31,41 @@ const CHANNELS: u16 = 2;
 
 type OutputCallback = Box<dyn FnMut(&mut Data, &OutputCallbackInfo) + Send>;
 
-#[derive(Default)]
+/// The output stream built on the device: its callback and its frames per buffer.
+struct OpenStream {
+    callback: OutputCallback,
+    buffer_frames: usize,
+}
+
 struct Shared {
-    callback: Mutex<Option<OutputCallback>>,
+    sample_rate: u32,
+    /// Buffer sizes the device accepts; the first is its default.
+    buffer_frames: RangeInclusive<FrameCount>,
+    stream: Mutex<Option<OpenStream>>,
     playing: AtomicBool,
     frames_rendered: Mutex<u64>,
 }
 
 /// The simulated output device. Clones share the same device.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub struct SimulatedDevice(Arc<Shared>);
 
 impl SimulatedDevice {
+    /// A device offering 48 kHz in buffers of [`BUFFER_FRAMES`].
     pub fn new() -> Self {
-        Self::default()
+        Self::offering(SAMPLE_RATE, BUFFER_FRAME_COUNT..=BUFFER_FRAME_COUNT)
+    }
+
+    /// A device offering only `sample_rate` and buffers of `buffer_frames`, whose
+    /// default buffer is the smallest of them.
+    pub fn offering(sample_rate: u32, buffer_frames: RangeInclusive<FrameCount>) -> Self {
+        Self(Arc::new(Shared {
+            sample_rate,
+            buffer_frames,
+            stream: Mutex::new(None),
+            playing: AtomicBool::new(false),
+            frames_rendered: Mutex::new(0),
+        }))
     }
 
     /// A cpal host whose only device, and default output device, is this one.
@@ -61,12 +84,16 @@ impl SimulatedDevice {
             self.0.playing.load(Ordering::SeqCst),
             "the app's output stream isn't playing"
         );
-        let mut callback = self.0.callback.lock().expect("callback lock");
-        let callback = callback
+        let mut stream = self.0.stream.lock().expect("stream lock");
+        let OpenStream {
+            callback,
+            buffer_frames,
+        } = stream
             .as_mut()
             .expect("the app built no output stream on the simulated device");
+        let buffer_frames = *buffer_frames;
 
-        let mut samples = vec![0.0_f32; BUFFER_FRAMES * usize::from(CHANNELS)];
+        let mut samples = vec![0.0_f32; buffer_frames * usize::from(CHANNELS)];
         // SAFETY: `samples` holds `samples.len()` initialised f32 values, outlives `data`,
         // and is not accessed while `data` exists.
         let mut data = unsafe {
@@ -77,20 +104,20 @@ impl SimulatedDevice {
             )
         };
         let mut frames_rendered = self.0.frames_rendered.lock().expect("frame count lock");
-        let now = instant_at(*frames_rendered);
+        let now = instant_at(*frames_rendered, self.0.sample_rate);
         let timestamp = OutputStreamTimestamp {
             callback: now,
             playback: now,
         };
         callback(&mut data, &OutputCallbackInfo::new(timestamp));
-        *frames_rendered += BUFFER_FRAMES as u64;
+        *frames_rendered += buffer_frames as u64;
 
         samples.as_chunks::<2>().0.to_vec()
     }
 }
 
-fn instant_at(frames: u64) -> StreamInstant {
-    let duration = Duration::from_secs_f64(frames as f64 / f64::from(SAMPLE_RATE));
+fn instant_at(frames: u64, sample_rate: u32) -> StreamInstant {
+    let duration = Duration::from_secs_f64(frames as f64 / f64::from(sample_rate));
     StreamInstant::new(duration.as_secs(), duration.subsec_nanos())
 }
 
@@ -120,17 +147,19 @@ impl fmt::Display for SimulatedDevice {
     }
 }
 
-fn output_config_range() -> SupportedStreamConfigRange {
-    SupportedStreamConfigRange::new(
-        CHANNELS,
-        SAMPLE_RATE,
-        SAMPLE_RATE,
-        SupportedBufferSize::Range {
-            min: BUFFER_FRAME_COUNT,
-            max: BUFFER_FRAME_COUNT,
-        },
-        SampleFormat::F32,
-    )
+impl SimulatedDevice {
+    fn output_config_range(&self) -> SupportedStreamConfigRange {
+        SupportedStreamConfigRange::new(
+            CHANNELS,
+            self.0.sample_rate,
+            self.0.sample_rate,
+            SupportedBufferSize::Range {
+                min: *self.0.buffer_frames.start(),
+                max: *self.0.buffer_frames.end(),
+            },
+            SampleFormat::F32,
+        )
+    }
 }
 
 impl DeviceTrait for SimulatedDevice {
@@ -151,7 +180,7 @@ impl DeviceTrait for SimulatedDevice {
     }
 
     fn supported_output_configs(&self) -> Result<Self::SupportedOutputConfigs, Error> {
-        Ok(std::iter::once(output_config_range()))
+        Ok(std::iter::once(self.output_config_range()))
     }
 
     fn default_input_config(&self) -> Result<SupportedStreamConfig, Error> {
@@ -159,7 +188,9 @@ impl DeviceTrait for SimulatedDevice {
     }
 
     fn default_output_config(&self) -> Result<SupportedStreamConfig, Error> {
-        Ok(output_config_range().with_sample_rate(SAMPLE_RATE))
+        Ok(self
+            .output_config_range()
+            .with_sample_rate(self.0.sample_rate))
     }
 
     fn build_input_stream_raw<D, E>(
@@ -189,17 +220,22 @@ impl DeviceTrait for SimulatedDevice {
         D: FnMut(&mut Data, &OutputCallbackInfo) + Send + 'static,
         E: FnMut(Error) + Send + 'static,
     {
+        let buffer_frames = match config.buffer_size {
+            cpal::BufferSize::Default => Some(*self.0.buffer_frames.start()),
+            cpal::BufferSize::Fixed(frames) => {
+                Some(frames).filter(|frames| self.0.buffer_frames.contains(frames))
+            }
+        };
         let supported = config.channels == CHANNELS
-            && config.sample_rate == SAMPLE_RATE
-            && sample_format == SampleFormat::F32
-            && matches!(
-                config.buffer_size,
-                cpal::BufferSize::Default | cpal::BufferSize::Fixed(BUFFER_FRAME_COUNT)
-            );
-        if !supported {
+            && config.sample_rate == self.0.sample_rate
+            && sample_format == SampleFormat::F32;
+        let Some(buffer_frames) = buffer_frames.filter(|_| supported) else {
             return Err(Error::new(ErrorKind::UnsupportedConfig));
-        }
-        *self.0.callback.lock().expect("callback lock") = Some(Box::new(data_callback));
+        };
+        *self.0.stream.lock().expect("stream lock") = Some(OpenStream {
+            callback: Box::new(data_callback),
+            buffer_frames: buffer_frames as usize,
+        });
         Ok(SimulatedStream(self.clone()))
     }
 }
@@ -219,19 +255,25 @@ impl StreamTrait for SimulatedStream {
     }
 
     fn now(&self) -> StreamInstant {
-        instant_at(*self.0.0.frames_rendered.lock().expect("frame count lock"))
+        let device = &self.0.0;
+        instant_at(
+            *device.frames_rendered.lock().expect("frame count lock"),
+            device.sample_rate,
+        )
     }
 
     fn buffer_size(&self) -> Result<FrameCount, Error> {
-        Ok(BUFFER_FRAME_COUNT)
+        let stream = self.0.0.stream.lock().expect("stream lock");
+        let frames = stream.as_ref().map_or(0, |stream| stream.buffer_frames);
+        Ok(frames as FrameCount)
     }
 }
 
 impl Drop for SimulatedStream {
     fn drop(&mut self) {
         self.0.0.playing.store(false, Ordering::SeqCst);
-        if let Ok(mut callback) = self.0.0.callback.lock() {
-            *callback = None;
+        if let Ok(mut stream) = self.0.0.stream.lock() {
+            *stream = None;
         }
     }
 }
