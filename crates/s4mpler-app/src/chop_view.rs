@@ -205,7 +205,7 @@ pub(crate) fn show(
     // The compact Pads take the left third; the Selected Chop panel (#35) the rest.
     let width = (ui.available_width() - tokens.space.s6) / 3.0;
     ui.allocate_ui(egui::vec2(width, ui.available_height()), |ui| {
-        input.commands = pad_area.show(ui, PadSize::Compact);
+        input.commands = pad_area.show(ui, state.project, PadSize::Compact);
     });
     input
 }

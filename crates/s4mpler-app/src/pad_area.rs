@@ -42,8 +42,8 @@ const WAVEFORM_COLUMNS: usize = 256;
 /// What a Pad shows of its Chop.
 #[derive(Clone, Default)]
 struct ChopView {
-    /// Length and active modes; `None` when the Pad has no Chop.
-    summary: Option<String>,
+    /// The Chop's length, `250 ms` or `3.17 s`; `None` when the Pad has no Chop.
+    length: Option<String>,
     waveform: Arc<[[f32; 2]]>,
 }
 
@@ -62,14 +62,14 @@ pub(crate) struct PadArea {
 impl PadArea {
     /// The Pad area of `project`, whose Pads play `pads`, showing Bank A with Pad A1
     /// selected.
-    pub(crate) fn new(project: &Project, pads: &Pads) -> Self {
+    pub(crate) fn new(pads: &Pads) -> Self {
         let chops = PadId::all()
             .map(|id| {
                 let view = pads[engine_pad(id)]
                     .chop
                     .as_ref()
                     .map(|chop| ChopView {
-                        summary: Some(summary(chop, &project.pad(id).settings)),
+                        length: Some(length(chop)),
                         waveform: waveform(chop),
                     })
                     .unwrap_or_default();
@@ -85,7 +85,7 @@ impl PadArea {
         }
     }
 
-    /// The selected Pad.
+    /// The selected Pad, whose Pad Settings the Play View shows.
     pub(crate) fn selected(&self) -> PadId {
         self.selected
     }
@@ -96,10 +96,20 @@ impl PadArea {
         self.bank = pad.bank();
     }
 
-    /// Applies this frame's key events in order: ← and → switch Bank without wrapping;
-    /// a Pad key plays its Pad of the shown Bank, stops it with ⇧, and releases the Pad
-    /// it started when it goes up. Returns what the engine has to do.
-    pub(crate) fn handle_keys(&mut self, input: &egui::InputState) -> Vec<PadCommand> {
+    /// The length of the Chop on `pad`, as its Pad shows it; `None` without a Chop.
+    pub(crate) fn chop_length(&self, pad: PadId) -> Option<&str> {
+        self.chops[&pad].length.as_deref()
+    }
+
+    /// Applies this frame's key events in order: ← and → switch Bank without wrapping,
+    /// when `bank_keys`; a Pad key plays its Pad of the shown Bank, stops it with ⇧, and
+    /// releases the Pad it started when it goes up. Keys pressed with ⌘ or ⌃ are
+    /// shortcuts, not Pad keys. Returns what the engine has to do.
+    pub(crate) fn handle_keys(
+        &mut self,
+        input: &egui::InputState,
+        bank_keys: bool,
+    ) -> Vec<PadCommand> {
         let mut commands = Vec::new();
         for event in &input.events {
             let egui::Event::Key {
@@ -114,9 +124,12 @@ impl PadArea {
             };
             let key = physical_key.unwrap_or(*key);
             match key {
-                Key::ArrowLeft if *pressed => self.bank = step_bank(self.bank, -1),
-                Key::ArrowRight if *pressed => self.bank = step_bank(self.bank, 1),
+                Key::ArrowLeft if *pressed && bank_keys => self.bank = step_bank(self.bank, -1),
+                Key::ArrowRight if *pressed && bank_keys => self.bank = step_bank(self.bank, 1),
                 _ => {}
+            }
+            if *pressed && (modifiers.command || modifiers.ctrl) {
+                continue;
             }
             let Some(index) = PAD_KEYS.iter().position(|(pad_key, _)| *pad_key == key) else {
                 continue;
@@ -141,7 +154,12 @@ impl PadArea {
     /// Draws the Bank, the 4 × 4 grid of the shown Bank's Pads in `size` and the key
     /// legend. A Pad pressed with the pointer is selected and plays until the button goes
     /// up. Returns what the engine has to do.
-    pub(crate) fn show(&mut self, ui: &mut egui::Ui, size: PadSize) -> Vec<PadCommand> {
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: &Project,
+        size: PadSize,
+    ) -> Vec<PadCommand> {
         let kit = active_kit(ui.ctx());
         let tokens = tokens();
         let mut commands = Vec::new();
@@ -165,7 +183,10 @@ impl PadArea {
             let id = pad_of(self.bank, index);
             let chop = &self.chops[&id];
             let state = PadState {
-                chop: chop.summary.clone(),
+                chop: chop
+                    .length
+                    .as_deref()
+                    .map(|length| summary(length, &project.pad(id).settings)),
                 waveform: Arc::clone(&chop.waveform),
                 selected: id == self.selected,
                 ..PadState::empty(&pad_name(id), key, position(index))
@@ -252,11 +273,25 @@ pub(crate) fn format_length(seconds: f64) -> String {
     }
 }
 
-/// The Chop's length and the modes that differ from the defaults, as a Pad shows them:
-/// `3.56 s Gate · Loop`, `420 ms Rev · Choke 1`.
-fn summary(chop: &StereoBuffer, settings: &PadSettings) -> String {
-    let seconds = chop.frames().len() as f64 / f64::from(chop.sample_rate().hz());
-    let mut text = format_length(seconds);
+/// The label of the Pad key that plays `id` in its Bank, e.g. `Q`.
+pub(crate) fn key_label(id: PadId) -> &'static str {
+    PAD_KEYS[usize::from(id.number() - 1)].1
+}
+
+/// The Pad position of `id`, which picks its colour.
+pub(crate) fn pad_position(id: PadId) -> PadPosition {
+    position(usize::from(id.number() - 1))
+}
+
+/// The Chop's length as a Pad shows it: `ms` under 1 s, then `s`.
+fn length(chop: &StereoBuffer) -> String {
+    format_length(chop.frames().len() as f64 / f64::from(chop.sample_rate().hz()))
+}
+
+/// The Chop's `length` and the modes that differ from the defaults, as a Pad shows
+/// them: `3.56 s Gate · Loop`, `420 ms Rev · Choke 1`.
+fn summary(length: &str, settings: &PadSettings) -> String {
+    let mut text = length.to_owned();
     let choke = settings.choke_group.get();
     let modes: Vec<String> = [
         (settings.trigger_mode == TriggerMode::Gate).then(|| "Gate".to_owned()),

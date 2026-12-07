@@ -7,6 +7,7 @@ mod chop_view;
 mod import;
 mod menu;
 mod pad_area;
+mod pad_settings;
 mod project_files;
 mod settings;
 mod settings_window;
@@ -26,7 +27,7 @@ use s4mpler_ui::{
     Button, Choice, Glyph, KeyCap, PadSize, Readout, Segmented, SourceItem, SourceItemState,
 };
 
-use audio::{AudioOutput, OutputChoices, SourcePlayback};
+use audio::{AudioOutput, OutputChoices, PadCommand, SourcePlayback};
 use chop_view::{ChopViewState, ShownSource, SourceWaveform};
 pub use menu::install_menu_bar;
 use menu::{MenuCommand, MenuCommands};
@@ -127,6 +128,9 @@ pub struct App {
     audio: AudioOutput,
     pad_area: PadArea,
     project: OpenProject,
+    /// The Pad Settings of a Pad while one of its Faders is dragged: the engine plays
+    /// them already, and they become one edit when the drag ends.
+    draft: Option<(PadId, PadSettings)>,
     project_folder: PathBuf,
     /// The user chose `project_folder` by opening or saving; an untitled Project's
     /// folder is a temporary one.
@@ -237,7 +241,7 @@ impl App {
         pick_sources: PickSources,
     ) -> anyhow::Result<Self> {
         s4mpler_ui::install(&cc.egui_ctx);
-        let pad_area = PadArea::new(&project, &pads);
+        let pad_area = PadArea::new(&pads);
         let settings = settings_path
             .as_deref()
             .map(Settings::load)
@@ -254,6 +258,7 @@ impl App {
             pad_area,
             last_written: project.clone(),
             project: OpenProject::new(project),
+            draft: None,
             project_folder,
             project_located: false,
             recovery_due: None,
@@ -330,7 +335,8 @@ impl App {
             self.project_messages.push(warning);
         }
         self.pads = engine_pads(&project, &sources);
-        self.pad_area = PadArea::new(&project, &self.pads);
+        self.pad_area = PadArea::new(&self.pads);
+        self.draft = None;
         match AudioOutput::open(&self.host, &self.pads, &self.settings) {
             Ok(audio) => self.audio = audio,
             Err(err) => {
@@ -517,6 +523,90 @@ impl App {
             .sum()
     }
 
+    /// Makes the engine play `settings` on `pad` from its next buffer, without editing
+    /// the Project.
+    fn play_settings(&mut self, pad: PadId, settings: &PadSettings) {
+        let engine = engine_settings(settings);
+        let id = engine_pad(pad);
+        if self.pads[id].settings != engine {
+            self.pads[id].settings = engine;
+            self.audio.send(PadCommand::SetSettings(id, engine));
+        }
+    }
+
+    /// Makes the engine play the Pad Settings of every Pad of the Project, after an
+    /// edit, an undo or a redo.
+    fn play_project_settings(&mut self) {
+        for pad in PadId::all() {
+            let settings = self.project.project().pad(pad).settings;
+            self.play_settings(pad, &settings);
+        }
+    }
+
+    /// Sets the Pad Settings of `pad` as one undoable edit.
+    fn edit_pad_settings(&mut self, pad: PadId, settings: PadSettings) {
+        if self.project.project().pad(pad).settings == settings {
+            return;
+        }
+        self.project
+            .apply(Edit::SetPadSettings { pad, settings })
+            .expect("every Pad takes Pad Settings");
+        self.play_project_settings();
+    }
+
+    /// Undoes the last edit, or redoes the last edit undone, and plays the result.
+    fn undo_or_redo(&mut self, redo: bool) {
+        self.draft = None;
+        let changed = if redo {
+            self.project.redo()
+        } else {
+            self.project.undo()
+        };
+        if changed {
+            self.play_project_settings();
+        }
+    }
+
+    /// The Pad Settings panel of the selected Pad, right of the Pad area: an edit takes
+    /// effect from the engine's next buffer; a dragged Fader's value is one edit when
+    /// the drag ends.
+    fn pad_settings(&mut self, ui: &mut egui::Ui) {
+        let pad = self.pad_area.selected();
+        let project = self.project.project();
+        let content = project.pad(pad).clone();
+        let source = content
+            .chop
+            .and_then(|chop| project.source(chop.source))
+            .map(|source| source.file_name.clone());
+        let shown = match self.draft {
+            Some((draft_pad, settings)) if draft_pad == pad => settings,
+            _ => content.settings,
+        };
+        let mut settings = shown;
+        let interaction = pad_settings::show(
+            ui,
+            pad,
+            &content,
+            self.pad_area.chop_length(pad),
+            source.as_deref(),
+            &mut settings,
+        );
+        if settings != shown {
+            if interaction.dragging {
+                self.draft = Some((pad, settings));
+                self.play_settings(pad, &settings);
+            } else {
+                self.draft = None;
+                self.edit_pad_settings(pad, settings);
+            }
+        }
+        if interaction.drag_stopped
+            && let Some((pad, settings)) = self.draft.take()
+        {
+            self.edit_pad_settings(pad, settings);
+        }
+    }
+
     fn open_settings(&mut self) {
         self.settings_window = Some(OutputChoices::of(&self.host, self.audio.config()));
     }
@@ -688,7 +778,14 @@ impl App {
             );
             let time = import::format_time(self.playhead.0, source.sample_rate);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add(Readout::new("Playhead", &time).suffix(&length));
+                // As wide as its text, so it sits at the right of the toolbar.
+                let shown = tokens
+                    .text
+                    .value
+                    .job(&format!("{time}{length}"), kit.colors.text);
+                let width = ui.fonts_mut(|fonts| fonts.layout_job(shown)).size().x;
+                let size = egui::vec2(width + 2.0 * tokens.space.s2, tokens.size.control_h);
+                ui.add_sized(size, Readout::new("Playhead", time).suffix(length));
                 let playing = self.transport == Transport::Playing;
                 let button = if playing {
                     Button::icon("Stop", Glyph::Stop)
@@ -762,8 +859,15 @@ impl eframe::App for App {
         for loaded in self.loaded.values_mut() {
             loaded.collect_peaks();
         }
+        // A text field takes every key, its own undo included; a focused control takes
+        // the arrows.
+        let typing = ui.ctx().text_edit_focused();
+        let control_focused = ui.ctx().memory(|memory| memory.focused().is_some());
         let mut menu_commands: Vec<MenuCommand> = self.menu_commands.pending().collect();
         menu_commands.extend(ui.input_mut(key_commands));
+        if !typing {
+            menu_commands.extend(ui.input_mut(undo_keys));
+        }
         for command in menu_commands {
             match command {
                 MenuCommand::OpenSettings => self.open_settings(),
@@ -775,6 +879,8 @@ impl eframe::App for App {
                 MenuCommand::Open => self.open_project(),
                 MenuCommand::Save => self.save_project(),
                 MenuCommand::SaveAs => self.save_project_as(),
+                MenuCommand::Undo => self.undo_or_redo(false),
+                MenuCommand::Redo => self.undo_or_redo(true),
             }
         }
         let dropped = ui.input(|input| {
@@ -788,7 +894,8 @@ impl eframe::App for App {
         self.import(&dropped);
         self.keep_recovery_copy(ui.ctx());
 
-        if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Tab)) {
+        if !typing && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Tab))
+        {
             // Tab switches the view rather than moving keyboard focus.
             ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
             self.view = match self.view {
@@ -797,13 +904,18 @@ impl eframe::App for App {
             };
         }
         if self.view == View::Chop
+            && !typing
             && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Space))
         {
             self.toggle_source();
         }
         self.follow_playback(&ctx);
 
-        let mut commands = ui.input(|input| self.pad_area.handle_keys(input));
+        let mut commands = if typing {
+            Vec::new()
+        } else {
+            ui.input(|input| self.pad_area.handle_keys(input, !control_focused))
+        };
         let kit = s4mpler_ui::active_kit(ui.ctx());
         let tokens = s4mpler_ui::tokens();
         let panel = egui::Frame::new()
@@ -827,11 +939,25 @@ impl eframe::App for App {
             .frame(frame)
             .show(ui, |ui| match self.view {
                 View::Play => {
-                    // The Pad area on the left half; the right half is kept for the Pad
-                    // Settings panel (#39).
+                    // The Pad area on the left half, the Pad Settings of the selected Pad
+                    // on the right.
                     let width = (ui.available_width() - tokens.space.s6) / 2.0;
-                    ui.allocate_ui(egui::vec2(width, ui.available_height()), |ui| {
-                        commands.extend(self.pad_area.show(ui, PadSize::Large));
+                    let column = egui::Layout::top_down(egui::Align::LEFT);
+                    ui.horizontal_top(|ui| {
+                        let size = egui::vec2(width, ui.available_height());
+                        ui.allocate_ui_with_layout(size, column, |ui| {
+                            ui.set_width(width);
+                            commands.extend(self.pad_area.show(
+                                ui,
+                                self.project.project(),
+                                PadSize::Large,
+                            ));
+                        });
+                        ui.add_space(tokens.space.s6 - ui.spacing().item_spacing.x);
+                        ui.allocate_ui_with_layout(size, column, |ui| {
+                            ui.set_width(width);
+                            self.pad_settings(ui);
+                        });
                     });
                 }
                 View::Chop => {
@@ -896,6 +1022,21 @@ fn key_commands(input: &mut egui::InputState) -> Vec<MenuCommand> {
     .collect()
 }
 
+/// The undo and redo commands of the keys pressed this frame, taken out of `input`: the
+/// native menu's accelerators take them in the app, egui gets them in tests.
+fn undo_keys(input: &mut egui::InputState) -> Vec<MenuCommand> {
+    let command = egui::Modifiers::COMMAND;
+    // ⇧⌘Z first: matching ignores an extra ⇧.
+    [
+        (command | egui::Modifiers::SHIFT, MenuCommand::Redo),
+        (command, MenuCommand::Undo),
+    ]
+    .into_iter()
+    .filter(|&(modifiers, _)| input.consume_key(modifiers, egui::Key::Z))
+    .map(|(_, command)| command)
+    .collect()
+}
+
 /// The engine's id of the Project's Pad `id`.
 pub(crate) fn engine_pad(id: PadId) -> s4mpler_engine::PadId {
     let bank = match id.bank() {
@@ -938,7 +1079,7 @@ fn engine_settings(settings: &PadSettings) -> s4mpler_engine::PadSettings {
         pan: settings.pan.get(),
         semitones: settings.semitones.get(),
         cents: settings.cents.get(),
-        attack: Duration::from_secs_f32(settings.attack.get()),
+        attack: duration(settings.attack.get()),
         filter: s4mpler_engine::Filter {
             filter_type: match settings.filter.filter_type {
                 FilterType::Off => s4mpler_engine::FilterType::Off,
@@ -959,6 +1100,13 @@ fn engine_settings(settings: &PadSettings) -> s4mpler_engine::PadSettings {
             VoiceMode::Poly => s4mpler_engine::VoiceMode::Poly,
         },
         choke_group: s4mpler_engine::ChokeGroup::new(settings.choke_group.get()),
-        release: Duration::from_secs_f32(settings.release.get()),
+        release: duration(settings.release.get()),
     }
+}
+
+/// `seconds`, a time a Project keeps as `f32`, rounded to whole microseconds, so that
+/// 10 ms is 480 frames at 48 kHz rather than the 479 its `f32` falls just short of.
+fn duration(seconds: f32) -> Duration {
+    let micros = (f64::from(seconds) * 1e6).round();
+    Duration::from_secs_f64(micros / 1e6)
 }

@@ -32,6 +32,15 @@ pub const PAD_DROP_DASH: f32 = 4.0;
 pub const PAD_DROP_GAP: f32 = 3.0;
 /// Width and height of a glyph on a Button (`design/README.md`, Iconography: 10–14 px).
 pub const BUTTON_GLYPH: f32 = 10.0;
+/// Width of a Fader's label column (`design/components/Fader.md`).
+pub const FADER_LABEL_WIDTH: f32 = 72.0;
+/// Height of a Fader's thumb; its width is the `fader-thumb` token
+/// (`design/components/Fader.md`).
+pub const FADER_THUMB_HEIGHT: f32 = 14.0;
+/// Width of the Readout at the end of a Fader (`design/components/Fader.md`).
+pub const FADER_READOUT_WIDTH: f32 = 96.0;
+/// Height of the centre tick of a bipolar Fader: the thumb's.
+pub const FADER_TICK_HEIGHT: f32 = FADER_THUMB_HEIGHT / 2.0;
 /// Width and height of the triangle on a Select field (`design/components/Select.md`).
 pub const SELECT_GLYPH: f32 = 8.0;
 /// Width of the Sources list on the left of the Chop View

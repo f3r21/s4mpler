@@ -63,9 +63,9 @@ impl<T> Choice<T> {
 
 /// Fill, border and label colours of a `Button` part in its current state.
 pub(crate) struct ButtonLook {
-    pub(crate) legend: Color32,
     fill: Color32,
     border: Color32,
+    pub(crate) legend: Color32,
 }
 
 impl ButtonLook {
