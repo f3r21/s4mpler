@@ -21,6 +21,9 @@ use menu::{MenuCommand, MenuCommands};
 /// The Pad that plays the test sound until Sources come (M1).
 const PAD_A1: PadId = PadId::new(Bank::A, 1).expect("1 is a Pad number");
 
+/// Bytes of Source memory above which the app warns (NFR-5): 2 GB.
+const SOURCES_MEMORY_WARNING: u64 = 2_000_000_000;
+
 /// The app's name; the main window carries it as its title.
 pub const APP_NAME: &str = "s4mpler";
 
@@ -42,8 +45,11 @@ pub struct App {
     loaded: BTreeMap<SourceId, LoadedSource>,
     /// The Source the Chop View shows.
     shown_source: Option<SourceId>,
-    /// Why the files of the last import were refused, one message each.
+    /// Why the files of the last import were refused, one message each, and the memory
+    /// warning if that import brought it.
     import_messages: Vec<String>,
+    /// Whether this Project session has warned that its Sources take over 2 GB.
+    memory_warned: bool,
     pick_sources: PickSources,
     menu_commands: MenuCommands,
 }
@@ -69,6 +75,7 @@ impl App {
             loaded: BTreeMap::new(),
             shown_source: None,
             import_messages: Vec::new(),
+            memory_warned: false,
             pick_sources,
             menu_commands: MenuCommands::new(&cc.egui_ctx),
         })
@@ -118,6 +125,29 @@ impl App {
                 }
             }
         }
+        let bytes = self.sources_memory();
+        if bytes > SOURCES_MEMORY_WARNING && !self.memory_warned {
+            self.memory_warned = true;
+            let message = format!(
+                "The Sources of this Project take {:.2} GB of memory, over 2 GB; \
+                 the Mac may run short of memory.",
+                bytes as f64 / 1e9
+            );
+            tracing::warn!("{message}");
+            self.import_messages.push(message);
+        }
+    }
+
+    /// Bytes of memory the Sources take: their decoded audio and their engine-rate copies.
+    fn sources_memory(&self) -> u64 {
+        self.loaded
+            .values()
+            .map(|loaded| {
+                let decoded = loaded.audio.frames() * loaded.audio.channels() as u64;
+                let playback = loaded.playback.frames().len() as u64 * 2;
+                (decoded + playback) * size_of::<f32>() as u64
+            })
+            .sum()
     }
 
     /// Rebuilds the engine-rate copy of every Source not at `rate`, after the device

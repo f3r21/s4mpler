@@ -328,3 +328,54 @@ fn m1_ac_02_files_that_are_too_long_too_wide_or_not_audio_are_refused_with_a_mes
     assert_eq!(sources.len(), 1, "only the decodable file became a Source");
     assert_eq!(copied_sources(project.path()), ["fine.wav"]);
 }
+
+/// Writes a WAV file of `frames` frames of 8-bit mono silence at 48 kHz into `folder`,
+/// byte by byte (hound would take long, unoptimised, for 15 minutes).
+fn write_silent_wav(folder: &Path, name: &str, frames: u32) -> PathBuf {
+    let mut bytes = Vec::with_capacity(44 + frames as usize);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + frames).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16_u32.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes()); // PCM
+    bytes.extend_from_slice(&1_u16.to_le_bytes()); // mono
+    bytes.extend_from_slice(&48_000_u32.to_le_bytes());
+    bytes.extend_from_slice(&48_000_u32.to_le_bytes()); // bytes per second
+    bytes.extend_from_slice(&1_u16.to_le_bytes()); // bytes per frame
+    bytes.extend_from_slice(&8_u16.to_le_bytes()); // bits per sample
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&frames.to_le_bytes());
+    // 8-bit WAV samples are unsigned; 128 is silence.
+    bytes.resize(44 + frames as usize, 128);
+    let path = folder.join(name);
+    std::fs::write(&path, bytes).expect("the test WAV is written");
+    path
+}
+
+#[test]
+fn m1_ac_26_sources_over_2_gb_in_memory_warn_once() {
+    let files = tempfile::tempdir().expect("a temporary folder");
+    let project = tempfile::tempdir().expect("a temporary folder");
+    // 15 minutes of mono at the device's 48 kHz: 43.2 million frames, held as 32-bit
+    // float once as decoded (172.8 MB) and once as the stereo copy the engine plays
+    // (345.6 MB), so 518.4 MB a Source.
+    let long = write_silent_wav(files.path(), "Long set.wav", 43_200_000);
+    let short = write_wav(files.path(), "kick.wav", 48_000, 1, 4_800);
+    let device = SimulatedDevice::new();
+    let mut harness = start_app_in(&device, project.path(), Vec::new());
+    let warning = "The Sources of this Project take 2.07 GB of memory, over 2 GB; \
+                   the Mac may run short of memory.";
+
+    // Three take 1.56 GB.
+    for _ in 0..3 {
+        drop_files(&mut harness, std::slice::from_ref(&long));
+    }
+    assert!(harness.query_by_label_contains("GB of memory").is_none());
+    // Four take 2.07 GB.
+    drop_files(&mut harness, std::slice::from_ref(&long));
+    harness.get_by_label(warning);
+    // Still over 2 GB, but the warning came once this session.
+    drop_files(&mut harness, std::slice::from_ref(&short));
+    assert!(harness.query_by_label_contains("GB of memory").is_none());
+    assert_eq!(harness.state().project().sources().len(), 5);
+}
