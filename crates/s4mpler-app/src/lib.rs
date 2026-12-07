@@ -125,10 +125,26 @@ fn chop_audio(chop: Chop, sources: &SourceAudio) -> Option<StereoBuffer> {
     Some(StereoBuffer::new(source.sample_rate(), frames.to_vec()))
 }
 
-/// The Pad Settings the engine plays so far.
+/// The Pad Settings as the engine plays them.
 fn engine_settings(settings: &PadSettings) -> s4mpler_engine::PadSettings {
-    use s4mpler_project::{TriggerMode, VoiceMode};
+    use s4mpler_project::{FilterType, TriggerMode, VoiceMode};
     s4mpler_engine::PadSettings {
+        volume: settings.volume.decibels(),
+        pan: settings.pan.get(),
+        semitones: settings.semitones.get(),
+        cents: settings.cents.get(),
+        attack: Duration::from_secs_f32(settings.attack.get()),
+        filter: s4mpler_engine::Filter {
+            filter_type: match settings.filter.filter_type {
+                FilterType::Off => s4mpler_engine::FilterType::Off,
+                FilterType::LowPass => s4mpler_engine::FilterType::LowPass,
+                FilterType::HighPass => s4mpler_engine::FilterType::HighPass,
+            },
+            cutoff: settings.filter.cutoff.get(),
+            resonance: settings.filter.resonance.get(),
+        },
+        reverse: settings.reverse,
+        looping: settings.looping,
         trigger_mode: match settings.trigger_mode {
             TriggerMode::OneShot => s4mpler_engine::TriggerMode::OneShot,
             TriggerMode::Gate => s4mpler_engine::TriggerMode::Gate,
