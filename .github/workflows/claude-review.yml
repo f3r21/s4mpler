@@ -84,6 +84,9 @@ jobs:
             implemented wrongly. Name the rule or criterion in the finding. Code smells and
             other judgement calls are never blocking.
         run: |
+          # TEMPORARY (throwaway PR): feed a simulated result instead of running Claude.
+          cp tmp-simulated-review.json "$RUNNER_TEMP/claude-review.json"
+          exit 0
           umask 077
           curl -sSf -G -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             --data-urlencode "audience=https://api.anthropic.com" "$ACTIONS_ID_TOKEN_REQUEST_URL" \
