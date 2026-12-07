@@ -34,6 +34,11 @@ if [ -n "$output" ]; then
   exit 0
 fi
 
+if [ -f "$log" ]; then
+  echo "Claude Code ended with:"
+  jq -c '.[] | select(.type == "result" or .error) | {type, subtype, error, result}' "$log"
+fi
+
 # The API refuses with a billing error when the credit is exhausted; Claude Code
 # tags the message with `billing_error` and repeats the API's text in the result.
 if [ -f "$log" ] && jq -e '
