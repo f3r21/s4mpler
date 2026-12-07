@@ -1,0 +1,38 @@
+# Throwaway: checks the Claude Console federation rule. Never merged.
+name: anthropic-wif-test
+on: pull_request
+permissions:
+  id-token: write
+  contents: read
+jobs:
+  call-claude:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch GitHub OIDC token
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const token = await core.getIDToken('https://api.anthropic.com');
+            core.setSecret(token);
+            core.exportVariable('JWT', token);
+      - name: Exchange for an Anthropic access token and call Claude
+        env:
+          RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ORG_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          SA_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          WS_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+        run: |
+          body=$(jq -n --arg a "$JWT" --arg r "$RULE_ID" --arg o "$ORG_ID" --arg s "$SA_ID" --arg w "$WS_ID" \
+            '{grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: $a,
+              federation_rule_id: $r, organization_id: $o, service_account_id: $s, workspace_id: $w}')
+          ACCESS_TOKEN=$(curl -sS https://api.anthropic.com/v1/oauth/token \
+            -H "content-type: application/json" --data "$body" \
+            | jq -er '.access_token // error(tojson)')
+          echo "::add-mask::$ACCESS_TOKEN"
+          curl -sS https://api.anthropic.com/v1/messages \
+            -H "authorization: Bearer $ACCESS_TOKEN" \
+            -H "anthropic-version: 2026-10-21" \
+            -H "content-type: application/json" \
+            --data '{"model": "claude-sonnet-5-5", "max_tokens": 64,
+              "messages": [{"role": "user", "content": "Hello, Claude"}]}' \
+            | jq -e 'if .type == "error" then error(tojson) else {model, stop_reason, usage} end'
