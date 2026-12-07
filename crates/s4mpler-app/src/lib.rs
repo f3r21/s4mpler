@@ -1,11 +1,12 @@
-//! The s4mpler app: the main window, the Sources list, importing, the Play View's Pad
-//! area, the Pad keys, the Settings window and the audio output.
+//! The s4mpler app: the main window, the Sources list, importing, Project files, the Play
+//! View's Pad area, the Pad keys, the Settings window and the audio output.
 
 mod audio;
 mod import;
 mod menu;
 mod pad_area;
 mod pad_settings;
+mod project_files;
 mod settings;
 mod settings_window;
 
@@ -22,9 +23,14 @@ use audio::{AudioOutput, OutputChoices, PadCommand};
 pub use menu::install_menu_bar;
 use menu::{MenuCommand, MenuCommands};
 use pad_area::PadArea;
+use project_files::MissingSource;
+pub use project_files::{ProjectDialogs, untitled_project_folder};
 use settings::Settings;
 pub use settings::default_path as default_settings_path;
 use settings_window::Change;
+
+/// Bytes of Source memory above which the app warns (NFR-5): 2 GB.
+const SOURCES_MEMORY_WARNING: u64 = 2_000_000_000;
 
 /// The app's name; the main window carries it as its title.
 pub const APP_NAME: &str = "s4mpler";
@@ -32,6 +38,9 @@ pub const APP_NAME: &str = "s4mpler";
 /// The size the main window opens at: it fits a 1440 × 900 screen under the menu bar,
 /// and gives the Play View's large Pads room for a Chop's length and four modes.
 pub const WINDOW_SIZE: egui::Vec2 = egui::vec2(1440.0, 860.0);
+
+/// How often the app writes the recovery copy of an open Project, in seconds (M1-AC-24).
+const RECOVERY_INTERVAL: f64 = 60.0;
 
 /// The decoded audio of a Project's Sources, each at its Source's own rate.
 pub type SourceAudio = HashMap<SourceId, StereoBuffer>;
@@ -65,12 +74,29 @@ pub struct App {
     /// them already, and they become one edit when the drag ends.
     draft: Option<(PadId, PadSettings)>,
     project_folder: PathBuf,
+    /// The user chose `project_folder` by opening or saving; an untitled Project's
+    /// folder is a temporary one.
+    project_located: bool,
+    /// The Project as last written to `project.json` or its recovery copy.
+    last_written: Project,
+    /// When the next recovery copy is due, on egui's clock; set at the first frame of
+    /// each Project.
+    recovery_due: Option<f64>,
     loaded: BTreeMap<SourceId, LoadedSource>,
+    /// The Sources whose file can't be played, and why.
+    missing: BTreeMap<SourceId, MissingSource>,
     /// The Source the Chop View shows.
     shown_source: Option<SourceId>,
-    /// Why the files of the last import were refused, one message each.
+    /// Why the files of the last import were refused, one message each, and the memory
+    /// warning if that import brought it.
     import_messages: Vec<String>,
+    /// What went wrong opening or saving the Project, its missing Sources, and the
+    /// memory warning if opening brought it.
+    project_messages: Vec<String>,
+    /// Whether this Project session has warned that its Sources take over 2 GB.
+    memory_warned: bool,
     pick_sources: PickSources,
+    dialogs: ProjectDialogs,
     menu_commands: MenuCommands,
 }
 
@@ -151,20 +177,197 @@ impl App {
             settings_error: None,
             audio,
             pad_area,
+            last_written: project.clone(),
             project: OpenProject::new(project),
             draft: None,
             project_folder,
+            project_located: false,
+            recovery_due: None,
             loaded: BTreeMap::new(),
+            missing: BTreeMap::new(),
             shown_source: None,
             import_messages: Vec::new(),
+            project_messages: Vec::new(),
+            memory_warned: false,
             pick_sources,
+            dialogs: ProjectDialogs::default(),
             menu_commands: MenuCommands::new(&cc.egui_ctx),
         })
+    }
+
+    /// Answers File > New, Open…, Save and Save As… with `dialogs`; without them, the
+    /// user cancels every dialog.
+    #[must_use]
+    pub fn with_project_dialogs(mut self, dialogs: ProjectDialogs) -> Self {
+        self.dialogs = dialogs;
+        self
     }
 
     /// The open Project.
     pub fn project(&self) -> &Project {
         self.project.project()
+    }
+
+    /// Whether the Source `id` is ready to play: its copy at the output device's rate is
+    /// built.
+    pub fn is_playable(&self, id: SourceId) -> bool {
+        self.loaded
+            .get(&id)
+            .is_some_and(|loaded| loaded.playback.sample_rate() == self.audio.sample_rate())
+    }
+
+    /// Replaces the open Project with `project`, kept in `folder`, with an empty history,
+    /// reads its Sources and restarts audio with its Pads. A Source that can't be played
+    /// is marked missing and named in a message, and its Chops stay silent.
+    fn replace_project(&mut self, project: Project, folder: PathBuf, located: bool) {
+        self.loaded.clear();
+        self.missing.clear();
+        self.import_messages.clear();
+        self.project_messages.clear();
+        let rate = self.audio.sample_rate();
+        let mut sources = SourceAudio::new();
+        for source in project.sources() {
+            match project_files::load_source(&folder, source) {
+                Ok(audio) => {
+                    let own_rate = SampleRate::from_hz(audio.sample_rate());
+                    sources.insert(source.id, audio.playback_copy(own_rate));
+                    let playback = audio.playback_copy(rate);
+                    self.loaded
+                        .insert(source.id, LoadedSource { audio, playback });
+                }
+                Err(missing) => {
+                    let message = missing.message(source);
+                    tracing::warn!("{message}");
+                    self.project_messages.push(message);
+                    self.missing.insert(source.id, missing);
+                }
+            }
+        }
+        self.memory_warned = false;
+        if let Some(warning) = self.memory_warning() {
+            self.project_messages.push(warning);
+        }
+        self.pads = engine_pads(&project, &sources);
+        self.pad_area = PadArea::new(&self.pads);
+        self.draft = None;
+        match AudioOutput::open(&self.host, &self.pads, &self.settings) {
+            Ok(audio) => self.audio = audio,
+            Err(err) => {
+                tracing::error!("audio restart failed: {err:#}");
+                self.project_messages.push(format!(
+                    "{} can't play the Project: {err:#}.",
+                    self.audio.config().device
+                ));
+            }
+        }
+        self.shown_source = project.sources().first().map(|source| source.id);
+        self.last_written = project.clone();
+        self.project = OpenProject::new(project);
+        self.project_folder = folder;
+        self.project_located = located;
+        self.recovery_due = None;
+    }
+
+    /// File > New: an empty, untitled Project.
+    fn new_project(&mut self) {
+        self.replace_project(Project::new(), untitled_project_folder(), false);
+    }
+
+    /// File > Open…: opens the Project folder the user picks, offering to restore its
+    /// recovery copy when that is newer than its `project.json`.
+    fn open_project(&mut self) {
+        let Some(folder) = (self.dialogs.pick_project)() else {
+            return;
+        };
+        let restore = Project::has_newer_recovery(&folder)
+            && (self.dialogs.offer_restore)(&project_files::project_name(&folder));
+        let loaded = if restore {
+            Project::load_recovery(&folder)
+        } else {
+            Project::load(&folder)
+        };
+        match loaded {
+            Ok(project) => self.replace_project(project, folder, true),
+            Err(err) => {
+                tracing::warn!("{} can't be opened: {err}", folder.display());
+                self.project_messages = vec![format!(
+                    "{} can't be opened: {}.",
+                    project_files::display_name(&folder),
+                    project_files::open_failure_reason(&err)
+                )];
+            }
+        }
+    }
+
+    /// File > Save: saves where the Project was opened or last saved, or asks where.
+    fn save_project(&mut self) {
+        if self.project_located {
+            self.save_into(self.project_folder.clone());
+        } else {
+            self.save_project_as();
+        }
+    }
+
+    /// File > Save As…: saves the Project, with copies of its Sources, into a folder the
+    /// user picks, and keeps working there.
+    fn save_project_as(&mut self) {
+        let Some(folder) = (self.dialogs.pick_save_location)() else {
+            return;
+        };
+        let folder = project_files::with_project_extension(folder);
+        if folder != self.project_folder
+            && let Err(err) = project_files::copy_sources(
+                &self.project_folder,
+                &folder,
+                self.project.project().sources(),
+            )
+        {
+            self.save_failed(&folder, &err);
+            return;
+        }
+        self.save_into(folder);
+    }
+
+    /// Writes the Project into `folder` and makes it the Project's folder.
+    fn save_into(&mut self, folder: PathBuf) {
+        match self.project.save(&folder) {
+            Ok(()) => {
+                self.last_written = self.project.project().clone();
+                self.project_folder = folder;
+                self.project_located = true;
+            }
+            Err(err) => self.save_failed(&folder, &err),
+        }
+    }
+
+    /// Names `folder` and `err` in a message.
+    fn save_failed(&mut self, folder: &std::path::Path, err: &dyn std::fmt::Display) {
+        let message = format!(
+            "{} can't be saved: {err}.",
+            project_files::display_name(folder)
+        );
+        tracing::warn!("{message}");
+        self.project_messages.push(message);
+    }
+
+    /// Writes the recovery copy when `RECOVERY_INTERVAL` has passed and the Project
+    /// changed since it was last written, and asks egui to wake up when the next one is
+    /// due.
+    fn keep_recovery_copy(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|input| input.time);
+        let due = *self.recovery_due.get_or_insert(now + RECOVERY_INTERVAL);
+        if now >= due {
+            let project = self.project.project();
+            if *project != self.last_written {
+                match project.save_recovery(&self.project_folder) {
+                    Ok(()) => self.last_written = project.clone(),
+                    Err(err) => tracing::warn!("the recovery copy can't be written: {err}"),
+                }
+            }
+            self.recovery_due = Some(now + RECOVERY_INTERVAL);
+        }
+        let wait = self.recovery_due.map_or(RECOVERY_INTERVAL, |due| due - now);
+        ctx.request_repaint_after(Duration::from_secs_f64(wait.max(0.0)));
     }
 
     /// Imports each file of `paths` as a Source, in order, and shows the last one
@@ -198,6 +401,38 @@ impl App {
                 }
             }
         }
+        if let Some(warning) = self.memory_warning() {
+            self.import_messages.push(warning);
+        }
+    }
+
+    /// The warning that the Sources take over 2 GB of memory (M1-AC-26), the first time
+    /// they do in this Project session.
+    fn memory_warning(&mut self) -> Option<String> {
+        let bytes = self.sources_memory();
+        if bytes <= SOURCES_MEMORY_WARNING || self.memory_warned {
+            return None;
+        }
+        self.memory_warned = true;
+        let message = format!(
+            "The Sources of this Project take {:.2} GB of memory, over 2 GB; \
+             the Mac may run short of memory.",
+            bytes as f64 / 1e9
+        );
+        tracing::warn!("{message}");
+        Some(message)
+    }
+
+    /// Bytes of memory the Sources take: their decoded audio and their engine-rate copies.
+    fn sources_memory(&self) -> u64 {
+        self.loaded
+            .values()
+            .map(|loaded| {
+                let decoded = loaded.audio.frames() * loaded.audio.channels() as u64;
+                let playback = loaded.playback.frames().len() as u64 * 2;
+                (decoded + playback) * size_of::<f32>() as u64
+            })
+            .sum()
     }
 
     /// Makes the engine play `settings` on `pad` from its next buffer, without editing
@@ -371,22 +606,27 @@ impl App {
                 s4mpler_project::Channels::Mono => "mono",
                 s4mpler_project::Channels::Stereo => "stereo",
             };
+            let missing = self.missing.get(&source.id);
             let state = SourceItemState {
                 name: source.file_name.clone(),
-                details: format!(
-                    "{} · {} · {channels} · {chops} {}",
-                    import::format_time(source.length.0, source.sample_rate),
-                    import::format_rate(source.sample_rate),
-                    if chops == 1 { "Chop" } else { "Chops" },
-                ),
+                details: missing
+                    .map(|missing| missing.details().to_owned())
+                    .unwrap_or_else(|| {
+                        format!(
+                            "{} · {} · {channels} · {chops} {}",
+                            import::format_time(source.length.0, source.sample_rate),
+                            import::format_rate(source.sample_rate),
+                            if chops == 1 { "Chop" } else { "Chops" },
+                        )
+                    }),
                 shown: self.shown_source == Some(source.id),
-                missing: false,
+                missing: missing.is_some(),
             };
             if ui.add(SourceItem::new(&state)).clicked() {
                 self.shown_source = Some(source.id);
             }
         }
-        for message in &self.import_messages {
+        for message in self.project_messages.iter().chain(&self.import_messages) {
             ui.add_space(tokens.space.s3);
             ui.label(tokens.text.body.job(message, kit.colors.danger));
         }
@@ -397,17 +637,29 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.audio.log_errors();
         self.convert_sources_to(self.audio.sample_rate());
-        let menu_commands: Vec<MenuCommand> = self.menu_commands.pending().collect();
-        let key_settings =
-            ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma));
-        if key_settings || menu_commands.contains(&MenuCommand::OpenSettings) {
-            self.open_settings();
+        // A text field takes every key, its own undo included; a focused control takes
+        // the arrows.
+        let typing = ui.ctx().text_edit_focused();
+        let control_focused = ui.ctx().memory(|memory| memory.focused().is_some());
+        let mut menu_commands: Vec<MenuCommand> = self.menu_commands.pending().collect();
+        menu_commands.extend(ui.input_mut(key_commands));
+        if !typing {
+            menu_commands.extend(ui.input_mut(undo_keys));
         }
-        let key_import =
-            ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::I));
-        if key_import || menu_commands.contains(&MenuCommand::Import) {
-            let picked = (self.pick_sources)();
-            self.import(&picked);
+        for command in menu_commands {
+            match command {
+                MenuCommand::OpenSettings => self.open_settings(),
+                MenuCommand::Import => {
+                    let picked = (self.pick_sources)();
+                    self.import(&picked);
+                }
+                MenuCommand::New => self.new_project(),
+                MenuCommand::Open => self.open_project(),
+                MenuCommand::Save => self.save_project(),
+                MenuCommand::SaveAs => self.save_project_as(),
+                MenuCommand::Undo => self.undo_or_redo(false),
+                MenuCommand::Redo => self.undo_or_redo(true),
+            }
         }
         let dropped = ui.input(|input| {
             input
@@ -418,31 +670,7 @@ impl eframe::App for App {
                 .collect::<Vec<_>>()
         });
         self.import(&dropped);
-
-        // A text field takes every key; a focused control takes the arrows.
-        let typing = ui.ctx().text_edit_focused();
-        let control_focused = ui.ctx().memory(|memory| memory.focused().is_some());
-        let (key_redo, key_undo) = if typing {
-            (false, false)
-        } else {
-            ui.input_mut(|input| {
-                // ⇧⌘Z first: matching ignores an extra ⇧.
-                let redo = input.consume_key(
-                    egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
-                    egui::Key::Z,
-                );
-                (
-                    redo,
-                    input.consume_key(egui::Modifiers::COMMAND, egui::Key::Z),
-                )
-            })
-        };
-        if key_undo || menu_commands.contains(&MenuCommand::Undo) {
-            self.undo_or_redo(false);
-        }
-        if key_redo || menu_commands.contains(&MenuCommand::Redo) {
-            self.undo_or_redo(true);
-        }
+        self.keep_recovery_copy(ui.ctx());
 
         let mut commands = if typing {
             Vec::new()
@@ -487,6 +715,44 @@ impl eframe::App for App {
         }
         self.show_settings(ui.ctx());
     }
+}
+
+/// The menu commands whose shortcuts were pressed in the window this frame. The menu
+/// bar takes them first in the real app; this lets the app answer them without it, as
+/// in tests. ⇧⌘S is matched before ⌘S, which would also match it.
+fn key_commands(input: &mut egui::InputState) -> Vec<MenuCommand> {
+    let command = egui::Modifiers::COMMAND;
+    [
+        (command, egui::Key::Comma, MenuCommand::OpenSettings),
+        (
+            command | egui::Modifiers::SHIFT,
+            egui::Key::S,
+            MenuCommand::SaveAs,
+        ),
+        (command, egui::Key::S, MenuCommand::Save),
+        (command, egui::Key::N, MenuCommand::New),
+        (command, egui::Key::O, MenuCommand::Open),
+        (command, egui::Key::I, MenuCommand::Import),
+    ]
+    .into_iter()
+    .filter(|&(modifiers, key, _)| input.consume_key(modifiers, key))
+    .map(|(_, _, command)| command)
+    .collect()
+}
+
+/// The undo and redo commands of the keys pressed this frame, taken out of `input`: the
+/// native menu's accelerators take them in the app, egui gets them in tests.
+fn undo_keys(input: &mut egui::InputState) -> Vec<MenuCommand> {
+    let command = egui::Modifiers::COMMAND;
+    // ⇧⌘Z first: matching ignores an extra ⇧.
+    [
+        (command | egui::Modifiers::SHIFT, MenuCommand::Redo),
+        (command, MenuCommand::Undo),
+    ]
+    .into_iter()
+    .filter(|&(modifiers, _)| input.consume_key(modifiers, egui::Key::Z))
+    .map(|(_, command)| command)
+    .collect()
 }
 
 /// The engine's id of the Project's Pad `id`.

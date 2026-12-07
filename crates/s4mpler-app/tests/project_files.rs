@@ -1,0 +1,525 @@
+//! Seam 4 of ADR-0010: new, open, save and save as of Project folders, the recovery copy
+//! and missing Sources, in the app on a simulated audio device.
+
+mod support;
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use eframe::egui;
+use egui_kittest::Harness;
+use egui_kittest::kittest::Queryable as _;
+use s4mpler_app::{App, ProjectDialogs};
+use s4mpler_project::{
+    Attack, Bank, Cents, Channels, ChokeGroup, Chop, ContentHash, Cutoff, Edit, Filter, FilterType,
+    OpenProject, PadId, PadSettings, Pan, Project, Release, Resonance, Semitones, Source,
+    SourceFrames, SourceId, TriggerMode, VoiceMode, Volume,
+};
+use support::{SimulatedDevice, start_app_with_dialogs};
+
+/// What the app's dialogs answer, in order, and what they were asked.
+#[derive(Default)]
+struct Script {
+    /// Answers of the Open dialog.
+    projects: VecDeque<Option<PathBuf>>,
+    /// Answers of the Save As dialog.
+    save_locations: VecDeque<Option<PathBuf>>,
+    /// Answer to every offer to restore a recovery copy.
+    restore: bool,
+    /// The Project names the app offered to restore.
+    restore_offers: Vec<String>,
+    /// How often the Save As dialog opened.
+    save_dialogs: usize,
+}
+
+/// Dialogs that answer from `script` and record what they were asked in it.
+fn dialogs(script: &Rc<RefCell<Script>>) -> ProjectDialogs {
+    let open = Rc::clone(script);
+    let save = Rc::clone(script);
+    let restore = Rc::clone(script);
+    ProjectDialogs {
+        pick_project: Box::new(move || open.borrow_mut().projects.pop_front().flatten()),
+        pick_save_location: Box::new(move || {
+            let mut script = save.borrow_mut();
+            script.save_dialogs += 1;
+            script.save_locations.pop_front().flatten()
+        }),
+        offer_restore: Box::new(move |name: &str| {
+            let mut script = restore.borrow_mut();
+            script.restore_offers.push(name.to_owned());
+            script.restore
+        }),
+    }
+}
+
+/// The app on `device` with its untitled Project in `untitled`, the Import dialog
+/// picking `picked`, and the Project dialogs answering from `script`.
+fn start(
+    device: &SimulatedDevice,
+    untitled: &Path,
+    picked: Vec<PathBuf>,
+    script: &Rc<RefCell<Script>>,
+) -> Harness<'static, App> {
+    start_app_with_dialogs(device, untitled, picked, dialogs(script))
+}
+
+fn press(harness: &mut Harness<'_, App>, modifiers: egui::Modifiers, key: egui::Key) {
+    harness.key_press_modifiers(modifiers, key);
+    harness.run();
+}
+
+/// Opens `folder` with ⌘O.
+fn open(harness: &mut Harness<'_, App>, script: &Rc<RefCell<Script>>, folder: &Path) {
+    script
+        .borrow_mut()
+        .projects
+        .push_back(Some(folder.to_owned()));
+    press(harness, egui::Modifiers::COMMAND, egui::Key::O);
+}
+
+/// Stops the app's clock at `seconds`: every frame from now on happens at that time.
+/// Without it, each frame of the harness moves the clock on by a quarter second.
+fn set_clock(harness: &mut Harness<'_, App>, seconds: f64) {
+    harness.input_mut().time = Some(seconds);
+    harness.run();
+}
+
+/// The bytes of a 16-bit mono WAV file holding `frames` frames of a 441 Hz sine at
+/// 44.1 kHz, scaled by `level`.
+fn wav_bytes(frames: u32, level: f32) -> Vec<u8> {
+    let spec = hound::WavSpec {
+        channels: 1,
+        sample_rate: 44_100,
+        bits_per_sample: 16,
+        sample_format: hound::SampleFormat::Int,
+    };
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    let mut writer = hound::WavWriter::new(&mut bytes, spec).expect("the test WAV is written");
+    for frame in 0..frames {
+        let phase = std::f32::consts::TAU * 441.0 * frame as f32 / 44_100.0;
+        let sample = (phase.sin() * 16_000.0 * level) as i16;
+        writer
+            .write_sample(sample)
+            .expect("the test WAV is written");
+    }
+    writer.finalize().expect("the test WAV is written");
+    bytes.into_inner()
+}
+
+/// Writes a Project into `folder` with one Source per entry of `files` (name, frames),
+/// copied into its `sources/` folder, a Chop of each Source, and Pad Settings that
+/// differ on every one of the 64 Pads. Returns the saved Project.
+fn write_project(folder: &Path, files: &[(&str, u32)]) -> Project {
+    let mut open = OpenProject::new(Project::new());
+    std::fs::create_dir_all(folder.join("sources")).expect("the sources folder is created");
+    for (id, &(name, frames)) in (0_u32..).zip(files) {
+        let bytes = wav_bytes(frames, 1.0);
+        std::fs::write(folder.join("sources").join(name), &bytes).expect("the Source is written");
+        let content_hash = ContentHash(s4mpler_media::content_hash(&bytes));
+        open.apply(Edit::AddSource(Source {
+            id: SourceId(id),
+            file_name: name.to_owned(),
+            content_hash,
+            sample_rate: 44_100,
+            channels: Channels::Mono,
+            length: SourceFrames(u64::from(frames)),
+        }))
+        .expect("the Source is added");
+        let first = PadId::new(Bank::A, 1).expect("a Pad");
+        open.apply(Edit::CreateChop {
+            chop: Chop {
+                source: SourceId(id),
+                start: SourceFrames(100),
+                end: SourceFrames(u64::from(frames) - 100),
+            },
+            selected: first,
+            bank: Bank::A,
+        })
+        .expect("the Chop is created");
+    }
+    for (n, pad) in (0_i8..).zip(PadId::all()) {
+        let settings = PadSettings {
+            volume: if n == 0 {
+                Volume::SILENT
+            } else {
+                Volume::new(-f32::from(n) / 4.0).expect("a volume")
+            },
+            pan: Pan::new(n - 32).expect("a pan"),
+            semitones: Semitones::new(n % 24).expect("semitones"),
+            cents: Cents::new(-n).expect("cents"),
+            attack: Attack::new(f32::from(n) / 64.0).expect("an attack"),
+            release: Release::new(f32::from(n) / 16.0).expect("a release"),
+            filter: Filter {
+                filter_type: match n % 3 {
+                    0 => FilterType::Off,
+                    1 => FilterType::LowPass,
+                    _ => FilterType::HighPass,
+                },
+                cutoff: Cutoff::new(100.0 + 300.0 * f32::from(n)).expect("a cutoff"),
+                resonance: Resonance::new(f32::from(n) * 1.5).expect("a resonance"),
+            },
+            reverse: n % 2 == 1,
+            looping: n % 4 >= 2,
+            trigger_mode: if n % 5 == 0 {
+                TriggerMode::Gate
+            } else {
+                TriggerMode::OneShot
+            },
+            voice_mode: if n % 7 == 0 {
+                VoiceMode::Poly
+            } else {
+                VoiceMode::Mono
+            },
+            choke_group: ChokeGroup::new(n.unsigned_abs() % 9).expect("a Choke Group"),
+        };
+        open.apply(Edit::SetPadSettings { pad, settings })
+            .expect("the Pad Settings are set");
+    }
+    open.save(folder).expect("the Project is saved");
+    open.project().clone()
+}
+
+fn label_exists(harness: &Harness<'_, App>, label: &str) -> bool {
+    harness.query_by_label(label).is_some()
+}
+
+#[test]
+fn m1_ac_23_a_project_opened_saved_as_and_reopened_is_equal() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let original = temp.path().join("Beat.s4mpler");
+    let saved = write_project(&original, &[("break.wav", 4_410), ("vox.wav", 8_820)]);
+    let copy = temp.path().join("Beat copy.s4mpler");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(
+        &device,
+        &temp.path().join("Untitled.s4mpler"),
+        Vec::new(),
+        &script,
+    );
+
+    open(&mut harness, &script, &original);
+    assert_eq!(harness.state().project(), &saved, "the opened Project");
+    script
+        .borrow_mut()
+        .save_locations
+        .push_back(Some(copy.clone()));
+    press(
+        &mut harness,
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Key::S,
+    );
+
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut reopened = start(
+        &device,
+        &temp.path().join("Other.s4mpler"),
+        Vec::new(),
+        &script,
+    );
+    open(&mut reopened, &script, &copy);
+    assert_eq!(reopened.state().project(), &saved, "the reopened Project");
+    for name in ["break.wav", "vox.wav"] {
+        assert_eq!(
+            std::fs::read(copy.join("sources").join(name)).expect("the copied Source"),
+            std::fs::read(original.join("sources").join(name)).expect("the original Source"),
+            "{name} is copied byte for byte"
+        );
+    }
+    assert!(label_exists(
+        &reopened,
+        "break.wav, 0:00.100 · 44.1 kHz · mono · 1 Chop"
+    ));
+    // 4 210 frames at 44.1 kHz, and 8 620: the Pads play the reopened Chops.
+    assert!(label_exists(
+        &reopened,
+        "Pad A1, key 1, Chop 95 ms Gate · Poly"
+    ));
+    assert!(label_exists(
+        &reopened,
+        "Pad A2, key 2, Chop 195 ms Rev · Choke 1"
+    ));
+}
+
+#[test]
+fn m1_ac_23_command_s_asks_where_only_the_first_time_and_saves_the_import() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let files = tempfile::tempdir().expect("a temporary folder");
+    let wav = files.path().join("kick.wav");
+    std::fs::write(&wav, wav_bytes(4_410, 1.0)).expect("the WAV is written");
+    let target = temp.path().join("Kicks.s4mpler");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    script
+        .borrow_mut()
+        .save_locations
+        .push_back(Some(target.clone()));
+    let mut harness = start(
+        &device,
+        &temp.path().join("Untitled.s4mpler"),
+        vec![wav],
+        &script,
+    );
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::S);
+    assert_eq!(script.borrow().save_dialogs, 1, "the first save asks where");
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::S);
+    assert_eq!(script.borrow().save_dialogs, 1, "a later save doesn't ask");
+
+    let loaded = OpenProject::load(&target).expect("the saved Project loads");
+    assert_eq!(loaded.project(), harness.state().project());
+    let names: Vec<&str> = loaded
+        .project()
+        .sources()
+        .iter()
+        .map(|source| source.file_name.as_str())
+        .collect();
+    assert_eq!(names, ["kick.wav", "kick 2.wav"]);
+    assert!(target.join("sources/kick 2.wav").exists());
+}
+
+#[test]
+fn m1_ac_23_command_n_starts_an_empty_project() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let original = temp.path().join("Beat.s4mpler");
+    write_project(&original, &[("break.wav", 4_410)]);
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(
+        &device,
+        &temp.path().join("Untitled.s4mpler"),
+        Vec::new(),
+        &script,
+    );
+    open(&mut harness, &script, &original);
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::N);
+
+    assert_eq!(harness.state().project(), &Project::new());
+    assert!(!label_exists(
+        &harness,
+        "break.wav, 0:00.100 · 44.1 kHz · mono · 1 Chop"
+    ));
+}
+
+#[test]
+fn m1_ac_23_a_folder_without_a_project_is_refused_with_a_message() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let empty = temp.path().join("Nothing.s4mpler");
+    std::fs::create_dir_all(&empty).expect("the folder is created");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(
+        &device,
+        &temp.path().join("Untitled.s4mpler"),
+        Vec::new(),
+        &script,
+    );
+
+    open(&mut harness, &script, &empty);
+
+    assert!(label_exists(
+        &harness,
+        "Nothing.s4mpler can't be opened: it holds no project.json."
+    ));
+    assert_eq!(harness.state().project(), &Project::new());
+}
+
+#[test]
+fn m1_ac_24_an_open_project_writes_a_recovery_copy_every_60_s() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let files = tempfile::tempdir().expect("a temporary folder");
+    let folder = temp.path().join("Beat.s4mpler");
+    let saved = write_project(&folder, &[("break.wav", 4_410)]);
+    let wav = files.path().join("snare.wav");
+    std::fs::write(&wav, wav_bytes(4_410, 0.5)).expect("the WAV is written");
+    let recovery = folder.join(".recovery/project.json");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(
+        &device,
+        &temp.path().join("Untitled.s4mpler"),
+        vec![wav],
+        &script,
+    );
+    set_clock(&mut harness, 1_000.0);
+    open(&mut harness, &script, &folder);
+    // What the recovery copy holds, read as a saved Project.
+    let recovered = || {
+        let written = std::fs::read_to_string(&recovery).expect("a recovery copy");
+        let check = temp.path().join("Check.s4mpler");
+        std::fs::create_dir_all(&check).expect("the folder is created");
+        std::fs::write(check.join("project.json"), written).expect("the copy is written");
+        OpenProject::load(&check)
+            .expect("the recovery copy is a project.json")
+            .project()
+            .clone()
+    };
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
+    set_clock(&mut harness, 1_059.0);
+    assert!(!recovery.exists(), "no recovery copy before 60 s");
+    set_clock(&mut harness, 1_060.0);
+    let edited = harness.state().project().clone();
+    assert_ne!(edited, saved);
+    assert_eq!(recovered(), edited, "the recovery copy after 60 s");
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
+    set_clock(&mut harness, 1_119.0);
+    assert_eq!(recovered(), edited, "no new recovery copy before 120 s");
+    set_clock(&mut harness, 1_120.0);
+    assert_eq!(
+        recovered(),
+        *harness.state().project(),
+        "the recovery copy after 120 s"
+    );
+    assert_eq!(harness.state().project().sources().len(), 3);
+    assert_eq!(
+        OpenProject::load(&folder)
+            .expect("the saved Project")
+            .project(),
+        &saved,
+        "the recovery copy leaves project.json alone"
+    );
+}
+
+#[test]
+fn m1_ac_24_opening_a_project_with_a_newer_recovery_copy_offers_to_restore_it() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let files = tempfile::tempdir().expect("a temporary folder");
+    let folder = temp.path().join("Beat.s4mpler");
+    let saved = write_project(&folder, &[("break.wav", 4_410)]);
+    let wav = files.path().join("snare.wav");
+    std::fs::write(&wav, wav_bytes(4_410, 0.5)).expect("the WAV is written");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut crashed = start(
+        &device,
+        &temp.path().join("Untitled.s4mpler"),
+        vec![wav],
+        &script,
+    );
+    set_clock(&mut crashed, 1_000.0);
+    open(&mut crashed, &script, &folder);
+    press(&mut crashed, egui::Modifiers::COMMAND, egui::Key::I);
+    set_clock(&mut crashed, 1_060.0);
+    let edited = crashed.state().project().clone();
+    drop(crashed);
+    assert!(script.borrow().restore_offers.is_empty());
+
+    let declined = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(
+        &device,
+        &temp.path().join("A.s4mpler"),
+        Vec::new(),
+        &declined,
+    );
+    open(&mut harness, &declined, &folder);
+    assert_eq!(declined.borrow().restore_offers, ["Beat"]);
+    assert_eq!(
+        harness.state().project(),
+        &saved,
+        "declined: the saved Project"
+    );
+
+    let accepted = Rc::new(RefCell::new(Script {
+        restore: true,
+        ..Script::default()
+    }));
+    let mut harness = start(
+        &device,
+        &temp.path().join("B.s4mpler"),
+        Vec::new(),
+        &accepted,
+    );
+    open(&mut harness, &accepted, &folder);
+    assert_eq!(accepted.borrow().restore_offers, ["Beat"]);
+    assert_eq!(
+        harness.state().project(),
+        &edited,
+        "accepted: the recovery copy"
+    );
+    assert!(label_exists(
+        &harness,
+        "snare.wav, 0:00.100 · 44.1 kHz · mono · 0 Chops"
+    ));
+
+    // Saving makes project.json the newest state again: no more offer.
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::S);
+    let after_save = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(
+        &device,
+        &temp.path().join("C.s4mpler"),
+        Vec::new(),
+        &after_save,
+    );
+    open(&mut harness, &after_save, &folder);
+    assert!(after_save.borrow().restore_offers.is_empty());
+    assert_eq!(harness.state().project(), &edited);
+}
+
+#[test]
+fn m1_ac_25_missing_and_changed_sources_are_marked_and_the_rest_stays_editable() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let files = tempfile::tempdir().expect("a temporary folder");
+    let folder = temp.path().join("Beat.s4mpler");
+    let saved = write_project(
+        &folder,
+        &[
+            ("break.wav", 4_410),
+            ("vox.wav", 8_820),
+            ("pad.wav", 13_230),
+        ],
+    );
+    std::fs::remove_file(folder.join("sources/vox.wav")).expect("vox.wav is removed");
+    std::fs::write(folder.join("sources/pad.wav"), b"abc").expect("pad.wav is replaced");
+    let wav = files.path().join("snare.wav");
+    std::fs::write(&wav, wav_bytes(4_410, 0.5)).expect("the WAV is written");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(
+        &device,
+        &temp.path().join("Untitled.s4mpler"),
+        vec![wav],
+        &script,
+    );
+
+    open(&mut harness, &script, &folder);
+
+    assert_eq!(harness.state().project(), &saved, "the whole Project opens");
+    assert!(label_exists(
+        &harness,
+        "break.wav, 0:00.100 · 44.1 kHz · mono · 1 Chop"
+    ));
+    assert!(label_exists(&harness, "vox.wav, Missing from sources/"));
+    assert!(label_exists(
+        &harness,
+        "pad.wav, Changed since it was imported"
+    ));
+    assert!(label_exists(
+        &harness,
+        "vox.wav is missing from sources/; its Chops can't play."
+    ));
+    assert!(label_exists(
+        &harness,
+        "pad.wav has changed since it was imported; its Chops can't play."
+    ));
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::S);
+    let reloaded = OpenProject::load(&folder).expect("the saved Project loads");
+    assert_eq!(
+        reloaded.project().sources().len(),
+        4,
+        "missing Sources are kept"
+    );
+    assert_eq!(reloaded.project(), harness.state().project());
+    assert!(label_exists(
+        &harness,
+        "snare.wav, 0:00.100 · 44.1 kHz · mono · 0 Chops"
+    ));
+}

@@ -126,6 +126,145 @@ fn m1_ac_01_several_sources_are_listed_and_a_click_shows_one() {
     assert!(!is_shown(&harness.get_by_label(looped)));
 }
 
+/// A file of `tests/media/`, written by its `generate.sh`.
+fn media(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/media")
+        .join(name)
+}
+
+#[test]
+fn m1_ac_01_aiff_flac_mp3_aac_and_alac_files_become_sources() {
+    // Each file holds 0.5 s of a sine (tests/media/generate.sh). Lossless files keep
+    // exactly that many frames; lossy encoders add up to a few thousand frames of delay
+    // and padding.
+    let files = [
+        ("tone.aiff", 44_100, Channels::Mono, 22_050..=22_050),
+        ("tone.flac", 48_000, Channels::Stereo, 24_000..=24_000),
+        ("tone-alac.m4a", 44_100, Channels::Stereo, 22_050..=22_050),
+        (
+            "tone.mp3",
+            44_100,
+            Channels::Stereo,
+            22_050..=22_050 + 3_456,
+        ),
+        (
+            "tone-aac.m4a",
+            48_000,
+            Channels::Mono,
+            24_000..=24_000 + 3_072,
+        ),
+        (
+            "tone.aac",
+            44_100,
+            Channels::Stereo,
+            22_050..=22_050 + 3_072,
+        ),
+    ];
+    let project = tempfile::tempdir().expect("a temporary folder");
+    let device = SimulatedDevice::new();
+    let mut harness = start_app_in(&device, project.path(), Vec::new());
+
+    let paths: Vec<PathBuf> = files.iter().map(|(name, ..)| media(name)).collect();
+    drop_files(&mut harness, &paths);
+
+    let sources = harness.state().project().sources();
+    let imported: Vec<&str> = sources
+        .iter()
+        .map(|source| source.file_name.as_str())
+        .collect();
+    let names: Vec<&str> = files.iter().map(|(name, ..)| *name).collect();
+    assert_eq!(imported, names, "every file became a Source, in order");
+    for ((name, sample_rate, channels, length), source) in files.iter().zip(sources) {
+        assert_eq!(source.sample_rate, *sample_rate, "{name}");
+        assert_eq!(source.channels, *channels, "{name}");
+        assert!(
+            length.contains(&source.length.0),
+            "{name} lasts {} frames",
+            source.length.0
+        );
+        assert_eq!(
+            std::fs::read(project.path().join("sources").join(name)).expect("the copy is readable"),
+            std::fs::read(media(name)).expect("the original is readable"),
+            "the copy of {name} has the original's bytes"
+        );
+    }
+    assert!(
+        harness
+            .query_by_label_contains("can't be imported")
+            .is_none()
+    );
+}
+
+#[test]
+fn m1_ac_02_drm_protected_files_are_refused_with_a_message() {
+    let files = tempfile::tempdir().expect("a temporary folder");
+    let project = tempfile::tempdir().expect("a temporary folder");
+    // A protected MPEG-4 file names its protection scheme in place of the codec in its
+    // sample description: `drms` for Apple FairPlay, `enca` for Common Encryption.
+    let aac = std::fs::read(media("tone-aac.m4a")).expect("the test file is readable");
+    let codec = aac
+        .windows(4)
+        .position(|window| window == b"mp4a")
+        .expect("the sample description names the AAC codec");
+    let protect = |scheme: &[u8; 4], name: &str| {
+        let mut bytes = aac.clone();
+        bytes[codec..codec + 4].copy_from_slice(scheme);
+        let path = files.path().join(name);
+        std::fs::write(&path, bytes).expect("the test file is written");
+        path
+    };
+    let fair_play = protect(b"drms", "Bought in 2006.m4a");
+    let common = protect(b"enca", "Streamed.m4a");
+    let device = SimulatedDevice::new();
+    let mut harness = start_app_in(&device, project.path(), Vec::new());
+
+    drop_files(&mut harness, &[fair_play, common]);
+
+    harness.get_by_label("Bought in 2006.m4a can't be imported: it is DRM-protected.");
+    harness.get_by_label("Streamed.m4a can't be imported: it is DRM-protected.");
+    assert!(harness.state().project().sources().is_empty());
+    assert!(copied_sources(project.path()).is_empty());
+}
+
+/// Frames of `tests/media/noise-320k.mp3`: 40 MPEG frames of 1152 (checked with
+/// `ffprobe -count_frames`).
+const NOISE_MP3_FRAMES: u64 = 40 * 1152;
+
+/// NFR-4 as a benchmark with a fixed threshold. Unoptimised code decodes far slower
+/// than the app, so `cargo xtask ci` runs it alone under the `benchmark` profile.
+#[test]
+#[ignore = "benchmark: `cargo xtask ci` runs it optimised"]
+fn m1_ac_03_a_15_minute_mp3_is_playable_within_3_s_of_the_import_starting() {
+    let files = tempfile::tempdir().expect("a temporary folder");
+    let project = tempfile::tempdir().expect("a temporary folder");
+    // The 1 s noise file has no bit reservoir and no headers, so copies of it joined end
+    // to end are one MP3 stream: as many as fit in 15 minutes at 44.1 kHz.
+    let copies = 15 * 60 * 44_100 / NOISE_MP3_FRAMES;
+    let noise = std::fs::read(media("noise-320k.mp3")).expect("the test file is readable");
+    let long = files.path().join("Long set.mp3");
+    std::fs::write(&long, noise.repeat(copies as usize)).expect("the test file is written");
+    let device = SimulatedDevice::new();
+    let mut harness = start_app_in(&device, project.path(), Vec::new());
+
+    let started = std::time::Instant::now();
+    drop_files(&mut harness, std::slice::from_ref(&long));
+    let source = harness.state().project().sources()[0].id;
+    assert!(harness.state().is_playable(source));
+    let elapsed = started.elapsed();
+
+    let source = &harness.state().project().sources()[0];
+    assert_eq!(source.length, SourceFrames(copies * NOISE_MP3_FRAMES));
+    assert!(
+        source.length.0 > 14 * 60 * 44_100 + 59 * 44_100,
+        "the Source lasts more than 14:59"
+    );
+    assert!(
+        elapsed < std::time::Duration::from_secs(3),
+        "playable after {elapsed:?}"
+    );
+}
+
 #[test]
 fn m1_ac_04_command_i_imports_the_picked_files_as_a_drop_does() {
     let files = tempfile::tempdir().expect("a temporary folder");
@@ -188,4 +327,55 @@ fn m1_ac_02_files_that_are_too_long_too_wide_or_not_audio_are_refused_with_a_mes
     let sources = harness.state().project().sources();
     assert_eq!(sources.len(), 1, "only the decodable file became a Source");
     assert_eq!(copied_sources(project.path()), ["fine.wav"]);
+}
+
+/// Writes a WAV file of `frames` frames of 8-bit mono silence at 48 kHz into `folder`,
+/// byte by byte (hound would take long, unoptimised, for 15 minutes).
+fn write_silent_wav(folder: &Path, name: &str, frames: u32) -> PathBuf {
+    let mut bytes = Vec::with_capacity(44 + frames as usize);
+    bytes.extend_from_slice(b"RIFF");
+    bytes.extend_from_slice(&(36 + frames).to_le_bytes());
+    bytes.extend_from_slice(b"WAVEfmt ");
+    bytes.extend_from_slice(&16_u32.to_le_bytes());
+    bytes.extend_from_slice(&1_u16.to_le_bytes()); // PCM
+    bytes.extend_from_slice(&1_u16.to_le_bytes()); // mono
+    bytes.extend_from_slice(&48_000_u32.to_le_bytes());
+    bytes.extend_from_slice(&48_000_u32.to_le_bytes()); // bytes per second
+    bytes.extend_from_slice(&1_u16.to_le_bytes()); // bytes per frame
+    bytes.extend_from_slice(&8_u16.to_le_bytes()); // bits per sample
+    bytes.extend_from_slice(b"data");
+    bytes.extend_from_slice(&frames.to_le_bytes());
+    // 8-bit WAV samples are unsigned; 128 is silence.
+    bytes.resize(44 + frames as usize, 128);
+    let path = folder.join(name);
+    std::fs::write(&path, bytes).expect("the test WAV is written");
+    path
+}
+
+#[test]
+fn m1_ac_26_sources_over_2_gb_in_memory_warn_once() {
+    let files = tempfile::tempdir().expect("a temporary folder");
+    let project = tempfile::tempdir().expect("a temporary folder");
+    // 15 minutes of mono at the device's 48 kHz: 43.2 million frames, held as 32-bit
+    // float once as decoded (172.8 MB) and once as the stereo copy the engine plays
+    // (345.6 MB), so 518.4 MB a Source.
+    let long = write_silent_wav(files.path(), "Long set.wav", 43_200_000);
+    let short = write_wav(files.path(), "kick.wav", 48_000, 1, 4_800);
+    let device = SimulatedDevice::new();
+    let mut harness = start_app_in(&device, project.path(), Vec::new());
+    let warning = "The Sources of this Project take 2.07 GB of memory, over 2 GB; \
+                   the Mac may run short of memory.";
+
+    // Three take 1.56 GB.
+    for _ in 0..3 {
+        drop_files(&mut harness, std::slice::from_ref(&long));
+    }
+    assert!(harness.query_by_label_contains("GB of memory").is_none());
+    // Four take 2.07 GB.
+    drop_files(&mut harness, std::slice::from_ref(&long));
+    harness.get_by_label(warning);
+    // Still over 2 GB, but the warning came once this session.
+    drop_files(&mut harness, std::slice::from_ref(&short));
+    assert!(harness.query_by_label_contains("GB of memory").is_none());
+    assert_eq!(harness.state().project().sources().len(), 5);
 }
