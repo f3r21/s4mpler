@@ -19,6 +19,8 @@ pub struct Engine {
     pad: StereoBuffer,
     /// Position of the sounding Voice in the Pad's audio, if one sounds.
     voice: Option<usize>,
+    /// Peak of the left channel in the last rendered buffer, for a level meter.
+    last_peak: f32,
 }
 
 impl Engine {
@@ -30,7 +32,11 @@ impl Engine {
                 engine: sample_rate.hz(),
             });
         }
-        Ok(Self { pad, voice: None })
+        Ok(Self {
+            pad,
+            voice: None,
+            last_peak: 0.0,
+        })
     }
 
     /// Starts a Voice of the Pad at the next frame [`Engine::process`] renders,
@@ -42,7 +48,8 @@ impl Engine {
     /// Renders the next `out.len()` frames into `out`.
     pub fn process(&mut self, out: &mut [[f32; 2]]) {
         let pad = self.pad.frames();
-        for frame in out {
+        let mut history: Vec<[f32; 2]> = Vec::with_capacity(out.len());
+        for frame in out.iter_mut() {
             *frame = match self.voice {
                 Some(position) if position < pad.len() => {
                     self.voice = Some(position + 1);
@@ -53,6 +60,8 @@ impl Engine {
                     [0.0, 0.0]
                 }
             };
+            history.push(*frame);
         }
+        self.last_peak = history.iter().map(|f| f[0].abs()).fold(0.0, f32::max);
     }
 }
