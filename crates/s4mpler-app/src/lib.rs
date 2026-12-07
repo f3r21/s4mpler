@@ -26,6 +26,7 @@ impl App {
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.audio.log_errors();
         if ui.input(pad_key_pressed) {
             self.audio.press_pad();
         }

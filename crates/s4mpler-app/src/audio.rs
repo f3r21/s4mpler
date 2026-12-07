@@ -13,6 +13,8 @@ const PREFERRED_BUFFER_FRAMES: u32 = 128;
 const ENGINE_CHANNELS: u16 = 2;
 /// Commands waiting for the audio thread; a full queue drops new presses.
 const COMMAND_QUEUE_CAPACITY: usize = 64;
+/// Stream errors waiting to be logged; a full queue drops new ones.
+const ERROR_QUEUE_CAPACITY: usize = 64;
 /// Frames the engine renders per step of the audio callback, into a buffer on the
 /// stack; a longer device buffer takes several steps.
 const RENDER_STEP_FRAMES: usize = 256;
@@ -22,9 +24,11 @@ enum EngineCommand {
     PressPad,
 }
 
-/// A playing output stream and the queue that sends commands to its engine.
+/// A playing output stream, the queue that sends commands to its engine and the
+/// queue its errors come back through.
 pub struct AudioOutput {
     commands: rtrb::Producer<EngineCommand>,
+    errors: rtrb::Consumer<cpal::Error>,
     _stream: cpal::Stream,
 }
 
@@ -50,24 +54,26 @@ impl AudioOutput {
             commands: queue,
             channels: usize::from(config.channels),
         };
+        let (errors_in, errors) = rtrb::RingBuffer::new(ERROR_QUEUE_CAPACITY);
 
         let stream = match sample_format {
-            SampleFormat::I8 => build_stream::<i8>(&device, config, renderer),
-            SampleFormat::I16 => build_stream::<i16>(&device, config, renderer),
-            SampleFormat::I32 => build_stream::<i32>(&device, config, renderer),
-            SampleFormat::I64 => build_stream::<i64>(&device, config, renderer),
-            SampleFormat::U8 => build_stream::<u8>(&device, config, renderer),
-            SampleFormat::U16 => build_stream::<u16>(&device, config, renderer),
-            SampleFormat::U32 => build_stream::<u32>(&device, config, renderer),
-            SampleFormat::U64 => build_stream::<u64>(&device, config, renderer),
-            SampleFormat::F32 => build_stream::<f32>(&device, config, renderer),
-            SampleFormat::F64 => build_stream::<f64>(&device, config, renderer),
+            SampleFormat::I8 => build_stream::<i8>(&device, config, renderer, errors_in),
+            SampleFormat::I16 => build_stream::<i16>(&device, config, renderer, errors_in),
+            SampleFormat::I32 => build_stream::<i32>(&device, config, renderer, errors_in),
+            SampleFormat::I64 => build_stream::<i64>(&device, config, renderer, errors_in),
+            SampleFormat::U8 => build_stream::<u8>(&device, config, renderer, errors_in),
+            SampleFormat::U16 => build_stream::<u16>(&device, config, renderer, errors_in),
+            SampleFormat::U32 => build_stream::<u32>(&device, config, renderer, errors_in),
+            SampleFormat::U64 => build_stream::<u64>(&device, config, renderer, errors_in),
+            SampleFormat::F32 => build_stream::<f32>(&device, config, renderer, errors_in),
+            SampleFormat::F64 => build_stream::<f64>(&device, config, renderer, errors_in),
             other => anyhow::bail!("stream_config chose {other}, which it never offers"),
         }
         .with_context(|| format!("open {described}"))?;
         stream.play().context("start the audio output")?;
         Ok(Self {
             commands,
+            errors,
             _stream: stream,
         })
     }
@@ -78,12 +84,21 @@ impl AudioOutput {
             tracing::warn!("engine command queue full; Pad press dropped");
         }
     }
+
+    /// Logs the errors the stream reported since the last call. Call it from the UI
+    /// thread: cpal may report errors on the audio thread, which must not log.
+    pub fn log_errors(&mut self) {
+        while let Ok(err) = self.errors.pop() {
+            tracing::error!("audio output failed: {err}");
+        }
+    }
 }
 
 fn build_stream<T>(
     device: &cpal::Device,
     config: cpal::StreamConfig,
     mut renderer: Renderer,
+    mut errors: rtrb::Producer<cpal::Error>,
 ) -> Result<cpal::Stream, cpal::Error>
 where
     T: SizedSample + FromSample<f32>,
@@ -91,7 +106,12 @@ where
     device.build_output_stream(
         config,
         move |data: &mut [T], _: &cpal::OutputCallbackInfo| renderer.render(data),
-        |err| tracing::error!("audio output failed: {err}"),
+        // cpal's CoreAudio host can call this on the audio thread (a processor
+        // overload, a failed timestamp), so it only queues the error for
+        // `AudioOutput::log_errors` (ADR-0005).
+        move |err| {
+            let _ = errors.push(err);
+        },
         None,
     )
 }
