@@ -1,0 +1,160 @@
+name: claude-review
+
+# Claude reviews every non-draft pull request from a branch of this repository
+# (M0-AC-17..19). pull_request only, never pull_request_target: fork pull requests
+# get no OIDC token and are skipped below, so they never obtain Claude credentials.
+#
+# The review runs `claude -p` (Claude Code in non-interactive mode, the CLI of the
+# Agent SDK), authenticated through workload identity federation: Claude Code
+# exchanges the workflow's GitHub OIDC token, read from ANTHROPIC_IDENTITY_TOKEN_FILE,
+# for short-lived Claude API access through the Console service account. No API key
+# exists; the IDs are repository variables.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: claude-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  # The model, the turn limit and the Claude Code version of the review, set here only.
+  CLAUDE_MODEL: claude-sonnet-5-5
+  CLAUDE_MAX_TURNS: 40
+  CLAUDE_CODE_VERSION: 2.1.337
+
+jobs:
+  claude-review:
+    if: >-
+      !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      # ok, blocking, credit_error or failed, from the verdict script.
+      outcome: ${{ steps.verdict.outputs.outcome }}
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: write
+      # The OIDC token that workload identity federation exchanges for Claude API access.
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          # Claude runs git over the pull request's content; leave it no token.
+          persist-credentials: false
+
+      - name: Install Claude Code
+        run: npm install --global "@anthropic-ai/claude-code@$CLAUDE_CODE_VERSION"
+
+      - name: Review with the code-review skill
+        # The verdict step below decides the check, including when the API refuses.
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          ANTHROPIC_WORKSPACE_ID: ${{ vars.ANTHROPIC_WORKSPACE_ID }}
+          ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/github-oidc-token
+          REVIEW_SCHEMA: '{"type":"object","required":["summary","findings"],"properties":{"summary":{"type":"string"},"findings":{"type":"array","items":{"type":"object","required":["blocking","title","detail"],"properties":{"blocking":{"type":"boolean"},"axis":{"type":"string","enum":["standards","spec"]},"location":{"type":"string"},"title":{"type":"string"},"detail":{"type":"string"}}}}}}'
+          REVIEW_PROMPT: |
+            You review pull request #${{ github.event.pull_request.number }} of ${{ github.repository }} in CI.
+            Nobody answers questions here: never ask, decide.
+
+            Run the `code-review` skill with the fixed point `origin/${{ github.event.pull_request.base.ref }}`.
+            - Spec: the ticket the pull request closes (`Closes #n` in its body or commit
+              messages; read them with `gh pr view ${{ github.event.pull_request.number }} --json title,body,commits`)
+              and its acceptance criteria, which are defined in the spec issue the ticket is
+              part of (`Part of #n`). Read issues with `gh issue view <n> --json title,body`.
+            - Standards: CONTRIBUTING.md, AGENTS.md, GLOSSARY.md and docs/adr/.
+
+            Do not edit files, commit or post anything to GitHub: the workflow posts your
+            findings as one pull-request review.
+
+            Return every finding in the structured output. Mark a finding blocking only if
+            the change breaks a hard rule: a rule of CONTRIBUTING.md, an ADR (for example the
+            real-time audio thread rules of ADR-0005), a rule under "Rules that are easy to
+            break" in AGENTS.md, or an acceptance criterion of the ticket that is missing or
+            implemented wrongly. Name the rule or criterion in the finding. Code smells and
+            other judgement calls are never blocking.
+        run: |
+          umask 077
+          curl -sSf -G -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            --data-urlencode "audience=https://api.anthropic.com" "$ACTIONS_ID_TOKEN_REQUEST_URL" \
+            | jq -er .value >"$ANTHROPIC_IDENTITY_TOKEN_FILE"
+          claude -p "$REVIEW_PROMPT" \
+            --model "$CLAUDE_MODEL" \
+            --max-turns "$CLAUDE_MAX_TURNS" \
+            --output-format json \
+            --json-schema "$REVIEW_SCHEMA" \
+            --permission-mode dontAsk \
+            --allowedTools "Read,Grep,Glob,Skill,Agent,Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git rev-parse *),Bash(git ls-files *),Bash(git merge-base *),Bash(gh pr view *),Bash(gh pr diff *),Bash(gh issue view *)" \
+            >"$RUNNER_TEMP/claude-review.json"
+
+      - name: Post the review and set the check
+        id: verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          status=0
+          scripts/claude-review-verdict.sh "$RUNNER_TEMP/claude-review.json" "$RUNNER_TEMP/claude-review.md" || status=$?
+          gh pr review "$PR_NUMBER" --comment --body-file "$RUNNER_TEMP/claude-review.md"
+          exit "$status"
+
+  # A credit error passes the check, so it would go unnoticed: keep one open
+  # `ready-for-human` issue about it while it lasts, and close it when a review runs
+  # again. A job of its own, so only this part can write issues.
+  credit-issue:
+    needs: claude-review
+    if: >-
+      always() &&
+      !github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      contains(fromJSON('["ok", "blocking", "credit_error"]'), needs.claude-review.outputs.outcome)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    concurrency:
+      group: claude-review-credit-issue
+      cancel-in-progress: false
+    steps:
+      - name: Open, comment on or close the credit-error issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OUTCOME: ${{ needs.claude-review.outputs.outcome }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          TITLE: "claude-review is not running: credit error"
+          LABEL: ready-for-human
+        run: |
+          number="$(gh issue list --state open --label "$LABEL" --limit 100 --json number,title \
+            | jq -r --arg title "$TITLE" 'map(select(.title == $title)) | first | .number // empty')"
+          if [[ "$OUTCOME" == credit_error ]]; then
+            if [[ -n "$number" ]]; then
+              gh issue comment "$number" --body "The Claude review of #$PR_NUMBER was skipped again: the API refused with \"credit balance is too low\". Run: $RUN_URL"
+              exit 0
+            fi
+            if [[ -z "$(gh label list --limit 200 --json name --jq ".[].name | select(. == \"$LABEL\")")" ]]; then
+              gh label create "$LABEL" --description "Needs the maintainer"
+            fi
+            gh issue create --title "$TITLE" --label "$LABEL" --body "$(cat <<EOF
+          The \`claude-review\` check of #$PR_NUMBER passed without a review: the Claude API refused with "credit balance is too low" (M0-AC-19, ADR-0011). Until this is fixed, no pull request gets the independent Claude review.
+
+          - Run: $RUN_URL
+          - Check the API credit balance of the linked Claude Console organization: https://console.anthropic.com/settings/billing
+
+          Every further credit error comments here; the next review that runs closes this issue.
+          EOF
+          )"
+          elif [[ -n "$number" ]]; then
+            gh issue close "$number" --comment "The Claude review ran again on #$PR_NUMBER: $RUN_URL"
+          fi

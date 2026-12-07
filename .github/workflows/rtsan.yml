@@ -1,0 +1,36 @@
+name: rtsan
+
+# Nightly, the engine tests run under RealtimeSanitizer (ADR-0005, M0-AC-10).
+# workflow_dispatch runs it on demand on any branch.
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # RTSan needs a nightly compiler. Pinned so a broken nightly can't fail the job;
+  # bump it on purpose.
+  NIGHTLY: nightly-2026-12-06
+
+jobs:
+  rtsan:
+    runs-on: macos-latest
+    steps:
+      - name: Require Apple Silicon
+        run: test "$(uname -m)" = arm64
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install nightly with the standard library's source
+        run: rustup toolchain install "$NIGHTLY" --profile minimal --component rust-src
+      # -Zbuild-std rebuilds std with the sanitizer; --target keeps RUSTFLAGS off build
+      # scripts and proc macros. `s4mpler_rtsan` marks engine processing non-blocking
+      # and builds the probe (crates/s4mpler-engine/tests/realtime_sanitizer.rs).
+      - name: Engine tests under RealtimeSanitizer, with the probe
+        env:
+          RUSTFLAGS: -Zsanitizer=realtime --cfg s4mpler_rtsan
+        run: >-
+          cargo "+$NIGHTLY" test -Zbuild-std --target aarch64-apple-darwin --locked
+          --package s4mpler-engine --tests --no-fail-fast -- --nocapture

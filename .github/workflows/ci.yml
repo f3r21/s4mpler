@@ -1,0 +1,91 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  ci:
+    # GitHub-hosted macOS runners are Apple Silicon; the first step proves it.
+    runs-on: macos-latest
+    steps:
+      - name: Require Apple Silicon
+        run: test "$(uname -m)" = arm64
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-deny@0.22.3
+      - run: cargo xtask ci
+      # Build the app on every push, so a release tag is never its first build.
+      - run: cargo xtask bundle
+      - run: codesign --verify --deep --strict target/bundle/s4mpler.app
+      # A failed image snapshot leaves `.new.png` and `.diff.png` next to the approved one.
+      - name: Upload image snapshots
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snapshots
+          path: crates/*/tests/snapshots/
+          if-no-files-found: ignore
+
+  # The M0 end-to-end scenario (#8): from a fresh checkout, without a cache, through
+  # `cargo xtask ci` and `cargo xtask bundle` to key 1 on the simulated audio device.
+  m0-scenario:
+    runs-on: macos-latest
+    steps:
+      - name: Require Apple Silicon
+        run: test "$(uname -m)" = arm64
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-deny@0.22.3
+      - run: scripts/m0-scenario.sh
+
+  # The spikes are workspaces of their own, so `cargo xtask ci` never checks their
+  # dependencies. Check their licences against the root deny.toml (ADR-0008).
+  spike-licenses:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-deny@0.22.3
+      - name: Check the licences of the stretch spike
+        run: cargo deny --locked --manifest-path spikes/s4mpler-stretch/Cargo.toml --config deny.toml check licenses
+      - name: Check the licences of the system-audio spike
+        run: cargo deny --locked --manifest-path spikes/system-audio/Cargo.toml --config deny.toml check licenses
+
+  # PROTOTYPE (M0-06, #7): the Signalsmith Stretch spike. Builds cold, without
+  # a cache, so its log gives honest build timings. Delete this job with
+  # spikes/s4mpler-stretch when the real stretch crate lands (M5).
+  stretch-spike:
+    runs-on: macos-latest
+    steps:
+      - name: Require Apple Silicon
+        run: test "$(uname -m)" = arm64
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Show the C++ compiler
+        run: c++ --version
+      - name: Build the spike cold through cc
+        run: time cargo build --release --locked --manifest-path spikes/s4mpler-stretch/Cargo.toml
+      - name: Stretch 4 bars from 120 to 100 BPM
+        run: time spikes/s4mpler-stretch/target/release/s4mpler-stretch

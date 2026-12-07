@@ -4,6 +4,29 @@ An open-source sampler and beat-making app for macOS (Apple Silicon, macOS 14.6+
 
 Status: specified, not yet implemented. Start with `docs/specs/v1-overview.md`; agents start with `AGENTS.md`.
 
+## Install from a release
+
+s4mpler needs an Apple Silicon Mac with macOS 14.6 or later.
+
+1. Download `s4mpler-<version>-macos-arm64.zip` from [Releases](https://github.com/f3r21/s4mpler/releases) and open it; it unzips to `s4mpler.app`.
+2. Move `s4mpler.app` to `/Applications` and open it. macOS refuses the first time, because the app is signed ad hoc rather than with a paid Apple Developer ID and is not notarized (ADR-0003). Close the dialog without moving the app to the Trash.
+3. Open **System Settings > Privacy & Security**, scroll to **Security**, find the message about s4mpler and click **Open Anyway**. Confirm with your password, then click **Open Anyway** again in the dialog.
+
+macOS remembers this choice; you only do it once per downloaded version.
+
+## Build from source
+
+A build from source is never quarantined, so macOS opens it without the steps above. Install Rust with [rustup](https://rustup.rs) and the Xcode Command Line Tools (`xcode-select --install`), then:
+
+```sh
+git clone https://github.com/f3r21/s4mpler.git
+cd s4mpler
+cargo xtask bundle
+open target/bundle/s4mpler.app
+```
+
+`rust-toolchain.toml` selects the Rust version; `cargo xtask bundle` builds the release binary, writes `target/bundle/s4mpler.app` and signs it ad hoc. `cargo xtask help` lists the other commands.
+
 ## Working on s4mpler with agents
 
 The repository is self-contained for Claude Code and Antigravity: instructions in `AGENTS.md`, skills in `.agents/skills/`, MCP servers in `.agents/mcp_config.json` (Antigravity) and `config/claude/` (Claude Code, installed by the setup script), and a vendored copy of the Rust guidelines the agents follow. On a new Mac:
@@ -17,4 +40,4 @@ Details and known limits: `docs/agents/tooling.md`.
 
 ## Licence
 
-Licensed under either of MIT or Apache-2.0, at your option. Vendored material keeps its own licence: `.agents/skills/LICENSE-mattpocock-skills` and `docs/vendor/rust-guidelines/LICENSE` (both MIT).
+Licensed under either of MIT (`LICENSE-MIT`) or Apache-2.0 (`LICENSE-APACHE`), at your option. Dependencies are limited to the permissive licences of ADR-0008, checked by `cargo deny check`; the bundled B612 fonts in `design/fonts/` are under the SIL Open Font License 1.1. Vendored material keeps its own licence: `.agents/skills/LICENSE-mattpocock-skills` and `docs/vendor/rust-guidelines/LICENSE` (both MIT).

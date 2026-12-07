@@ -1,0 +1,37 @@
+# cargo-deny configuration. `cargo xtask ci` runs `cargo deny check`.
+
+[graph]
+# s4mpler ships for Apple Silicon only (ADR-0004); other targets' dependencies never build.
+targets = ["aarch64-apple-darwin"]
+
+[advisories]
+ignore = []
+
+[licenses]
+# Exactly the licences of ADR-0008. Adding one here needs a new ADR, not an exception.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-1-Clause",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "MPL-2.0",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.8
+# MPL-2.0 is allowed ahead of its first user (Symphonia).
+unused-allowed-license = "allow"
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+# Workspace path dependencies carry no version.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
