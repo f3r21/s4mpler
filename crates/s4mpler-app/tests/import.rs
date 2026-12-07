@@ -89,7 +89,7 @@ fn m1_ac_01_a_dropped_wav_becomes_a_source_copied_into_the_project() {
 
     drop_files(&mut harness, std::slice::from_ref(&wav));
 
-    let item = harness.get_by_label("Tone take 1.wav, 0:01.500 · 44.1 kHz · mono · 0 Chops");
+    let item = harness.get_by_label("Tone take 1.wav, 0:01 · 44.1 kHz · mono · 0 Chops");
     assert!(is_shown(&item), "the new Source is shown");
     let sources = harness.state().project().sources();
     assert_eq!(sources.len(), 1, "one Source in the Project");
@@ -116,8 +116,8 @@ fn m1_ac_01_several_sources_are_listed_and_a_click_shows_one() {
 
     drop_files(&mut harness, &[first, second]);
 
-    let kick = "kick.wav, 0:00.500 · 48 kHz · stereo · 0 Chops";
-    let looped = "loop.wav, 1:15.000 · 22.05 kHz · stereo · 0 Chops";
+    let kick = "kick.wav, 0:00 · 48 kHz · stereo · 0 Chops";
+    let looped = "loop.wav, 1:15 · 22.05 kHz · stereo · 0 Chops";
     assert!(!is_shown(&harness.get_by_label(kick)));
     assert!(is_shown(&harness.get_by_label(looped)));
     harness.get_by_label(kick).click();
@@ -305,8 +305,8 @@ fn m1_ac_04_command_i_imports_the_picked_files_as_a_drop_does() {
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::I);
     harness.run();
 
-    harness.get_by_label("a.wav, 0:00.100 · 48 kHz · mono · 0 Chops");
-    harness.get_by_label("b.wav, 0:00.100 · 48 kHz · stereo · 0 Chops");
+    harness.get_by_label("a.wav, 0:00 · 48 kHz · mono · 0 Chops");
+    harness.get_by_label("b.wav, 0:00 · 48 kHz · stereo · 0 Chops");
     assert_eq!(copied_sources(project.path()), ["a.wav", "b.wav"]);
 }
 
@@ -321,8 +321,8 @@ fn m1_ac_01_a_file_imported_twice_is_copied_under_a_new_name() {
     drop_files(&mut harness, std::slice::from_ref(&wav));
     drop_files(&mut harness, std::slice::from_ref(&wav));
 
-    harness.get_by_label("kick.wav, 0:00.100 · 48 kHz · mono · 0 Chops");
-    harness.get_by_label("kick 2.wav, 0:00.100 · 48 kHz · mono · 0 Chops");
+    harness.get_by_label("kick.wav, 0:00 · 48 kHz · mono · 0 Chops");
+    harness.get_by_label("kick 2.wav, 0:00 · 48 kHz · mono · 0 Chops");
     assert_eq!(copied_sources(project.path()), ["kick 2.wav", "kick.wav"]);
 }
 
@@ -349,7 +349,7 @@ fn m1_ac_02_files_that_are_too_long_too_wide_or_not_audio_are_refused_with_a_mes
         "Street ambience.wav can't be imported: it has 6 channels; s4mpler takes mono or stereo.",
     );
     harness.get_by_label("notes.wav can't be imported: it is not audio s4mpler can decode.");
-    harness.get_by_label("fine.wav, 0:00.100 · 48 kHz · mono · 0 Chops");
+    harness.get_by_label("fine.wav, 0:00 · 48 kHz · mono · 0 Chops");
     let sources = harness.state().project().sources();
     assert_eq!(sources.len(), 1, "only the decodable file became a Source");
     assert_eq!(copied_sources(project.path()), ["fine.wav"]);

@@ -127,6 +127,13 @@ pub fn format_time(frames: u64, sample_rate: u32) -> String {
     )
 }
 
+/// `frames` at `sample_rate` as `m:ss`, whole seconds, for the Sources list, where
+/// `m:ss.mmm` leaves no room (`design/components/SourceItem.md`).
+pub fn format_minutes(frames: u64, sample_rate: u32) -> String {
+    let seconds = frames / u64::from(sample_rate.max(1));
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
 /// `hz` as `Hz` under 1 kHz, then `kHz` (`design/README.md`, Content): `44.1 kHz`.
 pub fn format_rate(hz: u32) -> String {
     if hz < 1000 {

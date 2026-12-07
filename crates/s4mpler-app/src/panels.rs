@@ -140,7 +140,7 @@ impl App {
                     .unwrap_or_else(|| {
                         format!(
                             "{} · {} · {channels} · {chops} {}",
-                            import::format_time(source.length.0, source.sample_rate),
+                            import::format_minutes(source.length.0, source.sample_rate),
                             import::format_rate(source.sample_rate),
                             if chops == 1 { "Chop" } else { "Chops" },
                         )

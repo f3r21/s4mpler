@@ -563,13 +563,13 @@ pub fn stories() -> Vec<Story> {
                     shown: true,
                     ..source(
                         "Strings and keys.aiff",
-                        "3:18.000 · 44.1 kHz · stereo · 6 Chops",
+                        "3:18 · 44.1 kHz · stereo · 6 Chops",
                     )
                 },
             ),
             source_item(
                 "source_item_other",
-                source("Drum take 07.flac", "1:05.000 · 48 kHz · stereo · 3 Chops"),
+                source("Drum take 07.flac", "1:05 · 48 kHz · stereo · 3 Chops"),
             ),
             source_item(
                 "source_item_missing",
