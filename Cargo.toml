@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/s4mpler-engine", "crates/s4mpler-app", "xtask"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.0.1-rc.1"
 edition = "2024"
 rust-version = "1.100.1"
 license = "MIT OR Apache-2.0"
@@ -13,4 +13,4 @@ publish = false
 [workspace.dependencies]
 assert_no_alloc = "1.1.2"
 hound = "3.5.1"
-s4mpler-engine = { version = "0.1.0", path = "crates/s4mpler-engine" }
+s4mpler-engine = { path = "crates/s4mpler-engine" }

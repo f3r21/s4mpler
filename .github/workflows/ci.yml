@@ -29,6 +29,9 @@ jobs:
         with:
           tool: cargo-deny@0.22.3
       - run: cargo xtask ci
+      # Build the app on every push, so a release tag is never its first build.
+      - run: cargo xtask bundle
+      - run: codesign --verify --deep --strict target/bundle/s4mpler.app
       # A failed image snapshot leaves `.new.png` and `.diff.png` next to the approved one.
       - name: Upload image snapshots
         if: failure()

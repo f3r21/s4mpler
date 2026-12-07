@@ -2583,7 +2583,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "s4mpler-app"
-version = "0.1.0"
+version = "0.0.1-rc.1"
 dependencies = [
  "anyhow",
  "assert_no_alloc",
@@ -2598,7 +2598,7 @@ dependencies = [
 
 [[package]]
 name = "s4mpler-engine"
-version = "0.1.0"
+version = "0.0.1-rc.1"
 dependencies = [
  "assert_no_alloc",
  "hound",
@@ -3830,7 +3830,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.0"
+version = "0.0.1-rc.1"
 
 [[package]]
 name = "yoke"
