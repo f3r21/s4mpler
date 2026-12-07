@@ -59,6 +59,8 @@ enum SourceCommand {
     Stop,
 }
 
+const NANOS_PER_SECOND: u128 = 1_000_000_000;
+
 /// Bits of the Source report that hold the position, in frames at the engine rate.
 const REPORT_POSITION_BITS: u32 = 40;
 /// The bit of the Source report that says the Source plays.
@@ -166,13 +168,16 @@ pub struct AudioOutput {
     source_commands_sent: u32,
     /// Where the Source player is, packed by [`Renderer::report_source`].
     source_report: Arc<AtomicU64>,
+    /// The instant on the stream's clock, in nanoseconds, at which the playing Source's
+    /// frame 0 would have played: written with the report, for extrapolating it.
+    source_origin: Arc<AtomicU64>,
     /// Sources the engine let go of, to drop here rather than on the audio thread.
     released: rtrb::Consumer<Arc<StereoBuffer>>,
     chop_swaps: rtrb::Producer<ChopSwap>,
     /// Chops the engine let go of, to drop here rather than on the audio thread.
     released_chops: rtrb::Consumer<StereoBuffer>,
     errors: rtrb::Consumer<cpal::Error>,
-    _stream: cpal::Stream,
+    stream: cpal::Stream,
 }
 
 impl AudioOutput {
@@ -201,6 +206,7 @@ impl AudioOutput {
         // UI drains it.
         let (released_in, released) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
         let source_report = Arc::new(AtomicU64::new(0));
+        let source_origin = Arc::new(AtomicU64::new(0));
         let (chop_swaps, chop_swap_queue) = rtrb::RingBuffer::new(CHOP_QUEUE_CAPACITY);
         let (released_chops_in, released_chops) = rtrb::RingBuffer::new(CHOP_QUEUE_CAPACITY);
         let renderer = Renderer {
@@ -211,8 +217,10 @@ impl AudioOutput {
             source_commands: source_queue,
             source_commands_applied: 0,
             source_report: Arc::clone(&source_report),
+            source_origin: Arc::clone(&source_origin),
             released: released_in,
             channels: usize::from(config.channels),
+            sample_rate: u128::from(config.sample_rate),
         };
         let (errors_in, errors) = rtrb::RingBuffer::new(ERROR_QUEUE_CAPACITY);
 
@@ -245,11 +253,12 @@ impl AudioOutput {
             source_commands,
             source_commands_sent: 0,
             source_report,
+            source_origin,
             released,
             chop_swaps,
             released_chops,
             errors,
-            _stream: stream,
+            stream,
         })
     }
 
@@ -302,7 +311,9 @@ impl AudioOutput {
         self.source_commands_sent = (self.source_commands_sent + 1) % COMMAND_COUNT_WRAP;
     }
 
-    /// Where the Source player is, as of the last buffer the device asked for.
+    /// Where the Source player is: while it plays, the frame the device plays now by
+    /// the stream's clock, extrapolated from the last buffer the device asked for;
+    /// once it stopped, where it stopped.
     pub fn source_playback(&mut self) -> SourcePlayback {
         self.drop_released();
         let report = self.source_report.load(Ordering::Acquire);
@@ -311,10 +322,14 @@ impl AudioOutput {
         }
         let position = FrameCount((report & (REPORT_PLAYING - 1)) as usize);
         if report & REPORT_PLAYING == 0 {
-            SourcePlayback::Stopped(position)
-        } else {
-            SourcePlayback::Playing(position)
+            return SourcePlayback::Stopped(position);
         }
+        // Read after the report's Acquire: at least as new as the report.
+        let origin = u128::from(self.source_origin.load(Ordering::Relaxed));
+        let elapsed = self.stream.now().as_nanos().saturating_sub(origin);
+        let rate = u128::from(self.config.sample_rate.hz());
+        let frames = (elapsed * rate + NANOS_PER_SECOND / 2) / NANOS_PER_SECOND;
+        SourcePlayback::Playing(FrameCount(frames as usize))
     }
 
     /// Drops the Sources and Chops the engine let go of.
@@ -343,7 +358,7 @@ where
 {
     device.build_output_stream(
         config,
-        move |data: &mut [T], _: &cpal::OutputCallbackInfo| renderer.render(data),
+        move |data: &mut [T], info: &cpal::OutputCallbackInfo| renderer.render(data, info),
         // cpal's CoreAudio host can call this on the audio thread (a processor
         // overload, a failed timestamp), so it only queues the error for
         // `AudioOutput::log_errors` (ADR-0005).
@@ -365,8 +380,11 @@ struct Renderer {
     /// Source commands applied, wrapping at [`COMMAND_COUNT_WRAP`].
     source_commands_applied: u32,
     source_report: Arc<AtomicU64>,
+    source_origin: Arc<AtomicU64>,
     released: rtrb::Producer<Arc<StereoBuffer>>,
     channels: usize,
+    /// The device's rate, in Hz.
+    sample_rate: u128,
 }
 
 impl Renderer {
@@ -375,7 +393,11 @@ impl Renderer {
     /// two channels gets left and right on its first two and silence on the others.
     ///
     /// Runs on the audio thread: no allocation, lock, I/O or logging (ADR-0005).
-    fn render<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T]) {
+    fn render<T: SizedSample + FromSample<f32>>(
+        &mut self,
+        data: &mut [T],
+        info: &cpal::OutputCallbackInfo,
+    ) {
         // Before the Pad commands: a press sent after a swap plays the new Chop.
         while let Ok(ChopSwap { pad, chop }) = self.chop_swaps.pop() {
             if let Some(old) = self.engine.set_chop(pad, chop)
@@ -410,6 +432,12 @@ impl Renderer {
                 SourceCommand::Stop => self.engine.stop_source(),
             }
             self.source_commands_applied = (self.source_commands_applied + 1) % COMMAND_COUNT_WRAP;
+        }
+        if let Some((true, FrameCount(position))) = self.engine.source_position() {
+            // The buffer's first frame plays at the playback instant.
+            let played = position as u128 * NANOS_PER_SECOND / self.sample_rate;
+            let origin = info.timestamp().playback.as_nanos().saturating_sub(played);
+            self.source_origin.store(origin as u64, Ordering::Relaxed);
         }
         let mut stereo = [[0.0_f32; 2]; RENDER_STEP_FRAMES];
         for out in data.chunks_mut(RENDER_STEP_FRAMES * self.channels) {

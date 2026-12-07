@@ -85,7 +85,15 @@ impl App {
         }
         match self.audio.source_playback() {
             SourcePlayback::Pending => {}
-            SourcePlayback::Playing(position) => self.playhead = self.source_frame(position),
+            SourcePlayback::Playing(position) => {
+                // Extrapolated by the clock, it may run past the end before the stop
+                // is reported.
+                let length = self
+                    .shown_source
+                    .and_then(|id| self.project.project().source(id))
+                    .map_or(SourceFrames(0), |source| source.length);
+                self.playhead = self.source_frame(position).min(length);
+            }
             SourcePlayback::Stopped(position) => {
                 self.playhead = self.source_frame(position);
                 self.transport = Transport::Stopped;

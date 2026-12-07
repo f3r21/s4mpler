@@ -58,6 +58,8 @@ struct Shared {
     streams_built: AtomicU64,
     playing: AtomicBool,
     frames_rendered: Mutex<u64>,
+    /// Frames of time that passed on the device's clock since its last buffer.
+    frames_since_buffer: Mutex<u64>,
 }
 
 /// The simulated output device. Clones share the same device.
@@ -121,6 +123,7 @@ impl SimulatedDevice {
             streams_built: AtomicU64::new(0),
             playing: AtomicBool::new(false),
             frames_rendered: Mutex::new(0),
+            frames_since_buffer: Mutex::new(0),
         }))
     }
 
@@ -137,6 +140,13 @@ impl SimulatedDevice {
     /// Whether a stream built on the device is playing.
     pub fn is_playing(&self) -> bool {
         self.0.playing.load(Ordering::SeqCst)
+    }
+
+    /// Lets `frames` frames of time pass on the device's clock without a buffer, as
+    /// between two callbacks of a real device: the stream's `now` moves on, the next
+    /// buffer is still asked for where the last one ended.
+    pub fn let_time_pass(&self, frames: u64) {
+        *self.0.frames_since_buffer.lock().expect("clock lock") += frames;
     }
 
     /// How many output streams have been built on the device.
@@ -195,6 +205,7 @@ impl SimulatedDevice {
         };
         callback(&mut data, &OutputCallbackInfo::new(timestamp));
         *frames_rendered += buffer_frames as u64;
+        *self.0.frames_since_buffer.lock().expect("clock lock") = 0;
 
         samples
     }
@@ -372,7 +383,8 @@ impl StreamTrait for SimulatedStream {
             .as_ref()
             .map_or(*shared.sample_rates.start(), |stream| stream.sample_rate);
         instant_at(
-            *shared.frames_rendered.lock().expect("frame count lock"),
+            *shared.frames_rendered.lock().expect("frame count lock")
+                + *shared.frames_since_buffer.lock().expect("clock lock"),
             rate,
         )
     }
