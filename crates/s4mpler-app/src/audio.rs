@@ -187,6 +187,11 @@ impl AudioOutput {
         &self.config
     }
 
+    /// The rate the engine renders at: the device's.
+    pub fn sample_rate(&self) -> SampleRate {
+        self.config.sample_rate
+    }
+
     /// Sends `command` to the engine, which applies it before the next buffer it
     /// renders.
     pub fn send(&mut self, command: PadCommand) {

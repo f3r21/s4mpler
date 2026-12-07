@@ -28,6 +28,9 @@ pub const PAD_DROP_DASH: f32 = 4.0;
 pub const PAD_DROP_GAP: f32 = 3.0;
 /// Width and height of the triangle on a Select field (`design/components/Select.md`).
 pub const SELECT_GLYPH: f32 = 8.0;
+/// Width of the Sources list on the left of the Chop View
+/// (`design/screens/m1/chop-view.png`).
+pub const SOURCE_LIST_WIDTH: f32 = 280.0;
 
 /// Every size, space and type style the widgets read.
 #[derive(Clone, Debug)]
@@ -110,6 +113,9 @@ pub struct TypeStyles {
     pub readout_xl: TypeStyle,
     /// A KeyCap's label: `value`'s typeface at `label`'s size (`design/components/KeyCap.md`).
     pub key_cap: TypeStyle,
+    /// `value` at `label`'s size: the details line of a SourceItem
+    /// (`design/components/SourceItem.md`).
+    pub value_sm: TypeStyle,
 }
 
 /// B612 or B612 Mono.
@@ -204,6 +210,11 @@ impl Tokens {
                 value_lg: style("value-lg"),
                 readout_xl: style("readout-xl"),
                 key_cap: TypeStyle {
+                    size: label.size,
+                    line_height: label.line_height,
+                    ..value
+                },
+                value_sm: TypeStyle {
                     size: label.size,
                     line_height: label.line_height,
                     ..value

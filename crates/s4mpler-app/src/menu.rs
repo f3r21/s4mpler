@@ -1,80 +1,95 @@
-//! The native menu bar (muda, ADR-0002). Each command is a menu item with an id; a
-//! chosen item reaches the app as a [`Command`] on the next frame.
+//! The native menu bar (muda, ADR-0002) and the commands its items send to the app.
 
 use std::sync::{Arc, mpsc};
 
-use anyhow::Context as _;
 use eframe::egui;
 use muda::accelerator::{Accelerator, Code, Modifiers};
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 
-/// Id of the Settings… item.
+use crate::APP_NAME;
+
+/// The id of File > Import….
+const IMPORT: &str = "import";
+/// The id of s4mpler > Settings….
 const SETTINGS: &str = "settings";
 
 /// What a menu item asks of the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Command {
+pub enum MenuCommand {
+    /// Import Sources from files the user picks (⌘I).
+    Import,
     /// Open the Settings window (⌘,).
     OpenSettings,
 }
 
-/// The app's menu bar, installed in the macOS menu bar while it lives.
-pub struct MenuBar {
-    _menu: Menu,
-    chosen: mpsc::Receiver<Command>,
+/// Builds the menu bar and makes it the app's. Call it once, on the main thread, after
+/// the window opens; keep the returned menu alive for as long as the app runs.
+///
+/// # Errors
+///
+/// When muda can't build a menu item.
+pub fn install_menu_bar() -> anyhow::Result<Menu> {
+    let app = Submenu::with_items(
+        APP_NAME,
+        true,
+        &[
+            &PredefinedMenuItem::about(None, None),
+            &PredefinedMenuItem::separator(),
+            &MenuItem::with_id(
+                SETTINGS,
+                "Settings…",
+                true,
+                Some(Accelerator::new(Modifiers::META, Code::Comma)),
+            ),
+            &PredefinedMenuItem::separator(),
+            &PredefinedMenuItem::services(None),
+            &PredefinedMenuItem::separator(),
+            &PredefinedMenuItem::hide(None),
+            &PredefinedMenuItem::hide_others(None),
+            &PredefinedMenuItem::show_all(None),
+            &PredefinedMenuItem::separator(),
+            &PredefinedMenuItem::quit(None),
+        ],
+    )?;
+    let file = Submenu::with_items(
+        "File",
+        true,
+        &[&MenuItem::with_id(
+            IMPORT,
+            "Import…",
+            true,
+            Some(Accelerator::new(Modifiers::META, Code::KeyI)),
+        )],
+    )?;
+    let menu = Menu::with_items(&[&app, &file])?;
+    menu.init_for_nsapp();
+    Ok(menu)
 }
 
-impl MenuBar {
-    /// Builds the menu bar and makes it the app's. Choosing an item wakes `ctx` for a
-    /// new frame. Call it on the main thread, once the app has started.
-    pub fn install(ctx: &egui::Context) -> anyhow::Result<Self> {
-        let settings = MenuItem::with_id(
-            SETTINGS,
-            "Settings…",
-            true,
-            Some(Accelerator::new(Modifiers::META, Code::Comma)),
-        );
-        let app_menu = Submenu::with_items(
-            crate::APP_NAME,
-            true,
-            &[
-                &PredefinedMenuItem::about(None, None),
-                &PredefinedMenuItem::separator(),
-                &settings,
-                &PredefinedMenuItem::separator(),
-                &PredefinedMenuItem::services(None),
-                &PredefinedMenuItem::separator(),
-                &PredefinedMenuItem::hide(None),
-                &PredefinedMenuItem::hide_others(None),
-                &PredefinedMenuItem::show_all(None),
-                &PredefinedMenuItem::separator(),
-                &PredefinedMenuItem::quit(None),
-            ],
-        )
-        .context("build the app menu")?;
-        let menu = Menu::with_items(&[&app_menu]).context("build the menu bar")?;
-        #[cfg(target_os = "macos")]
-        menu.init_for_nsapp();
+/// Receives the commands of the menu bar's items. Creating it routes every menu event
+/// here and wakes `ctx` for each, so the app handles it in its next frame.
+pub struct MenuCommands(mpsc::Receiver<MenuCommand>);
 
-        let (send, chosen) = mpsc::channel();
+impl MenuCommands {
+    pub fn new(ctx: &egui::Context) -> Self {
+        let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-            let command = match event.id().as_ref() {
-                SETTINGS => Command::OpenSettings,
-                _ => return,
+            let command = if event.id() == IMPORT {
+                MenuCommand::Import
+            } else if event.id() == SETTINGS {
+                MenuCommand::OpenSettings
+            } else {
+                return;
             };
-            // The app has quit when nothing receives any more.
-            let _ = send.send(command);
+            let _ = sender.send(command);
             ctx.request_repaint();
         })));
-        Ok(Self {
-            _menu: menu,
-            chosen,
-        })
+        Self(receiver)
     }
 
-    /// The commands chosen since the last call, in order.
-    pub fn chosen(&self) -> Vec<Command> {
-        self.chosen.try_iter().collect()
+    /// The commands sent since the last call, in order.
+    pub fn pending(&self) -> impl Iterator<Item = MenuCommand> + '_ {
+        self.0.try_iter()
     }
 }

@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/s4mpler-engine",
     "crates/s4mpler-project",
+    "crates/s4mpler-media",
     "crates/s4mpler-ui",
     "crates/s4mpler-gallery",
     "crates/s4mpler-app",
@@ -21,4 +22,6 @@ publish = false
 assert_no_alloc = "1.1.2"
 hound = "3.5.1"
 s4mpler-engine = { path = "crates/s4mpler-engine" }
+s4mpler-media = { path = "crates/s4mpler-media" }
+s4mpler-project = { path = "crates/s4mpler-project" }
 s4mpler-ui = { path = "crates/s4mpler-ui" }

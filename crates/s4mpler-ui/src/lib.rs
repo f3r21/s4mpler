@@ -7,6 +7,7 @@
 mod choice;
 mod fonts;
 mod kit;
+mod source_item;
 mod style;
 mod tokens;
 mod widgets;
@@ -19,9 +20,10 @@ pub use kit::{
     LightShape, Lights, PadMaterial, PadOverride, PadPalette, PadPosition, PadSet, PadTone, Pulse,
     Shell, Texture, TextureMode, Travel,
 };
+pub use source_item::{SourceItem, SourceItemState};
 pub use tokens::{
-    PAD_BAR_HEIGHT, PAD_DROP_DASH, PAD_DROP_GAP, Radius, SELECT_GLYPH, Sizes, Spacing, Tokens,
-    TypeStyle, TypeStyles, Typeface, tokens,
+    PAD_BAR_HEIGHT, PAD_DROP_DASH, PAD_DROP_GAP, Radius, SELECT_GLYPH, SOURCE_LIST_WIDTH, Sizes,
+    Spacing, Tokens, TypeStyle, TypeStyles, Typeface, tokens,
 };
 pub use widgets::{KeyCap, Pad, PadDrop, PadState};
 

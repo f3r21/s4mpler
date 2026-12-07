@@ -4,7 +4,8 @@
 
 use eframe::egui;
 use s4mpler_ui::{
-    Choice, KeyCap, Pad, PadDrop, PadPosition, PadState, Segmented, Select, active_kit, tokens,
+    Choice, KeyCap, Pad, PadDrop, PadPosition, PadState, SOURCE_LIST_WIDTH, Segmented, Select,
+    SourceItem, SourceItemState, active_kit, tokens,
 };
 
 /// Room a Pad or KeyCap story is drawn in: one compact Pad of the Chop View's 4 × 4 grid,
@@ -13,6 +14,10 @@ pub const STORY_SIZE: egui::Vec2 = egui::vec2(132.0, 96.0);
 /// Room a Segmented or Select story is drawn in, an open Select's list included. A
 /// gallery canvas, not a design value.
 pub const CHOICE_STORY_SIZE: egui::Vec2 = egui::vec2(320.0, 160.0);
+
+/// Room a SourceItem story is drawn in: the Sources list's width, one row high, plus
+/// padding. A gallery canvas, not a design value.
+pub const SOURCE_ITEM_STORY_SIZE: egui::Vec2 = egui::vec2(SOURCE_LIST_WIDTH, 88.0);
 
 /// One widget in one state.
 #[derive(Clone, Debug, PartialEq)]
@@ -48,6 +53,8 @@ pub enum StoryInput {
         /// The list of options is open.
         open: bool,
     },
+    /// A row of the Sources list.
+    SourceItem(SourceItemState),
 }
 
 /// Every story, in gallery order.
@@ -106,6 +113,27 @@ pub fn stories() -> Vec<Story> {
             component: "KeyCap",
             input: StoryInput::KeyCap("Q".to_owned()),
         },
+        source_item(
+            "source_item_shown",
+            SourceItemState {
+                shown: true,
+                ..source(
+                    "Strings and keys.aiff",
+                    "3:18.000 · 44.1 kHz · stereo · 6 Chops",
+                )
+            },
+        ),
+        source_item(
+            "source_item_other",
+            source("Drum take 07.flac", "1:05.000 · 48 kHz · stereo · 3 Chops"),
+        ),
+        source_item(
+            "source_item_missing",
+            SourceItemState {
+                missing: true,
+                ..source("Street ambience.wav", "Missing from sources/")
+            },
+        ),
         segmented(
             "segmented",
             vec![
@@ -129,6 +157,24 @@ pub fn stories() -> Vec<Story> {
         select("select", false),
         select("select_open", true),
     ]
+}
+
+/// A Source that is not shown and not missing.
+fn source(name: &str, details: &str) -> SourceItemState {
+    SourceItemState {
+        name: name.to_owned(),
+        details: details.to_owned(),
+        shown: false,
+        missing: false,
+    }
+}
+
+fn source_item(name: &'static str, state: SourceItemState) -> Story {
+    Story {
+        name,
+        component: "SourceItem",
+        input: StoryInput::SourceItem(state),
+    }
 }
 
 fn segmented(name: &'static str, choices: Vec<Choice<String>>, value: &str) -> Story {
@@ -175,6 +221,7 @@ impl Story {
         match self.input {
             StoryInput::Pad(_) | StoryInput::KeyCap(_) => STORY_SIZE,
             StoryInput::Segmented { .. } | StoryInput::Select { .. } => CHOICE_STORY_SIZE,
+            StoryInput::SourceItem(_) => SOURCE_ITEM_STORY_SIZE,
         }
     }
 
@@ -207,6 +254,9 @@ impl Story {
                         egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&response));
                     }
                 }
+                StoryInput::SourceItem(state) => {
+                    ui.add(SourceItem::new(state));
+                }
             });
     }
 
@@ -226,6 +276,14 @@ impl Story {
             } => {
                 edit_choices(ui, choices, value);
                 ui.checkbox(open, "Open");
+            }
+            StoryInput::SourceItem(state) => {
+                ui.label("Name");
+                ui.text_edit_singleline(&mut state.name);
+                ui.label("Details");
+                ui.text_edit_singleline(&mut state.details);
+                ui.checkbox(&mut state.shown, "Shown");
+                ui.checkbox(&mut state.missing, "Missing");
             }
         }
     }

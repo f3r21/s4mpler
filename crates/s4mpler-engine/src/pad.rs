@@ -105,9 +105,53 @@ impl ChokeGroup {
     }
 }
 
+/// Which band a Pad's filter keeps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FilterType {
+    /// No filter.
+    #[default]
+    Off,
+    LowPass,
+    HighPass,
+}
+
+/// The 12 dB/oct filter each Voice of a Pad plays through.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Filter {
+    pub filter_type: FilterType,
+    /// Cutoff in Hz, 20 to 20 000.
+    pub cutoff: f32,
+    /// Resonance in percent, 0 to 100: from Q 0.707 (Butterworth) up to Q 10.
+    pub resonance: f32,
+}
+
+impl Default for Filter {
+    /// Off, at 20 kHz and no resonance.
+    fn default() -> Self {
+        Self {
+            filter_type: FilterType::Off,
+            cutoff: 20_000.0,
+            resonance: 0.0,
+        }
+    }
+}
+
 /// The sound controls of one Pad that the engine plays so far.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PadSettings {
+    /// Level in dB, from −∞ (`f32::NEG_INFINITY`, silent) to +6.
+    pub volume: f32,
+    /// Balance from L100 (−100) through centre (0) to R100 (100). The centre plays
+    /// both channels at full level; panning turns the opposite channel down linearly,
+    /// to silence at 100.
+    pub pan: i8,
+    /// Tune in semitones, −24 to +24.
+    pub semitones: i8,
+    /// Fine tune in cents, −100 to +100.
+    pub cents: i8,
+    /// How long a Voice takes to rise linearly from silence to full level, 0 to 2 s;
+    /// zero starts it at full level.
+    pub attack: Duration,
     pub trigger_mode: TriggerMode,
     pub voice_mode: VoiceMode,
     /// Starting this Pad fades out the Voices of the other Pads in the same group.
@@ -115,6 +159,12 @@ pub struct PadSettings {
     /// How long a released Gate Voice takes to fall linearly from its level to
     /// silence; zero stops it at once.
     pub release: Duration,
+    pub filter: Filter,
+    /// Plays the Chop from its end to its start.
+    pub reverse: bool,
+    /// Repeats the Chop, crossing its end into its start over 10 ms, until a Gate Pad
+    /// is released or the Voice is stopped.
+    pub looping: bool,
 }
 
 /// One Pad: at most one Chop, as audio at the engine rate, and its Pad Settings.
