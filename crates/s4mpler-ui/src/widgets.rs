@@ -122,7 +122,8 @@ impl PadState {
         }
     }
 
-    /// The accessible name, e.g. "Pad A4, key 4, Chop 3.17 s".
+    /// The accessible name, e.g. "Pad A4, key 4, Chop 3.17 s", and while another Pad is
+    /// dragged over it, what the drop will do: "Pad A4, key 4, Drop: move".
     fn accessible_name(&self) -> String {
         let mut name = format!("Pad {}, key {}", self.name, self.key);
         if let Some(chop) = &self.chop {
@@ -131,6 +132,11 @@ impl PadState {
         }
         if self.source_missing {
             name.push_str(", Source missing");
+        }
+        match self.drop {
+            Some(PadDrop::Move) => name.push_str(", Drop: move"),
+            Some(PadDrop::Swap) => name.push_str(", Drop: swap"),
+            None => {}
         }
         name
     }
@@ -147,7 +153,8 @@ pub enum PadSize {
 }
 
 /// One of the 16 playable positions of a Bank (`design/components/Pad.md`). It fills
-/// the available width; click selects and plays.
+/// the available width; click selects and plays. It senses drags too, for the caller to
+/// move Chops between Pads with egui's drag-and-drop.
 pub struct Pad<'a> {
     state: &'a PadState,
     size: PadSize,
@@ -358,7 +365,7 @@ impl Widget for Pad<'_> {
         let kit = active_kit(ui.ctx());
         let tokens = tokens();
         let size = vec2(ui.available_width(), Self::height(self.size));
-        let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+        let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
         if ui.is_rect_visible(rect) {
             self.paint(ui, rect, &kit, tokens);
         }

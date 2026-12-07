@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use s4mpler_project::{
     Attack, Bank, Cents, Channels, ChokeGroup, Chop, ContentHash, Cutoff, Edit, EditError, Filter,
-    FilterType, OpenProject, PadId, PadSettings, Pan, Project, Release, Resonance, Semitones,
+    FilterType, OpenProject, Pad, PadId, PadSettings, Pan, Project, Release, Resonance, Semitones,
     Source, SourceFrames, SourceId, TriggerMode, VoiceMode, Volume,
 };
 
@@ -426,6 +426,21 @@ fn m1_ac_21_m1_ac_31_move_pad_onto_empty_pad_undoes_and_redoes() {
 
     assert_eq!(after.pad(pad(Bank::C, 3)), &moved);
     assert_eq!(after.pad(pad(Bank::A, 2)).chop, None);
+}
+
+#[test]
+fn m1_ac_31_move_pad_onto_empty_pad_leaves_the_source_pad_empty_with_default_settings() {
+    let golden = golden_project();
+    let moved = golden.project().pad(pad(Bank::A, 2)).clone();
+
+    // B5 holds no Chop but has Pad Settings of its own.
+    let after = assert_undo_and_redo_restore(Edit::MovePad {
+        from: pad(Bank::A, 2),
+        to: pad(Bank::B, 5),
+    });
+
+    assert_eq!(after.pad(pad(Bank::B, 5)), &moved);
+    assert_eq!(after.pad(pad(Bank::A, 2)), &Pad::default());
 }
 
 #[test]

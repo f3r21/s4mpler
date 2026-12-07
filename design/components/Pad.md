@@ -10,4 +10,4 @@ One of the 16 playable positions of a Bank, showing its name, key, colour and Ch
 
 **Use.** 4 × 4 grid in Pad order, Pad 1 top left, keys `1 2 3 4 / Q W E R / A S D F / Z X C V`. Compact (62 px) in the Chop View, large (118 px) in the Play View.
 
-**egui.** `Pad::new(&pad_state).size(PadSize::Compact)`; drag-and-drop with egui's DnD; AccessKit role `Button` named "Pad A4, key 4, Chop 3.17 s".
+**egui.** `Pad::new(&pad_state).size(PadSize::Compact)`; drag-and-drop with egui's DnD; AccessKit role `Button` named "Pad A4, key 4, Chop 3.17 s", with ", Drop: move" or ", Drop: swap" added while it is a drop target.
