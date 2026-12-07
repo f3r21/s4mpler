@@ -567,8 +567,9 @@ const CROSSFADE_FRAMES: usize = 480;
 
 #[test]
 fn m1_ac_14_loop_crossfades_the_chop_end_into_its_start_with_equal_power() {
-    // A 2000-frame ramp: each pass after the first starts at frame 480, and the last
-    // 480 frames of each pass cross into the first 480 frames of the Chop.
+    // A 2000-frame ramp: every pass plays the whole Chop, and its last 480 frames cross
+    // into the first 480 of the next pass, which so starts 480 frames before this one
+    // ends: passes start 1520 frames apart.
     let output = render_one_press(ramp(2000), 6000, |settings| settings.looping = true);
     let ramp_at = |frame: usize| (frame + 1) as f32 / 2000.0;
     let half_power = std::f32::consts::FRAC_1_SQRT_2;
@@ -589,6 +590,28 @@ fn m1_ac_14_loop_crossfades_the_chop_end_into_its_start_with_equal_power() {
     assert_level(&output, 2000..2001, ramp_at(480), "the second pass");
     // The second pass is 1520 frames long.
     assert_level(&output, 3520..3521, ramp_at(480), "the third pass");
+}
+
+/// The crossfade lasts 10 ms of output whatever the tune: at +12 semitones a 4000-frame
+/// ramp plays a pass in 2000 frames, and its last 480 output frames (960 Chop frames)
+/// cross into the first 960 frames of the Chop.
+#[test]
+fn m1_ac_20_the_loop_crossfade_lasts_10_ms_of_output_at_plus_12_semitones() {
+    let output = render_one_press(ramp(4000), 4000, |settings| {
+        settings.looping = true;
+        settings.semitones = 12;
+    });
+    let ramp_at = |frame: usize| (frame + 1) as f32 / 4000.0;
+    let half_power = std::f32::consts::FRAC_1_SQRT_2;
+
+    assert_level(&output, 1519..1520, ramp_at(3038), "before the crossfade");
+    assert_level(
+        &output,
+        1760..1761,
+        (ramp_at(3520) + ramp_at(480)) * half_power,
+        "halfway through the crossfade",
+    );
+    assert_level(&output, 2000..2001, ramp_at(960), "after the crossfade");
 }
 
 #[test]
