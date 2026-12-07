@@ -16,6 +16,8 @@ const PROJECT_FILE: &str = "project.json";
 /// Folders every Project folder holds (ADR-0006).
 const SOURCES_FOLDER: &str = "sources";
 const RECORDINGS_FOLDER: &str = "recordings";
+/// Folder of a Project folder that holds the recovery copy of `project.json`.
+const RECOVERY_FOLDER: &str = ".recovery";
 
 /// The domain model of one Project: its Sources and its 64 Pads with their Chops and
 /// Pad Settings. It changes only through [`Edit`]s applied by `OpenProject`.
@@ -226,16 +228,57 @@ impl Project {
     }
 
     /// Writes this Project into `folder` (`<Name>.s4mpler/`): `project.json`, and the
-    /// `sources/` and `recordings/` folders, created if missing.
+    /// `sources/` and `recordings/` folders, created if missing. A recovery copy in the
+    /// folder is removed: `project.json` is now the newest state.
     pub fn save(&self, folder: &Path) -> Result<(), ProjectFileError> {
         for sub in [SOURCES_FOLDER, RECORDINGS_FOLDER] {
             let path = folder.join(sub);
             fs::create_dir_all(&path).map_err(|error| ProjectFileError::io(&path, error))?;
         }
+        self.write_json(folder)?;
+        let recovery = folder.join(RECOVERY_FOLDER);
+        match fs::remove_dir_all(&recovery) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                Err(ProjectFileError::io(&recovery, error))
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Writes this Project as the recovery copy of the Project in `folder`:
+    /// `.recovery/project.json`. The saved `project.json` stays as it is.
+    pub fn save_recovery(&self, folder: &Path) -> Result<(), ProjectFileError> {
+        let recovery = folder.join(RECOVERY_FOLDER);
+        fs::create_dir_all(&recovery).map_err(|error| ProjectFileError::io(&recovery, error))?;
+        self.write_json(&recovery)
+    }
+
+    /// Whether `folder` holds a recovery copy written after its `project.json`, or a
+    /// recovery copy and no `project.json`.
+    #[must_use]
+    pub fn has_newer_recovery(folder: &Path) -> bool {
+        let modified = |path: PathBuf| fs::metadata(path).and_then(|meta| meta.modified()).ok();
+        match (
+            modified(folder.join(RECOVERY_FOLDER).join(PROJECT_FILE)),
+            modified(folder.join(PROJECT_FILE)),
+        ) {
+            (Some(recovery), Some(saved)) => recovery > saved,
+            (Some(_), None) => true,
+            (None, _) => false,
+        }
+    }
+
+    /// Reads the recovery copy of the Project in `folder`.
+    pub fn load_recovery(folder: &Path) -> Result<Self, ProjectFileError> {
+        Self::load(&folder.join(RECOVERY_FOLDER))
+    }
+
+    /// Writes `project.json` into `folder`, beside it first and then renamed, so a crash
+    /// never leaves half a file.
+    fn write_json(&self, folder: &Path) -> Result<(), ProjectFileError> {
         let mut json = serde_json::to_string_pretty(&self.to_file())
             .expect("a Project always serializes: every map key is a string");
         json.push('\n');
-        // Write beside the file, then rename, so a crash never leaves half a project.json.
         let path = folder.join(PROJECT_FILE);
         let partial = folder.join(format!("{PROJECT_FILE}.partial"));
         fs::write(&partial, json).map_err(|error| ProjectFileError::io(&partial, error))?;

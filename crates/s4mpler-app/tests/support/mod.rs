@@ -13,12 +13,10 @@ pub mod wav;
 use std::path::{Path, PathBuf};
 
 use egui_kittest::{Harness, HarnessBuilder};
-use s4mpler_app::{App, SourceAudio, WINDOW_SIZE};
+use s4mpler_app::{App, ProjectDialogs, SourceAudio, WINDOW_SIZE};
 use s4mpler_project::Project;
 pub use simulated_device::{BUFFER_FRAMES, SimulatedDevice};
 
-// `assert_no_alloc` checks only in debug builds; the release-built benchmarks go without.
-#[cfg(debug_assertions)]
 #[global_allocator]
 static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
@@ -68,6 +66,28 @@ pub fn start_app_in(
             project_folder,
             Box::new(move || picked.clone()),
         )
+    })
+}
+
+/// The app as [`start_app_in`] starts it, with `dialogs` answering New, Open, Save and
+/// Save As.
+pub fn start_app_with_dialogs(
+    device: &SimulatedDevice,
+    project_folder: &Path,
+    picked: Vec<PathBuf>,
+    dialogs: ProjectDialogs,
+) -> Harness<'static, App> {
+    let host = device.host();
+    let project_folder = project_folder.to_owned();
+    start_app_with(Harness::builder(), move |cc| {
+        App::new(
+            cc,
+            host,
+            None,
+            project_folder,
+            Box::new(move || picked.clone()),
+        )
+        .map(|app| app.with_project_dialogs(dialogs))
     })
 }
 

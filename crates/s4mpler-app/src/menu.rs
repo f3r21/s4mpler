@@ -12,6 +12,11 @@ use crate::APP_NAME;
 const IMPORT: &str = "import";
 /// The id of s4mpler > Settings….
 const SETTINGS: &str = "settings";
+/// The ids of File > New, Open…, Save and Save As….
+const NEW: &str = "new";
+const OPEN: &str = "open";
+const SAVE: &str = "save";
+const SAVE_AS: &str = "save-as";
 
 /// What a menu item asks of the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +25,29 @@ pub enum MenuCommand {
     Import,
     /// Open the Settings window (⌘,).
     OpenSettings,
+    /// Start a new, empty Project (⌘N).
+    New,
+    /// Open a Project folder the user picks (⌘O).
+    Open,
+    /// Save the Project where it was last saved, or ask where (⌘S).
+    Save,
+    /// Save the Project into a folder the user picks (⇧⌘S).
+    SaveAs,
+}
+
+impl MenuCommand {
+    /// The command of the menu item with `id`, if it is one of the app's.
+    fn from_id(id: &str) -> Option<Self> {
+        match id {
+            IMPORT => Some(Self::Import),
+            SETTINGS => Some(Self::OpenSettings),
+            NEW => Some(Self::New),
+            OPEN => Some(Self::Open),
+            SAVE => Some(Self::Save),
+            SAVE_AS => Some(Self::SaveAs),
+            _ => None,
+        }
+    }
 }
 
 /// Builds the menu bar and makes it the app's. Call it once, on the main thread, after
@@ -51,15 +79,26 @@ pub fn install_menu_bar() -> anyhow::Result<Menu> {
             &PredefinedMenuItem::quit(None),
         ],
     )?;
+    let item = |id: &str, label: &str, modifiers: Modifiers, key: Code| {
+        MenuItem::with_id(id, label, true, Some(Accelerator::new(modifiers, key)))
+    };
     let file = Submenu::with_items(
         "File",
         true,
-        &[&MenuItem::with_id(
-            IMPORT,
-            "Import…",
-            true,
-            Some(Accelerator::new(Modifiers::META, Code::KeyI)),
-        )],
+        &[
+            &item(NEW, "New", Modifiers::META, Code::KeyN),
+            &item(OPEN, "Open…", Modifiers::META, Code::KeyO),
+            &PredefinedMenuItem::separator(),
+            &item(SAVE, "Save", Modifiers::META, Code::KeyS),
+            &item(
+                SAVE_AS,
+                "Save As…",
+                Modifiers::META | Modifiers::SHIFT,
+                Code::KeyS,
+            ),
+            &PredefinedMenuItem::separator(),
+            &item(IMPORT, "Import…", Modifiers::META, Code::KeyI),
+        ],
     )?;
     let menu = Menu::with_items(&[&app, &file])?;
     menu.init_for_nsapp();
@@ -75,15 +114,10 @@ impl MenuCommands {
         let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-            let command = if event.id() == IMPORT {
-                MenuCommand::Import
-            } else if event.id() == SETTINGS {
-                MenuCommand::OpenSettings
-            } else {
-                return;
-            };
-            let _ = sender.send(command);
-            ctx.request_repaint();
+            if let Some(command) = MenuCommand::from_id(event.id().as_ref()) {
+                let _ = sender.send(command);
+                ctx.request_repaint();
+            }
         })));
         Self(receiver)
     }

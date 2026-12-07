@@ -3,7 +3,7 @@
 //! the 95th percentile.
 //!
 //! Timing means nothing in a debug build, so the test is ignored by `cargo test`;
-//! `cargo xtask ci` runs it in release with `--ignored`.
+//! `cargo xtask ci` runs it with the optimised `benchmark` profile and `--ignored`.
 
 mod support;
 
@@ -79,7 +79,7 @@ fn fifteen_minute_project() -> (Project, SourceAudio) {
 }
 
 #[test]
-#[ignore = "a benchmark: cargo xtask ci runs it in release"]
+#[ignore = "benchmark: cargo xtask ci runs it with the benchmark profile"]
 fn m1_ac_27_ui_frame_time_with_a_15_minute_source_playing() {
     let device = SimulatedDevice::new();
     let (project, sources) = fifteen_minute_project();

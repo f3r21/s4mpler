@@ -1,18 +1,11 @@
 //! The s4mpler app: opens the main window on the default output device.
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
-use s4mpler_app::{APP_NAME, App, WINDOW_SIZE, default_settings_path, install_menu_bar};
+use s4mpler_app::{
+    APP_NAME, App, ProjectDialogs, WINDOW_SIZE, default_settings_path, install_menu_bar,
+    untitled_project_folder,
+};
 
 fn main() -> eframe::Result {
-    // Until Projects can be saved (#40), each run keeps its Project in a new folder
-    // under the temporary directory.
-    let started = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    let project_folder = std::env::temp_dir()
-        .join(APP_NAME)
-        .join(format!("Untitled {started}.s4mpler"));
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default().with_inner_size(WINDOW_SIZE),
         ..eframe::NativeOptions::default()
@@ -30,13 +23,39 @@ fn main() -> eframe::Result {
                     .pick_files()
                     .unwrap_or_default()
             });
-            Ok(Box::new(App::new(
-                cc,
-                cpal::default_host(),
-                default_settings_path(),
-                project_folder,
-                pick_sources,
-            )?))
+            let dialogs = ProjectDialogs {
+                pick_project: Box::new(|| {
+                    rfd::FileDialog::new()
+                        .set_title("Open Project")
+                        .pick_folder()
+                }),
+                pick_save_location: Box::new(|| {
+                    rfd::FileDialog::new()
+                        .set_title("Save Project")
+                        .set_file_name("Untitled.s4mpler")
+                        .save_file()
+                }),
+                offer_restore: Box::new(|name: &str| {
+                    rfd::MessageDialog::new()
+                        .set_title("Restore recovery copy")
+                        .set_description(format!(
+                            "{name} has a recovery copy newer than its last save. Restore it?"
+                        ))
+                        .set_buttons(rfd::MessageButtons::YesNo)
+                        .show()
+                        == rfd::MessageDialogResult::Yes
+                }),
+            };
+            Ok(Box::new(
+                App::new(
+                    cc,
+                    cpal::default_host(),
+                    default_settings_path(),
+                    untitled_project_folder(),
+                    pick_sources,
+                )?
+                .with_project_dialogs(dialogs),
+            ))
         }),
     )
 }

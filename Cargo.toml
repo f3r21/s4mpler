@@ -18,6 +18,13 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/f3r21/s4mpler"
 publish = false
 
+# The benchmarks of the non-functional targets (`docs/specs/v1-overview.md`), run by
+# `cargo xtask ci`: as fast as the app, with the debug assertions the tests' allocation
+# guard needs (`assert_no_alloc` checks only when they are on).
+[profile.benchmark]
+inherits = "release"
+debug-assertions = true
+
 [workspace.dependencies]
 assert_no_alloc = "1.1.2"
 hound = "3.5.1"

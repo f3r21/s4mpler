@@ -116,7 +116,7 @@ pub(crate) fn show(
     match &state.shown {
         None => {
             ui.label(tokens.text.body.job(
-                "No Source shown · import one with ⌘I or drop files on the window",
+                "No Source shown · import one with File > Import or drop files on the window",
                 kit.colors.text_4,
             ));
             ui.add_space(tokens.space.s6);
