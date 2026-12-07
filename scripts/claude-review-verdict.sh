@@ -1,16 +1,23 @@
 #!/usr/bin/env bash
 # Claude review verdict (M0-AC-18, M0-AC-19): turn the review's findings into the
 # body of one pull-request review and the result of the `claude-review` check.
-#   scripts/claude-review-verdict.sh <body-file>
-# STRUCTURED_OUTPUT is the action's structured output (empty if the review failed);
-# EXECUTION_FILE is the action's execution log (may be missing).
+#   scripts/claude-review-verdict.sh <result-file> <body-file>
+# <result-file> is the JSON result of `claude -p --output-format json` (missing or
+# empty if Claude Code did not run); its `structured_output` holds the findings.
 # Exit 0: pass (no blocking finding, or the API credit is exhausted);
 # exit 1: blocking findings; exit 2: the review did not run.
 set -euo pipefail
 
-body="${1:?usage: $0 <body-file>}"
-output="${STRUCTURED_OUTPUT:-}"
-log="${EXECUTION_FILE:-}"
+result="${1:?usage: $0 <result-file> <body-file>}"
+body="${2:?usage: $0 <result-file> <body-file>}"
+
+output=""
+if [ -s "$result" ]; then
+  echo "Claude Code ended with:"
+  jq -c '{subtype, is_error, num_turns, total_cost_usd, api_error_status,
+          result: (if .structured_output then null else .result end)}' "$result" || true
+  output="$(jq -c '.structured_output // empty' "$result" 2>/dev/null || true)"
+fi
 
 if [ -n "$output" ]; then
   jq -r '
@@ -34,17 +41,12 @@ if [ -n "$output" ]; then
   exit 0
 fi
 
-if [ -f "$log" ]; then
-  echo "Claude Code ended with:"
-  jq -c '.[] | select(.type == "result" or .error) | {type, subtype, error, result}' "$log"
-fi
-
 # The API refuses with a billing error when the credit is exhausted; Claude Code
-# tags the message with `billing_error` and repeats the API's text in the result.
-if [ -f "$log" ] && jq -e '
-    any(.[]; .error == "billing_error"
-      or ((.result // "") | test("credit balance is too low"; "i")))
-  ' "$log" >/dev/null; then
+# repeats the API's text ("Your credit balance is too low ...") in the result.
+if [ -s "$result" ] && jq -e '
+    .is_error == true
+    and ((.result // "") | test("credit balance is too low"; "i"))
+  ' "$result" >/dev/null 2>&1; then
   notice="The Claude review was skipped: the monthly API credit is exhausted. The check passes so that merging is not blocked."
   printf '## Claude review\n\n%s\n' "$notice" >"$body"
   echo "::notice::$notice"
