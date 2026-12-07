@@ -35,11 +35,13 @@ impl Engine {
 
     /// Starts a Voice of the Pad at the next frame [`Engine::process`] renders,
     /// restarting the sounding one.
+    #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn press_pad(&mut self) {
         real_time(|| self.voice = Some(0));
     }
 
     /// Renders the next `out.len()` frames into `out`.
+    #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn process(&mut self, out: &mut [[f32; 2]]) {
         real_time(|| {
             let pad = self.pad.frames();
@@ -60,11 +62,12 @@ impl Engine {
 }
 
 /// Runs `f`, which is engine processing. With the `alloc-guard` feature (tests only),
-/// it runs under `assert_no_alloc`.
+/// it runs under `assert_no_alloc`, except in the RTSan job, where the sanitizer
+/// watches the same code and must see the allocations itself.
 #[inline(always)]
 fn real_time<T>(f: impl FnOnce() -> T) -> T {
-    #[cfg(feature = "alloc-guard")]
+    #[cfg(all(feature = "alloc-guard", not(s4mpler_rtsan)))]
     return assert_no_alloc::assert_no_alloc(f);
-    #[cfg(not(feature = "alloc-guard"))]
+    #[cfg(not(all(feature = "alloc-guard", not(s4mpler_rtsan))))]
     f()
 }

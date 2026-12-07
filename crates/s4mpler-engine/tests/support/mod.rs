@@ -6,6 +6,9 @@
 //! Engine processing runs under `assert_no_alloc` in tests (ADR-0005): with the
 //! allocator below, a heap allocation or deallocation inside it aborts the test binary.
 
+// Each test binary uses only part of this module.
+#![allow(dead_code)]
+
 use std::path::PathBuf;
 
 use s4mpler_engine::{SampleRate, StereoBuffer};

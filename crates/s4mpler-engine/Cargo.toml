@@ -22,3 +22,7 @@ s4mpler-engine = { path = ".", features = ["alloc-guard"] }
 # binary that installs `assert_no_alloc::AllocDisabler` aborts on any heap allocation
 # or deallocation inside processing.
 alloc-guard = ["dep:assert_no_alloc"]
+
+[lints.rust]
+# Set with -Zsanitizer=realtime by the nightly RTSan job (.github/workflows/rtsan.yml).
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(s4mpler_rtsan)"] }

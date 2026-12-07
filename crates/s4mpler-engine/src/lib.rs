@@ -4,6 +4,9 @@
 //! [`Engine::process`] is the one processing entry point: the audio device
 //! callback and [`render_offline`] both call it.
 
+// The nightly RTSan job marks engine processing as non-blocking (ADR-0005).
+#![cfg_attr(s4mpler_rtsan, feature(sanitize))]
+
 mod audio;
 mod engine;
 mod render;
