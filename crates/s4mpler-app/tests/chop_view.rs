@@ -14,8 +14,8 @@ use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use s4mpler_app::{App, SourceAudio};
 use s4mpler_engine::{SampleRate, StereoBuffer};
 use s4mpler_project::{
-    Bank, Channels, Chop, ContentHash, Edit, OpenProject, PadId, Project, Source, SourceFrames,
-    SourceId,
+    Bank, Channels, Chop, ContentHash, Edit, OpenProject, Pad, PadId, Project, Source,
+    SourceFrames, SourceId,
 };
 use support::{
     BUFFER_FRAMES, SimulatedDevice, start_app_with_project, start_app_with_project_rendered,
@@ -418,6 +418,23 @@ fn m1_chop_view_matches_the_approved_snapshot() {
     harness.snapshot("m1_chop_view");
 }
 
+#[test]
+fn m1_chop_view_move_to_pad_matches_the_approved_snapshot() {
+    let device = SimulatedDevice::new();
+    let (project, sources) = project();
+    let mut harness = start_app_with_project_rendered(&device, project, sources);
+    press(&mut harness, Key::Tab);
+    wait_for_waveforms(&mut harness);
+    harness.get_by_label("Chop A5, 1.00 s").click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, "MOVE TO PAD…")
+        .click();
+    harness.run();
+
+    harness.snapshot("m1_chop_view_move_to_pad");
+}
+
 /// #26 for the Chop View: with the test Kit `kit-swap` made active at runtime, nothing in
 /// the next frame is painted in a colour of the Instrument Kit. Reads the tessellated
 /// frame, so it runs without a GPU.
@@ -731,6 +748,12 @@ fn the_whole_chop_view_with_all_16_pads_of_the_bank_fits_the_window() {
                 .get_by_role_and_label(Role::TextInput, "LENGTH")
                 .rect(),
         ),
+        (
+            "the Selected Chop commands",
+            harness
+                .get_by_role_and_label(Role::Button, "DELETE CHOP")
+                .rect(),
+        ),
     ]) {
         assert!(
             window.contains_rect(rect),
@@ -745,5 +768,270 @@ fn the_whole_chop_view_with_all_16_pads_of_the_bank_fits_the_window() {
     assert!(
         zoom.bottom() < top_of_pads,
         "the Zoom ({zoom:?}) ends above the Pads ({top_of_pads})"
+    );
+}
+
+/// The centre of the Pad whose accessible name starts with `name`, e.g. "Pad A4, key 4".
+fn pad_centre(harness: &Harness<'static, App>, name: &str) -> Pos2 {
+    harness
+        .get_all_by_label_contains(name)
+        .find(|node| {
+            node.accesskit_node()
+                .label()
+                .is_some_and(|label| label.starts_with(name))
+        })
+        .unwrap_or_else(|| panic!("a Pad named {name}"))
+        .rect()
+        .center()
+}
+
+/// Undoes the last edit with ⌘Z.
+fn undo(harness: &mut Harness<'static, App>) {
+    harness.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::Z);
+    harness.run();
+}
+
+fn is_silent(played: &[[f32; 2]]) -> bool {
+    played.iter().flatten().all(|&sample| sample == 0.0)
+}
+
+#[test]
+fn m1_ac_31_dragging_a_pad_onto_an_empty_pad_moves_its_chop_there_in_one_undoable_edit() {
+    let device = SimulatedDevice::new();
+    let mut harness = chop_view(&device);
+    let before = harness.state().project().clone();
+    let (a1, a4) = (pad(Bank::A, 1), pad(Bank::A, 4));
+
+    let (from, to) = (
+        pad_centre(&harness, "Pad A1, key 1"),
+        pad_centre(&harness, "Pad A4, key 4"),
+    );
+    drag(&mut harness, from, to);
+
+    let project = harness.state().project().clone();
+    assert_eq!(
+        project.pad(a4),
+        before.pad(a1),
+        "A4 holds A1's Chop and Pad Settings"
+    );
+    assert_eq!(project.pad(a1), &Pad::default(), "A1 is left empty");
+    assert!(
+        harness.query_by_label("Pad A1, key 1").is_some(),
+        "Pad A1 shows empty"
+    );
+    let played = play(&mut harness, &device, Key::Num4);
+    assert!(plays_from(&played, 0), "key 4 plays A1's old Chop");
+    assert!(
+        is_silent(&play(&mut harness, &device, Key::Num1)),
+        "key 1 is silent"
+    );
+
+    undo(&mut harness);
+
+    assert_eq!(*harness.state().project(), before, "one ⌘Z undoes the move");
+    assert!(
+        plays_from(&play(&mut harness, &device, Key::Num1), 0),
+        "key 1 plays A1's Chop again"
+    );
+}
+
+#[test]
+fn m1_ac_31_dragging_a_large_pad_onto_a_pad_with_a_chop_swaps_them_in_one_undoable_edit() {
+    let device = SimulatedDevice::new();
+    let (project, sources) = project();
+    // The app starts in the Play View, with the large Pads.
+    let mut harness = start_app_with_project(&device, project, sources);
+    let before = harness.state().project().clone();
+    let (a2, a5) = (pad(Bank::A, 2), pad(Bank::A, 5));
+
+    let (from, to) = (
+        pad_centre(&harness, "Pad A2, key 2"),
+        pad_centre(&harness, "Pad A5, key Q"),
+    );
+    drag(&mut harness, from, to);
+
+    let project = harness.state().project().clone();
+    assert_eq!(project.pad(a2), before.pad(a5), "A2 holds A5's Chop");
+    assert_eq!(project.pad(a5), before.pad(a2), "A5 holds A2's Chop");
+    // The pointer press that started the drag played A2; stop it before listening.
+    harness.key_press_modifiers(eframe::egui::Modifiers::SHIFT, Key::Num2);
+    harness.run();
+    for _ in 0..2 {
+        device.render_buffer();
+    }
+    let second = |s: u64| s * RATE;
+    assert!(
+        plays_from(&play(&mut harness, &device, Key::Num2), second(3)),
+        "key 2 plays A5's old Chop, from 3 s"
+    );
+    assert!(
+        plays_from(&play(&mut harness, &device, Key::Q), second(1) / 2),
+        "key Q plays A2's old Chop, from 0.5 s"
+    );
+
+    undo(&mut harness);
+
+    assert_eq!(*harness.state().project(), before, "one ⌘Z undoes the swap");
+    assert!(
+        plays_from(&play(&mut harness, &device, Key::Num2), second(1) / 2),
+        "key 2 plays its own Chop again"
+    );
+}
+
+#[test]
+fn delete_chop_in_the_selected_chop_panel_deletes_the_chop_in_one_undoable_edit() {
+    let device = SimulatedDevice::new();
+    let mut harness = chop_view(&device);
+    harness.get_by_label("Chop A5, 1.00 s").click();
+    harness.run();
+    let before = harness.state().project().clone();
+    let a5 = pad(Bank::A, 5);
+
+    harness
+        .get_by_role_and_label(Role::Button, "DELETE CHOP")
+        .click();
+    harness.run();
+
+    assert_eq!(chop_on(&harness, a5), None, "A5 holds no Chop");
+    assert!(
+        harness.query_by_label("Pad A5, key Q").is_some(),
+        "Pad A5 shows empty"
+    );
+    assert!(
+        is_silent(&play(&mut harness, &device, Key::Q)),
+        "key Q is silent"
+    );
+
+    undo(&mut harness);
+
+    assert_eq!(
+        *harness.state().project(),
+        before,
+        "one ⌘Z undoes the delete"
+    );
+    assert!(
+        plays_from(&play(&mut harness, &device, Key::Q), 3 * RATE),
+        "key Q plays A5's Chop again"
+    );
+}
+
+#[test]
+fn play_chop_in_the_selected_chop_panel_plays_the_selected_chop() {
+    let device = SimulatedDevice::new();
+    let mut harness = chop_view(&device);
+    harness.get_by_label("Chop A5, 1.00 s").click();
+    harness.run();
+
+    harness
+        .get_by_role_and_label(Role::Button, "PLAY CHOP")
+        .click();
+    harness.run();
+
+    assert!(
+        plays_from(&device.render_buffer(), 3 * RATE),
+        "Play Chop plays A5's Chop from its start"
+    );
+}
+
+#[test]
+fn m1_ac_31_move_to_pad_moves_the_selected_chop_to_a_pad_of_another_bank_in_one_undoable_edit() {
+    let device = SimulatedDevice::new();
+    let mut harness = chop_view(&device);
+    harness.get_by_label("Chop A5, 1.00 s").click();
+    harness.run();
+    let before = harness.state().project().clone();
+    let (a5, c3) = (pad(Bank::A, 5), pad(Bank::C, 3));
+
+    harness
+        .get_by_role_and_label(Role::Button, "MOVE TO PAD…")
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::RadioButton, "C")
+        .click();
+    harness.run();
+    let window = Rect::from_min_size(Pos2::ZERO, s4mpler_app::WINDOW_SIZE);
+    for (role, name) in [
+        (Role::RadioButton, "A"),
+        (Role::Button, "C1"),
+        (Role::Button, "C16"),
+    ] {
+        let rect = harness.get_by_role_and_label(role, name).rect();
+        assert!(
+            window.contains_rect(rect),
+            "{name} at {rect:?} lies inside the window"
+        );
+    }
+    harness.get_by_role_and_label(Role::Button, "C3").click();
+    harness.run();
+
+    let project = harness.state().project().clone();
+    assert_eq!(project.pad(c3), before.pad(a5), "C3 holds A5's Chop");
+    assert_eq!(project.pad(a5), &Pad::default(), "A5 is left empty");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::Button, "C3")
+            .is_none(),
+        "the list closes"
+    );
+    assert!(
+        harness
+            .query_by_label("Pad C3, key 3, Chop 1.00 s")
+            .is_some(),
+        "the moved Chop stays selected, so Bank C shows"
+    );
+    assert!(
+        plays_from(&play(&mut harness, &device, Key::Num3), 3 * RATE),
+        "key 3 plays the moved Chop in Bank C"
+    );
+
+    undo(&mut harness);
+
+    assert_eq!(*harness.state().project(), before, "one ⌘Z undoes the move");
+}
+
+/// Presses the pointer on `from` and moves it, button held, to `to`, without letting go.
+fn drag_over(harness: &mut Harness<'static, App>, from: Pos2, to: Pos2) {
+    harness.hover_at(from);
+    harness.step();
+    harness.drag_at(from);
+    harness.step();
+    for step in 1..=4 {
+        harness.hover_at(from.lerp(to, step as f32 / 4.0));
+        harness.step();
+    }
+    harness.run();
+}
+
+#[test]
+fn m1_ac_31_a_pad_dragged_over_another_shows_whether_the_drop_moves_or_swaps() {
+    let device = SimulatedDevice::new();
+    let mut harness = chop_view(&device);
+    let from = pad_centre(&harness, "Pad A1, key 1");
+    let (a4, a5) = (
+        pad_centre(&harness, "Pad A4, key 4"),
+        pad_centre(&harness, "Pad A5, key Q"),
+    );
+
+    drag_over(&mut harness, from, a4);
+    assert!(
+        harness
+            .query_by_label("Pad A4, key 4, Drop: move")
+            .is_some(),
+        "the empty A4 shows a move"
+    );
+
+    // Further on, button still held.
+    harness.hover_at(a5);
+    harness.run();
+    assert!(
+        harness
+            .query_by_label("Pad A5, key Q, Chop 1.00 s, Drop: swap")
+            .is_some(),
+        "A5, which holds a Chop, shows a swap"
+    );
+    assert!(
+        harness.query_by_label("Pad A4, key 4").is_some(),
+        "A4 no longer shows a drop"
     );
 }

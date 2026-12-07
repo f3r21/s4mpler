@@ -4,15 +4,15 @@
 
 use eframe::egui;
 use s4mpler_media::PeakPyramid;
-use s4mpler_project::{PadId, Project, Source, SourceFrames};
+use s4mpler_project::{Bank, PadId, Project, Source, SourceFrames};
 use s4mpler_ui::{
-    Button, ChopMark, ChopStrip, ChopStripEntry, Overview, OverviewState, PadSize, PadTone,
-    Readout, Waveform, ZOOM_MIN_HEIGHT, Zoom, ZoomState, active_kit, tokens,
+    Button, Choice, ChopMark, ChopStrip, ChopStripEntry, Overview, OverviewState, PadSize, PadTone,
+    Readout, Segmented, Waveform, ZOOM_MIN_HEIGHT, Zoom, ZoomState, active_kit, tokens,
 };
 
 use crate::audio::PadCommand;
 use crate::import::format_time;
-use crate::pad_area::{PadArea, format_length, pad_name, position};
+use crate::pad_area::{PadArea, bank_name, format_length, pad_name, pad_of, position};
 
 /// The Source the Chop View shows, with its peaks once they are built.
 pub(crate) struct ShownSource<'a> {
@@ -48,6 +48,11 @@ pub(crate) struct ChopViewInput {
     pub range: Option<[SourceFrames; 2]>,
     /// Make Chop was clicked.
     pub make_chop: bool,
+    /// A Pad holding a Chop was dropped on another Pad, or Move to Pad… chose another
+    /// Pad for the selected Chop: the first onto the second.
+    pub moved: Option<(PadId, PadId)>,
+    /// Delete Chop was clicked for the Chop of this Pad.
+    pub delete_chop: Option<PadId>,
     /// What the engine has to do for the Pads.
     pub commands: Vec<PadCommand>,
 }
@@ -134,12 +139,14 @@ pub(crate) fn show(
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(egui::vec2(width, 0.0), column, |ui| {
                     ui.set_width(width);
-                    input.commands = pad_area.show(ui, state.project, PadSize::Compact);
+                    let pads = pad_area.show(ui, state.project, PadSize::Compact);
+                    input.commands = pads.commands;
+                    input.moved = pads.moved;
                 });
                 ui.add_space(tokens.space.s6 - ui.spacing().item_spacing.x);
                 let size = egui::vec2(ui.available_width(), 0.0);
                 ui.allocate_ui_with_layout(size, column, |ui| {
-                    selected_chop(ui, state.project, pad_area.selected());
+                    selected_chop(ui, state.project, pad_area, &mut input);
                 });
             });
         });
@@ -258,9 +265,16 @@ pub(crate) fn show(
     input
 }
 
-/// The Selected Chop panel: the Chop of the selected Pad, its Source, and its start,
-/// end and length in time and in Source frames.
-fn selected_chop(ui: &mut egui::Ui, project: &Project, pad: PadId) {
+/// The Selected Chop panel: the Chop of the selected Pad, its Source, its start, end and
+/// length in time and in Source frames, and the commands Play Chop, Move to Pad… and
+/// Delete Chop.
+fn selected_chop(
+    ui: &mut egui::Ui,
+    project: &Project,
+    pad_area: &mut PadArea,
+    input: &mut ChopViewInput,
+) {
+    let pad = pad_area.selected();
     let kit = active_kit(ui.ctx());
     let tokens = tokens();
     let frame = egui::Frame::new()
@@ -324,7 +338,63 @@ fn selected_chop(ui: &mut egui::Ui, project: &Project, pad: PadId) {
                 ));
             }
         });
+        ui.add_space(tokens.space.s3);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = tokens.space.s2;
+            let play = ui.add(Button::new("PLAY CHOP"));
+            input.commands.extend(pad_area.audition(ui, &play, pad));
+            let move_to = ui.add(Button::new("MOVE TO PAD…"));
+            if let Some(target) = move_to_pad(ui, &move_to, pad) {
+                input.moved = Some((pad, target));
+            }
+            if ui.add(Button::new("DELETE CHOP").danger()).clicked() {
+                input.delete_chop = Some(pad);
+            }
+        });
     });
+}
+
+/// The list Move to Pad… opens under `button`: a Bank switch and the 16 Pads of that
+/// Bank. Returns the Pad chosen for the Chop of `pad`; the list then closes.
+fn move_to_pad(ui: &egui::Ui, button: &egui::Response, pad: PadId) -> Option<PadId> {
+    let kit = active_kit(ui.ctx());
+    let tokens = tokens();
+    let bank_id = button.id.with("bank");
+    let mut bank = ui
+        .data(|data| data.get_temp::<Bank>(bank_id))
+        .unwrap_or(pad.bank());
+    let banks = Bank::ALL.map(|bank| Choice::new(bank, bank_name(bank)));
+    let list = egui::Frame::new()
+        .fill(kit.colors.panel)
+        .stroke(egui::Stroke::new(tokens.size.stroke, kit.colors.edge))
+        .corner_radius(tokens.radius.r1)
+        .inner_margin(tokens.space.s2);
+    let mut chosen = None;
+    egui::Popup::from_toggle_button_response(button)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .frame(list)
+        .gap(tokens.space.s1)
+        .show(|ui| {
+            ui.add(Segmented::new("BANK", &mut bank, &banks));
+            ui.add_space(tokens.space.s2);
+            egui::Grid::new(bank_id.with("pads"))
+                .spacing(egui::vec2(tokens.space.s1, tokens.space.s1))
+                .show(ui, |ui| {
+                    for index in 0..16 {
+                        let target = pad_of(bank, index);
+                        let name = pad_name(target);
+                        if ui.add(Button::new(&name).enabled(target != pad)).clicked() {
+                            chosen = Some(target);
+                            ui.close();
+                        }
+                        if index % 4 == 3 {
+                            ui.end_row();
+                        }
+                    }
+                });
+        });
+    ui.data_mut(|data| data.insert_temp(bank_id, bank));
+    chosen
 }
 
 /// A Chop's length as the Selected Chop panel shows it, to the millisecond: `ms` under

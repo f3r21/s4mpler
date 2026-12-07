@@ -642,6 +642,32 @@ impl App {
         }
     }
 
+    /// Moves the Chop and Pad Settings of `from` to `to`, or swaps the two Pads when `to`
+    /// holds a Chop, as one undoable edit (M1-AC-31), and plays the result. The selection
+    /// follows the Chop of `from`.
+    fn move_pad(&mut self, from: PadId, to: PadId) {
+        if from == to {
+            return;
+        }
+        self.project
+            .apply(Edit::MovePad { from, to })
+            .expect("any two Pads can swap");
+        if self.pad_area.selected() == from {
+            self.pad_area.select(to);
+        }
+        self.draft = None;
+        self.play_project_settings();
+        self.play_project_chops();
+    }
+
+    /// Delete Chop in the Selected Chop panel: removes the Chop of `pad` as one undoable
+    /// edit; the Pad keeps its Pad Settings.
+    fn delete_chop(&mut self, pad: PadId) {
+        if self.project.apply(Edit::DeleteChop { pad }).is_ok() {
+            self.play_project_chops();
+        }
+    }
+
     /// The Pad Settings panel of the selected Pad, right of the Pad area: an edit takes
     /// effect from the engine's next buffer; a dragged Fader's value is one edit when
     /// the drag ends.
@@ -1023,6 +1049,7 @@ impl eframe::App for App {
         let frame = egui::Frame::new()
             .fill(kit.colors.ground)
             .inner_margin(tokens.space.s4);
+        let mut moved = None;
         egui::CentralPanel::default()
             .frame(frame)
             .show(ui, |ui| match self.view {
@@ -1035,11 +1062,11 @@ impl eframe::App for App {
                         let size = egui::vec2(width, ui.available_height());
                         ui.allocate_ui_with_layout(size, column, |ui| {
                             ui.set_width(width);
-                            commands.extend(self.pad_area.show(
-                                ui,
-                                self.project.project(),
-                                PadSize::Large,
-                            ));
+                            let pads =
+                                self.pad_area
+                                    .show(ui, self.project.project(), PadSize::Large);
+                            commands.extend(pads.commands);
+                            moved = pads.moved;
                         });
                         ui.add_space(tokens.space.s6 - ui.spacing().item_spacing.x);
                         ui.allocate_ui_with_layout(size, column, |ui| {
@@ -1068,6 +1095,11 @@ impl eframe::App for App {
                     };
                     let input = chop_view::show(ui, &state, &mut self.pad_area);
                     commands.extend(input.commands);
+                    moved = input.moved;
+                    if let Some(pad) = input.delete_chop {
+                        self.delete_chop(pad);
+                        ui.ctx().request_repaint();
+                    }
                     if let Some(pad) = input.select {
                         self.pad_area.select(pad);
                         ui.ctx().request_repaint();
@@ -1091,6 +1123,10 @@ impl eframe::App for App {
             });
         for command in commands {
             self.audio.send(command);
+        }
+        if let Some((from, to)) = moved {
+            self.move_pad(from, to);
+            ui.ctx().request_repaint();
         }
         self.show_settings(ui.ctx());
     }
