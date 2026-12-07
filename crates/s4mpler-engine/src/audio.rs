@@ -45,4 +45,32 @@ impl StereoBuffer {
     pub fn frames(&self) -> &[[f32; 2]] {
         &self.frames
     }
+
+    /// The same audio at `sample_rate`: same pitch and length, by linear interpolation.
+    ///
+    /// Allocates; never call it from engine processing (ADR-0005). Good enough for the
+    /// test sound; Source import brings proper sample-rate conversion (M1).
+    pub fn converted_to(&self, sample_rate: SampleRate) -> StereoBuffer {
+        let (from, to) = (
+            u64::from(self.sample_rate.hz()),
+            u64::from(sample_rate.hz()),
+        );
+        if from == to || self.frames.is_empty() {
+            return StereoBuffer::new(sample_rate, self.frames.clone());
+        }
+        let length = (self.frames.len() as u64 * to + to / 2) / from;
+        let frames = (0..length)
+            .map(|n| {
+                // Output frame `n` sits at source position `n * from / to`.
+                let position = n * from;
+                let index = (position / to) as usize;
+                let fraction = (position % to) as f32 / to as f32;
+                let current = self.frames[index];
+                let next = self.frames.get(index + 1).copied().unwrap_or(current);
+                [0, 1]
+                    .map(|channel| current[channel] + (next[channel] - current[channel]) * fraction)
+            })
+            .collect();
+        StereoBuffer::new(sample_rate, frames)
+    }
 }
