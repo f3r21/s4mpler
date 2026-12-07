@@ -18,14 +18,15 @@ pr="${1:?usage: $0 <pr-number> <spec-file>}"
 spec="${2:?usage: $0 <pr-number> <spec-file>}"
 repo="${GH_REPO:?GH_REPO must name the repository, owner/name}"
 
-issues="$(mktemp "${TMPDIR:-/tmp}/claude-review-spec.XXXXXX")"
+spec_issues="$(mktemp "${TMPDIR:-/tmp}/claude-review-spec.XXXXXX")"
 err="$(mktemp "${TMPDIR:-/tmp}/claude-review-spec.XXXXXX")"
-trap 'rm -f "$issues" "$err"' EXIT
+trap 'rm -f "$spec_issues" "$err"' EXIT
 fetched=" "
 not_fetched=""
 parent=""
 
-# The last line gh wrote to stderr, as the reason of a failed call.
+# The last line gh wrote to stderr, as the reason of a failed call; replays all of
+# that stderr to the log.
 reason() {
   local line
   line="$(grep -v '^[[:space:]]*$' "$err" | tail -n 1 || true)"
@@ -50,7 +51,7 @@ fetch() {
   fetched+="$1 "
   jq -r --arg role "$2" \
     '"<issue number=\"\(.number)\" role=\"\($role)\">\n# #\(.number): \(.title)\n\n\(.body // "")\n</issue>\n"' \
-    <<<"$issue" >>"$issues"
+    <<<"$issue" >>"$spec_issues"
   parent="$(jq -r --arg api "/repos/$repo/issues/" '
     ((.parent_issue_url // "") | capture("\($api)(?<n>[0-9]+)$")? | .n)
     // ((.body // "") | capture("(?m)^\\s*(Part of|Follow-up to) #(?<n>[0-9]+)")? | .n)
@@ -77,10 +78,10 @@ done
 for number in $parents; do fetch "$number" parent; done
 
 {
-  if [ -s "$issues" ]; then printf '<spec>\n'; cat "$issues"; printf '</spec>\n'; fi
+  if [ -s "$spec_issues" ]; then printf '<spec>\n'; cat "$spec_issues"; printf '</spec>\n'; fi
   if [ -n "$not_fetched" ]; then
     printf 'Spec fetch failed: these issues could not be fetched: %s.\n' "$not_fetched"
-  elif [ ! -s "$issues" ]; then
+  elif [ ! -s "$spec_issues" ]; then
     printf 'No spec available: the pull request closes no issue of %s.\n' "$repo"
   fi
 } >"$spec"

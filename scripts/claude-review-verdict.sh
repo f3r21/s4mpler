@@ -48,7 +48,7 @@ if [ -s "$result" ]; then
 fi
 
 if [ -n "$output" ]; then
-  jq -r '
+  jq -r --arg not_fetched "${REVIEW_NOT_FETCHED:-}" '
     def item: "- **\(.title)**"
       + (if .location then " (`\(.location)`)" else "" end)
       + (if .axis then " [\(.axis)]" else "" end)
@@ -56,6 +56,7 @@ if [ -n "$output" ]; then
     ([.findings[] | select(.blocking)]) as $blocking
     | ([.findings[] | select(.blocking | not)]) as $other
     | "## Claude review\n\n\(.summary)\n"
+      + (if $not_fetched != "" then "\n**Spec fetch failed:** these issues could not be fetched: \($not_fetched).\n" else "" end)
       + (if ($blocking | length) > 0 then "\n### Blocking\n\n" + ($blocking | map(item) | join("\n")) + "\n" else "" end)
       + (if ($other | length) > 0 then "\n### Other findings\n\n" + ($other | map(item) | join("\n")) + "\n" else "" end)
       + "\nBlocking findings fail the `claude-review` check; other findings are comments."
