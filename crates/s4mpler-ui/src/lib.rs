@@ -20,10 +20,10 @@ pub use kit::{
 };
 pub use source_item::{SourceItem, SourceItemState};
 pub use tokens::{
-    PAD_BAR_HEIGHT, PAD_DROP_DASH, PAD_DROP_GAP, Radius, SOURCE_LIST_WIDTH, Sizes, Spacing, Tokens,
-    TypeStyle, TypeStyles, Typeface, tokens,
+    PAD_BAR_HEIGHT, PAD_DROP_DASH, PAD_DROP_GAP, PAD_H_LARGE, PAD_WAVEFORM_HEIGHT, Radius,
+    SOURCE_LIST_WIDTH, Sizes, Spacing, Tokens, TypeStyle, TypeStyles, Typeface, tokens,
 };
-pub use widgets::{KeyCap, Pad, PadDrop, PadState};
+pub use widgets::{KeyCap, Pad, PadDrop, PadSize, PadState};
 
 /// Where the active Kit lives in the egui context's memory.
 fn kit_id() -> egui::Id {

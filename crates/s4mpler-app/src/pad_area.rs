@@ -1,0 +1,278 @@
+//! The Pad area of the Play View: the 16 Pads of the shown Bank, the Pad keys that play
+//! them and the arrow keys that switch Bank.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use eframe::egui::{self, Key, Rect, vec2};
+use s4mpler_engine::{Pads, StereoBuffer};
+use s4mpler_project::{Bank, PadId, PadSettings, Project, TriggerMode, VoiceMode};
+use s4mpler_ui::{KeyCap, Pad, PadPosition, PadSize, PadState, active_kit, tokens};
+
+use crate::audio::PadCommand;
+use crate::engine_pad;
+
+/// The Pad keys in Pad order, matched by physical position, with the US QWERTY label
+/// their KeyCaps show.
+const PAD_KEYS: [(Key, &str); 16] = [
+    (Key::Num1, "1"),
+    (Key::Num2, "2"),
+    (Key::Num3, "3"),
+    (Key::Num4, "4"),
+    (Key::Q, "Q"),
+    (Key::W, "W"),
+    (Key::E, "E"),
+    (Key::R, "R"),
+    (Key::A, "A"),
+    (Key::S, "S"),
+    (Key::D, "D"),
+    (Key::F, "F"),
+    (Key::Z, "Z"),
+    (Key::X, "X"),
+    (Key::C, "C"),
+    (Key::V, "V"),
+];
+
+/// Pads per row of the grid.
+const GRID_COLUMNS: usize = 4;
+
+/// Columns of a Pad's waveform: more than a large Pad is wide in points.
+const WAVEFORM_COLUMNS: usize = 256;
+
+/// What a Pad shows of its Chop.
+#[derive(Clone, Default)]
+struct ChopView {
+    /// Length and active modes; `None` when the Pad has no Chop.
+    summary: Option<String>,
+    waveform: Arc<[[f32; 2]]>,
+}
+
+/// The Pad area's state: what each Pad's Chop looks like, the shown Bank, the selected
+/// Pad and which Pads the keys and the pointer hold.
+pub(crate) struct PadArea {
+    chops: BTreeMap<PadId, ChopView>,
+    bank: Bank,
+    selected: PadId,
+    /// The Pad each Pad key started, released on key-up even after a Bank switch.
+    held_keys: [Option<PadId>; 16],
+    /// The Pad the pointer pressed, released when the pointer button goes up.
+    held_click: Option<PadId>,
+}
+
+impl PadArea {
+    /// The Pad area of `project`, whose Pads play `pads`, showing Bank A with Pad A1
+    /// selected.
+    pub(crate) fn new(project: &Project, pads: &Pads) -> Self {
+        let chops = PadId::all()
+            .map(|id| {
+                let view = pads[engine_pad(id)]
+                    .chop
+                    .as_ref()
+                    .map(|chop| ChopView {
+                        summary: Some(summary(chop, &project.pad(id).settings)),
+                        waveform: waveform(chop),
+                    })
+                    .unwrap_or_default();
+                (id, view)
+            })
+            .collect();
+        Self {
+            chops,
+            bank: Bank::A,
+            selected: pad_of(Bank::A, 0),
+            held_keys: [None; 16],
+            held_click: None,
+        }
+    }
+
+    /// Applies this frame's key events in order: ← and → switch Bank without wrapping;
+    /// a Pad key plays its Pad of the shown Bank, stops it with ⇧, and releases the Pad
+    /// it started when it goes up. Returns what the engine has to do.
+    pub(crate) fn handle_keys(&mut self, input: &egui::InputState) -> Vec<PadCommand> {
+        let mut commands = Vec::new();
+        for event in &input.events {
+            let egui::Event::Key {
+                key,
+                physical_key,
+                pressed,
+                repeat: false,
+                modifiers,
+            } = event
+            else {
+                continue;
+            };
+            let key = physical_key.unwrap_or(*key);
+            match key {
+                Key::ArrowLeft if *pressed => self.bank = step_bank(self.bank, -1),
+                Key::ArrowRight if *pressed => self.bank = step_bank(self.bank, 1),
+                _ => {}
+            }
+            let Some(index) = PAD_KEYS.iter().position(|(pad_key, _)| *pad_key == key) else {
+                continue;
+            };
+            let pad = pad_of(self.bank, index);
+            match (*pressed, modifiers.shift) {
+                (true, true) => commands.push(PadCommand::Stop(engine_pad(pad))),
+                (true, false) => {
+                    commands.push(PadCommand::Press(engine_pad(pad)));
+                    self.held_keys[index] = Some(pad);
+                }
+                (false, _) => {
+                    if let Some(held) = self.held_keys[index].take() {
+                        commands.push(PadCommand::Release(engine_pad(held)));
+                    }
+                }
+            }
+        }
+        commands
+    }
+
+    /// Draws the Bank, the 4 × 4 grid of the shown Bank's Pads and the key legend. A Pad
+    /// pressed with the pointer is selected and plays until the button goes up. Returns
+    /// what the engine has to do.
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui) -> Vec<PadCommand> {
+        let kit = active_kit(ui.ctx());
+        let tokens = tokens();
+        let mut commands = Vec::new();
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = tokens.space.s2;
+            ui.label(tokens.text.label.job("BANK", kit.colors.text_4));
+            ui.label(tokens.text.value.job(bank_name(self.bank), kit.colors.text));
+            ui.add(KeyCap::new("←"));
+            ui.add(KeyCap::new("→"));
+        });
+        ui.add_space(tokens.space.s2);
+
+        let gap = tokens.space.s2;
+        let width = (ui.available_width() - gap * (GRID_COLUMNS - 1) as f32) / GRID_COLUMNS as f32;
+        let height = Pad::height(PadSize::Large);
+        let origin = ui.cursor().min;
+        let pointer_pressed = ui.input(|input| input.pointer.primary_pressed());
+        let selected_before = self.selected;
+        for (index, (_, key)) in PAD_KEYS.iter().enumerate() {
+            let id = pad_of(self.bank, index);
+            let chop = &self.chops[&id];
+            let state = PadState {
+                chop: chop.summary.clone(),
+                waveform: Arc::clone(&chop.waveform),
+                selected: id == self.selected,
+                ..PadState::empty(&pad_name(id), key, position(index))
+            };
+            let (row, column) = (index / GRID_COLUMNS, index % GRID_COLUMNS);
+            let rect = Rect::from_min_size(
+                origin + vec2(column as f32 * (width + gap), row as f32 * (height + gap)),
+                vec2(width, height),
+            );
+            let response = ui.put(rect, Pad::new(&state).size(PadSize::Large));
+            if pointer_pressed && response.contains_pointer() {
+                self.selected = id;
+                commands.push(PadCommand::Press(engine_pad(id)));
+                self.held_click = Some(id);
+            } else if response.clicked() && self.held_click.is_none() {
+                // A click without a pointer press, from the accessibility tree.
+                self.selected = id;
+                commands.push(PadCommand::Press(engine_pad(id)));
+                commands.push(PadCommand::Release(engine_pad(id)));
+            }
+        }
+        if self.selected != selected_before {
+            // The Pads above were drawn with the old selection.
+            ui.ctx().request_repaint();
+        }
+        if ui.input(|input| input.pointer.primary_released())
+            && let Some(held) = self.held_click.take()
+        {
+            commands.push(PadCommand::Release(engine_pad(held)));
+        }
+        ui.add_space(tokens.space.s3);
+
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = tokens.space.s2;
+            ui.add(KeyCap::new("1–V"));
+            ui.label(tokens.text.label.job("PLAY", kit.colors.text_4));
+            ui.add_space(tokens.space.s4);
+            ui.add(KeyCap::new("⇧ + key"));
+            ui.label(tokens.text.label.job("STOP PAD", kit.colors.text_4));
+        });
+        commands
+    }
+}
+
+/// Pad `index` (0 to 15) of `bank`.
+fn pad_of(bank: Bank, index: usize) -> PadId {
+    let number = u8::try_from(index + 1).expect("a Pad index is 0 to 15");
+    PadId::new(bank, number).expect("a Pad index is 0 to 15")
+}
+
+/// The Pad position of Pad `index` (0 to 15), which picks its colour in every Bank.
+fn position(index: usize) -> PadPosition {
+    let number = u8::try_from(index + 1).expect("a Pad index is 0 to 15");
+    PadPosition::new(number).expect("a Pad index is 0 to 15")
+}
+
+/// The Bank `step` Banks after `bank`, held at A and D.
+fn step_bank(bank: Bank, step: isize) -> Bank {
+    let index = Bank::ALL.iter().position(|b| *b == bank).unwrap_or(0);
+    let last = Bank::ALL.len() - 1;
+    Bank::ALL[index.saturating_add_signed(step).min(last)]
+}
+
+fn bank_name(bank: Bank) -> &'static str {
+    match bank {
+        Bank::A => "A",
+        Bank::B => "B",
+        Bank::C => "C",
+        Bank::D => "D",
+    }
+}
+
+/// The Pad's name, `A1` … `D16`.
+fn pad_name(id: PadId) -> String {
+    format!("{}{}", bank_name(id.bank()), id.number())
+}
+
+/// The Chop's length and the modes that differ from the defaults, as a Pad shows them:
+/// `3.56 s Gate · Loop`, `420 ms Rev · Choke 1`.
+fn summary(chop: &StereoBuffer, settings: &PadSettings) -> String {
+    let seconds = chop.frames().len() as f64 / f64::from(chop.sample_rate().hz());
+    let mut text = if seconds < 1.0 {
+        format!("{:.0} ms", seconds * 1000.0)
+    } else {
+        format!("{seconds:.2} s")
+    };
+    let choke = settings.choke_group.get();
+    let modes: Vec<String> = [
+        (settings.trigger_mode == TriggerMode::Gate).then(|| "Gate".to_owned()),
+        (settings.voice_mode == VoiceMode::Poly).then(|| "Poly".to_owned()),
+        settings.looping.then(|| "Loop".to_owned()),
+        settings.reverse.then(|| "Rev".to_owned()),
+        (choke > 0).then(|| format!("Choke {choke}")),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if !modes.is_empty() {
+        text.push(' ');
+        text.push_str(&modes.join(" · "));
+    }
+    text
+}
+
+/// The lowest and highest sample of each of up to [`WAVEFORM_COLUMNS`] equal stretches
+/// of `chop`, both channels together.
+fn waveform(chop: &StereoBuffer) -> Arc<[[f32; 2]]> {
+    let frames = chop.frames();
+    let columns = WAVEFORM_COLUMNS.min(frames.len());
+    (0..columns)
+        .map(|column| {
+            let stretch =
+                &frames[column * frames.len() / columns..(column + 1) * frames.len() / columns];
+            stretch
+                .iter()
+                .fold([f32::MAX, f32::MIN], |[low, high], &[left, right]| {
+                    [low.min(left).min(right), high.max(left).max(right)]
+                })
+        })
+        .collect()
+}

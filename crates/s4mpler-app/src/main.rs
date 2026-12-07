@@ -2,7 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use s4mpler_app::{APP_NAME, App, install_menu_bar};
+use s4mpler_app::{APP_NAME, App, WINDOW_SIZE, install_menu_bar};
 
 fn main() -> eframe::Result {
     // Until Projects can be saved (#40), each run keeps its Project in a new folder
@@ -13,9 +13,13 @@ fn main() -> eframe::Result {
     let project_folder = std::env::temp_dir()
         .join(APP_NAME)
         .join(format!("Untitled {started}.s4mpler"));
+    let options = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default().with_inner_size(WINDOW_SIZE),
+        ..eframe::NativeOptions::default()
+    };
     eframe::run_native(
         APP_NAME,
-        eframe::NativeOptions::default(),
+        options,
         Box::new(|cc| {
             // The menu bar must live as long as the app, so it is leaked on purpose.
             std::mem::forget(install_menu_bar()?);

@@ -22,6 +22,10 @@ pub fn tokens() -> &'static Tokens {
 
 /// Height of the bar in the Pad colour on a Pad (`design/components/Pad.md`).
 pub const PAD_BAR_HEIGHT: f32 = 3.0;
+/// Height of the large Pad of the Play View (`design/components/Pad.md`).
+pub const PAD_H_LARGE: f32 = 118.0;
+/// Height of the waveform well on a large Pad (`design/components/Pad.md`).
+pub const PAD_WAVEFORM_HEIGHT: f32 = 40.0;
 /// Dash of a Pad's dashed drop-target border (`design/components/Pad.md`).
 pub const PAD_DROP_DASH: f32 = 4.0;
 /// Gap of a Pad's dashed drop-target border.
