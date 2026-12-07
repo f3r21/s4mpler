@@ -79,6 +79,14 @@ impl App {
         self.project.project()
     }
 
+    /// Whether the Source `id` is ready to play: its copy at the output device's rate is
+    /// built.
+    pub fn is_playable(&self, id: SourceId) -> bool {
+        self.loaded
+            .get(&id)
+            .is_some_and(|loaded| loaded.playback.sample_rate() == self.audio.sample_rate())
+    }
+
     /// Imports each file of `paths` as a Source, in order, and shows the last one
     /// imported. Each refused file leaves a message; the Project keeps the others.
     fn import(&mut self, paths: &[PathBuf]) {

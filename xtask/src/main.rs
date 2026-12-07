@@ -47,6 +47,16 @@ const CI_STEPS: &[&[&str]] = &[
         "warnings",
     ],
     &["test", "--workspace", "--locked"],
+    // The benchmarks are the ignored tests; they need optimised code.
+    &[
+        "test",
+        "--workspace",
+        "--locked",
+        "--profile",
+        "benchmark",
+        "--",
+        "--ignored",
+    ],
     &["deny", "--locked", "check"],
 ];
 

@@ -43,6 +43,7 @@ pub fn import(path: &Path, project: &Project, project_folder: &Path) -> Result<I
             DecodeError::TooManyChannels(count) => {
                 format!("it has {count} channels; s4mpler takes mono or stereo")
             }
+            DecodeError::DrmProtected => "it is DRM-protected".to_owned(),
             DecodeError::Undecodable(reason) => {
                 tracing::info!("{name} can't be decoded: {reason}");
                 "it is not audio s4mpler can decode".to_owned()
