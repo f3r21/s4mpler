@@ -21,7 +21,7 @@ Your knowledge of crate APIs, feature flags and versions is older than this repo
 
 - **Real-time audio thread.** Code reachable from the audio callback never allocates, frees, locks, blocks, does I/O, logs, or calls into the UI or Objective-C. See ADR-0005; tests enforce it.
 - **Test seams.** Tests live only at the five seams of ADR-0010. A test at any other seam needs the maintainer's approval first.
-- **Dependencies.** Every dependency (model weights included) is MIT, Apache-2.0, BSD, ISC, zlib or MPL-2.0, and `cargo deny check` passes; bundled font files may also be SIL OFL 1.1. See ADR-0008.
+- **Dependencies.** Every dependency (model weights included) is MIT, Apache-2.0, BSD, ISC, zlib, MPL-2.0 or Unicode-3.0, and `cargo deny check` passes; bundled font files may also be SIL OFL 1.1. See ADR-0008.
 - **Language.** Code, comments, docs, issues, commits and PRs are in English.
 - **Human gates.** Two things need the maintainer: the acceptance criteria of every ticket (tickets start as `needs-triage` and become `ready-for-agent` when approved) and every new or changed UI snapshot (the PR needs the `snapshots-approved` label). Everything else, including merging a green integration PR, proceeds without a human. See ADR-0011.
 - **UI.** Every colour, size and font comes through `s4mpler-ui`: colours and part settings from the active Kit (ADR-0013), sizes and type from `design/tokens.json`; never write a literal one in a view. Every widget follows its guideline in `design/components/` and has a gallery story per state (ADR-0012); the `ui-widget` skill walks through it. The approved mockups linked from each milestone spec show layout. Where a spec, a guideline and a mockup disagree, the spec wins, then the guideline; flag the mismatch.

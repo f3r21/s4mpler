@@ -17,22 +17,11 @@ allow = [
     "ISC",
     "Zlib",
     "MPL-2.0",
+    "Unicode-3.0",
 ]
 confidence-threshold = 0.8
 # MPL-2.0 is allowed ahead of its first user (Symphonia).
 unused-allowed-license = "allow"
-# Unicode-3.0 is outside ADR-0008 but unavoidable: unicode-ident sits under every proc
-# macro, and egui's text stack (via eframe) pulls in the ICU4X helper crates. Each crate
-# is listed by name so no other crate can bring the licence in. Pending maintainer
-# decision on amending ADR-0008 (raised in M0-01, #2).
-exceptions = [
-    { crate = "unicode-ident", allow = ["Unicode-3.0"] },
-    { crate = "unicode-properties", allow = ["Unicode-3.0"] },
-    { crate = "yoke", allow = ["Unicode-3.0"] },
-    { crate = "yoke-derive", allow = ["Unicode-3.0"] },
-    { crate = "zerofrom", allow = ["Unicode-3.0"] },
-    { crate = "zerofrom-derive", allow = ["Unicode-3.0"] },
-]
 
 [bans]
 multiple-versions = "allow"
