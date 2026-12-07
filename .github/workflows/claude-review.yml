@@ -37,7 +37,17 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Simulate the API's credit error
+        id: simulate
+        run: |
+          cat > "$RUNNER_TEMP/simulated-execution.json" <<'EOF'
+          [{"type":"assistant","error":"billing_error","message":{"content":[{"type":"text","text":"Credit balance is too low"}]}},
+           {"type":"result","subtype":"success","is_error":true,"result":"Credit balance is too low"}]
+          EOF
+          echo "execution_file=$RUNNER_TEMP/simulated-execution.json" >> "$GITHUB_OUTPUT"
+
       - name: Review with the code-review skill
+        if: false
         id: review
         # The verdict step below decides the check, including when the API refuses.
         continue-on-error: true
@@ -79,7 +89,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           STRUCTURED_OUTPUT: ${{ steps.review.outputs.structured_output }}
-          EXECUTION_FILE: ${{ steps.review.outputs.execution_file }}
+          EXECUTION_FILE: ${{ steps.simulate.outputs.execution_file }}
         run: |
           status=0
           scripts/claude-review-verdict.sh "$RUNNER_TEMP/claude-review.md" || status=$?
