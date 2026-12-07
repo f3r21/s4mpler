@@ -2,6 +2,7 @@
 //! views, and what their input does.
 
 use eframe::egui;
+use s4mpler_project::{PadId, SourceId};
 use s4mpler_ui::PadSize;
 
 use crate::chop_view::{self, ChopViewState, ShownSource, SourceWaveform};
@@ -14,8 +15,23 @@ impl eframe::App for App {
         self.audio.log_errors();
         self.audio.drop_released();
         self.convert_sources_to(self.audio.sample_rate());
-        for loaded in self.loaded.values_mut() {
-            loaded.collect_peaks();
+        let ready: Vec<SourceId> = self
+            .loaded
+            .iter_mut()
+            .filter_map(|(&id, loaded)| loaded.collect_peaks().then_some(id))
+            .collect();
+        if !ready.is_empty() {
+            // The Pads of their Chops can draw their waveforms now.
+            let project = self.project.project();
+            let pads: Vec<PadId> = PadId::all()
+                .filter(|&pad| {
+                    project
+                        .pad(pad)
+                        .chop
+                        .is_some_and(|chop| ready.contains(&chop.source))
+                })
+                .collect();
+            self.show_pad_chops(|pad| pads.contains(&pad));
         }
         // A text field takes every key, its own undo included; a focused control takes
         // the arrows.

@@ -25,14 +25,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eframe::egui;
-use s4mpler_engine::{Pads, StereoBuffer};
+use s4mpler_engine::{SampleRate, StereoBuffer};
 use s4mpler_media::{PeakPyramid, PendingPeaks};
-use s4mpler_project::{
-    Bank, Chop, OpenProject, PadId, PadSettings, Project, SourceFrames, SourceId,
-};
+use s4mpler_project::{Chop, OpenProject, PadId, PadSettings, Project, SourceFrames, SourceId};
 
 use audio::{AudioOutput, OutputChoices};
-use engine_mapping::{chops_of, engine_pad, engine_pads};
+use engine_mapping::{chops_of, engine_pads_at, settings_of};
 use menu::MenuCommands;
 pub use menu::install_menu_bar;
 use pad_area::PadArea;
@@ -94,11 +92,21 @@ impl LoadedSource {
         }
     }
 
-    /// Takes the peaks if they were built since the last call.
-    fn collect_peaks(&mut self) {
-        if let Some(peaks) = self.pending.as_ref().and_then(PendingPeaks::try_take) {
-            self.peaks = Some(peaks);
-            self.pending = None;
+    /// Takes the peaks if they were built since the last call; returns whether they were.
+    fn collect_peaks(&mut self) -> bool {
+        let Some(peaks) = self.pending.as_ref().and_then(PendingPeaks::try_take) else {
+            return false;
+        };
+        self.peaks = Some(peaks);
+        self.pending = None;
+        true
+    }
+
+    /// Rebuilds the copy at the engine rate if it is not at `rate`, after the device rate
+    /// changed.
+    fn convert_to(&mut self, rate: SampleRate) {
+        if self.playback.sample_rate() != rate {
+            self.playback = Arc::new(self.audio.playback_copy(rate));
         }
     }
 }
@@ -126,9 +134,6 @@ type FramedOn = (SourceId, Option<PadId>);
 /// The running app.
 pub struct App {
     host: cpal::Host,
-    /// The engine Pads at their Sources' own rates; each audio restart converts them to
-    /// the device's.
-    pads: Pads,
     settings: Settings,
     settings_path: Option<PathBuf>,
     /// What the Settings window offers, while it is open.
@@ -163,6 +168,8 @@ pub struct App {
     range: Option<[SourceFrames; 2]>,
     /// The Chop each Pad's audio in the engine was cut for; a Pad without one is absent.
     engine_chops: BTreeMap<PadId, Chop>,
+    /// The Pad Settings the engine plays for each Pad.
+    engine_settings: BTreeMap<PadId, PadSettings>,
     /// The frames the Zoom shows, and what it was framed on: the shown Source and the
     /// selected Pad if it holds a Chop of it. Another of either frames it anew.
     zoom: Option<(FramedOn, [u64; 2])>,
@@ -193,10 +200,9 @@ pub struct App {
 }
 
 impl App {
-    /// Opens an empty Project kept in `project_folder`, with the test sound on Pad A1
-    /// until Chops can be made (M1), and starts playing on `host` with the settings
-    /// stored at `settings_path` (with no path, the defaults, and changes are not
-    /// stored). `pick_sources` opens the file dialog of ⌘I and File > Import….
+    /// Opens an empty Project kept in `project_folder`, and starts audio on `host` with
+    /// the settings stored at `settings_path` (with no path, the defaults, and changes
+    /// are not stored). `pick_sources` opens the file dialog of ⌘I and File > Import….
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         host: cpal::Host,
@@ -204,16 +210,12 @@ impl App {
         project_folder: PathBuf,
         pick_sources: PickSources,
     ) -> anyhow::Result<Self> {
-        let project = Project::new();
-        let mut pads = engine_pads(&project, &SourceAudio::new());
-        let a1 = PadId::new(Bank::A, 1).expect("1 is a Pad number");
-        pads[engine_pad(a1)].chop = Some(s4mpler_engine::test_sound());
         Self::open(
             cc,
             host,
             settings_path,
-            project,
-            pads,
+            Project::new(),
+            Vec::new(),
             project_folder,
             pick_sources,
         )
@@ -232,25 +234,23 @@ impl App {
         project_folder: PathBuf,
         pick_sources: PickSources,
     ) -> anyhow::Result<Self> {
-        let pads = engine_pads(&project, sources);
+        let decoded = project
+            .sources()
+            .iter()
+            .filter_map(|source| {
+                let audio = sources.get(&source.id)?;
+                Some((source.id, s4mpler_media::SourceAudio::from_stereo(audio)))
+            })
+            .collect();
         let mut app = Self::open(
             cc,
             host,
             settings_path,
             project,
-            pads,
+            decoded,
             project_folder,
             pick_sources,
         )?;
-        let rate = app.audio.sample_rate();
-        for source in app.project.project().sources() {
-            if let Some(audio) = sources.get(&source.id) {
-                let audio = s4mpler_media::SourceAudio::from_stereo(audio);
-                let playback = audio.playback_copy(rate);
-                app.loaded
-                    .insert(source.id, LoadedSource::new(audio, playback, &cc.egui_ctx));
-            }
-        }
         app.shown_source = app
             .project
             .project()
@@ -260,45 +260,53 @@ impl App {
         Ok(app)
     }
 
+    /// Opens `project` with the decoded audio of its Sources, `sources`, and starts its
+    /// Pads playing on `host`.
     fn open(
         cc: &eframe::CreationContext<'_>,
         host: cpal::Host,
         settings_path: Option<PathBuf>,
         project: Project,
-        pads: Pads,
+        sources: Vec<(SourceId, s4mpler_media::SourceAudio)>,
         project_folder: PathBuf,
         pick_sources: PickSources,
     ) -> anyhow::Result<Self> {
         s4mpler_ui::install(&cc.egui_ctx);
-        let pad_area = PadArea::new(&pads);
         let settings = settings_path
             .as_deref()
             .map(Settings::load)
             .unwrap_or_default();
-        let audio = AudioOutput::open(&host, &pads, &settings)?;
-        Ok(Self {
+        let mut loaded = BTreeMap::new();
+        let audio = AudioOutput::open(&host, &settings, |rate| {
+            for (id, audio) in sources {
+                let playback = audio.playback_copy(rate);
+                loaded.insert(id, LoadedSource::new(audio, playback, &cc.egui_ctx));
+            }
+            engine_pads_at(&project, &mut loaded, rate)
+        })?;
+        let mut app = Self {
             range: None,
             engine_chops: chops_of(&project),
+            engine_settings: settings_of(&project),
             zoom: None,
             snap: true,
             dragged_chop: None,
             tap: None,
             chop_message: None,
             host,
-            pads,
             settings,
             settings_path,
             settings_window: None,
             settings_error: None,
             audio,
-            pad_area,
+            pad_area: PadArea::new(),
             last_written: project.clone(),
             project: OpenProject::new(project),
             draft: None,
             project_folder,
             project_located: false,
             recovery_due: None,
-            loaded: BTreeMap::new(),
+            loaded,
             missing: BTreeMap::new(),
             shown_source: None,
             view: View::Play,
@@ -311,7 +319,9 @@ impl App {
             pick_sources,
             dialogs: ProjectDialogs::default(),
             menu_commands: MenuCommands::new(&cc.egui_ctx),
-        })
+        };
+        app.show_pad_chops(|_| true);
+        Ok(app)
     }
 
     /// Answers File > New, Open…, Save and Save As… with `dialogs`; without them, the

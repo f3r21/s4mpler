@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use eframe::egui::{self, Key, Rect, vec2};
-use s4mpler_engine::{Pads, StereoBuffer};
-use s4mpler_project::{Bank, PadId, PadSettings, Project, TriggerMode, VoiceMode};
+use s4mpler_media::{PeakPyramid, SourceAudio};
+use s4mpler_project::{Bank, Chop, PadId, PadSettings, Project, TriggerMode, VoiceMode};
 use s4mpler_ui::{KeyCap, Pad, PadDrop, PadPosition, PadSize, PadState, active_kit, tokens};
 
 use crate::audio::PadCommand;
@@ -40,19 +40,32 @@ const GRID_COLUMNS: usize = 4;
 const WAVEFORM_COLUMNS: usize = 256;
 
 /// What a Pad shows of its Chop.
+pub(crate) struct ChopLook {
+    /// The Chop's length in seconds.
+    pub seconds: f64,
+    /// The lowest and highest sample of each column of the Chop; none until its
+    /// Source's peaks are built.
+    pub waveform: Arc<[[f32; 2]]>,
+    /// The Chop's Source is missing, so the Chop can't play.
+    pub source_missing: bool,
+}
+
+/// What a Pad shows of its Chop, as text.
 #[derive(Clone, Default)]
 struct ChopView {
     /// The Chop's length, `250 ms` or `3.17 s`; `None` when the Pad has no Chop.
     length: Option<String>,
     waveform: Arc<[[f32; 2]]>,
+    source_missing: bool,
 }
 
 impl ChopView {
     /// What a Pad shows of `chop`, or of no Chop.
-    fn of(chop: Option<&StereoBuffer>) -> Self {
+    fn of(chop: Option<ChopLook>) -> Self {
         chop.map(|chop| Self {
-            length: Some(length(chop)),
-            waveform: waveform(chop),
+            length: Some(format_length(chop.seconds)),
+            waveform: chop.waveform,
+            source_missing: chop.source_missing,
         })
         .unwrap_or_default()
     }
@@ -80,12 +93,10 @@ pub(crate) struct PadArea {
 }
 
 impl PadArea {
-    /// The Pad area of `project`, whose Pads play `pads`, showing Bank A with Pad A1
-    /// selected.
-    pub(crate) fn new(pads: &Pads) -> Self {
-        let chops = PadId::all()
-            .map(|id| (id, ChopView::of(pads[engine_pad(id)].chop.as_ref())))
-            .collect();
+    /// The Pad area with every Pad empty, showing Bank A with Pad A1 selected; give the
+    /// Pads their Chops with [`PadArea::set_chop`].
+    pub(crate) fn new() -> Self {
+        let chops = PadId::all().map(|id| (id, ChopView::default())).collect();
         Self {
             chops,
             bank: Bank::A,
@@ -97,7 +108,7 @@ impl PadArea {
 
     /// Shows `chop` as the Chop of `pad`, after the Pad's Chop changed; `None` shows the
     /// Pad empty.
-    pub(crate) fn set_chop(&mut self, pad: PadId, chop: Option<&StereoBuffer>) {
+    pub(crate) fn set_chop(&mut self, pad: PadId, chop: Option<ChopLook>) {
         self.chops.insert(pad, ChopView::of(chop));
     }
 
@@ -259,6 +270,7 @@ impl PadArea {
                     .as_deref()
                     .map(|length| summary(length, &project.pad(id).settings)),
                 waveform: Arc::clone(&chop.waveform),
+                source_missing: chop.source_missing,
                 selected: id == self.selected,
                 drop,
                 ..PadState::empty(&pad_name(id), key, position(index))
@@ -362,11 +374,6 @@ pub(crate) fn pad_position(id: PadId) -> PadPosition {
     position(usize::from(id.number() - 1))
 }
 
-/// The Chop's length as a Pad shows it: `ms` under 1 s, then `s`.
-fn length(chop: &StereoBuffer) -> String {
-    format_length(chop.frames().len() as f64 / f64::from(chop.sample_rate().hz()))
-}
-
 /// The Chop's `length` and the modes that differ from the defaults, as a Pad shows
 /// them: `3.56 s Gate · Loop`, `420 ms Rev · Choke 1`.
 fn summary(length: &str, settings: &PadSettings) -> String {
@@ -390,19 +397,12 @@ fn summary(length: &str, settings: &PadSettings) -> String {
 }
 
 /// The lowest and highest sample of each of up to [`WAVEFORM_COLUMNS`] equal stretches
-/// of `chop`, both channels together.
-fn waveform(chop: &StereoBuffer) -> Arc<[[f32; 2]]> {
-    let frames = chop.frames();
-    let columns = WAVEFORM_COLUMNS.min(frames.len());
-    (0..columns)
-        .map(|column| {
-            let stretch =
-                &frames[column * frames.len() / columns..(column + 1) * frames.len() / columns];
-            stretch
-                .iter()
-                .fold([f32::MAX, f32::MIN], |[low, high], &[left, right]| {
-                    [low.min(left).min(right), high.max(left).max(right)]
-                })
-        })
-        .collect()
+/// of `chop`, both channels together, read from `peaks`, the peak pyramid of its Source
+/// `audio` (the UI reads no raw samples but at sample zoom).
+pub(crate) fn waveform(peaks: &PeakPyramid, audio: &SourceAudio, chop: Chop) -> Arc<[[f32; 2]]> {
+    let frames = chop.end.0.saturating_sub(chop.start.0);
+    let columns = WAVEFORM_COLUMNS.min(usize::try_from(frames).unwrap_or(WAVEFORM_COLUMNS));
+    let mut waveform = vec![[0.0; 2]; columns];
+    peaks.peaks(audio, chop.start.0 as f64, chop.end.0 as f64, &mut waveform);
+    waveform.into()
 }

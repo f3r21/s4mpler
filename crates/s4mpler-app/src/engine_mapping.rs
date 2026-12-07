@@ -3,15 +3,22 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use s4mpler_engine::{Pads, StereoBuffer};
-use s4mpler_project::{Bank, Chop, PadId, PadSettings, Project};
+use s4mpler_engine::{Pads, SampleRate, StereoBuffer};
+use s4mpler_project::{Bank, Chop, PadId, PadSettings, Project, SourceId};
 
-use crate::SourceAudio;
+use crate::LoadedSource;
 
 /// The Chop of each Pad of `project` that holds one.
 pub(crate) fn chops_of(project: &Project) -> BTreeMap<PadId, Chop> {
     PadId::all()
         .filter_map(|pad| Some((pad, project.pad(pad).chop?)))
+        .collect()
+}
+
+/// The Pad Settings of each Pad of `project`.
+pub(crate) fn settings_of(project: &Project) -> BTreeMap<PadId, PadSettings> {
+    PadId::all()
+        .map(|pad| (pad, project.pad(pad).settings))
         .collect()
 }
 
@@ -26,27 +33,46 @@ pub(crate) fn engine_pad(id: PadId) -> s4mpler_engine::PadId {
     s4mpler_engine::PadId::new(bank, id.number()).expect("both number Pads 1 to 16")
 }
 
-/// The 64 Pads of `project` as the engine plays them, with each Chop's audio cut from
-/// `sources` at its Source's rate.
-pub(crate) fn engine_pads(project: &Project, sources: &SourceAudio) -> Pads {
+/// The 64 Pads of `project` as the engine plays them at `rate`, with each Chop's audio
+/// cut from its Source's copy at that rate, which is converted first where `loaded`
+/// holds it at another rate. Takes time and allocates: never on the audio thread.
+pub(crate) fn engine_pads_at(
+    project: &Project,
+    loaded: &mut BTreeMap<SourceId, LoadedSource>,
+    rate: SampleRate,
+) -> Pads {
+    for source in loaded.values_mut() {
+        source.convert_to(rate);
+    }
     let mut pads = Pads::new();
     for id in PadId::all() {
         let pad = project.pad(id);
         let engine = &mut pads[engine_pad(id)];
-        engine.chop = pad.chop.and_then(|chop| chop_audio(chop, sources));
+        engine.chop = pad.chop.and_then(|chop| chop_audio(chop, loaded));
         engine.settings = engine_settings(&pad.settings);
     }
     pads
 }
 
-/// The audio of `chop`, or `None` if its Source has no audio in `sources` or is shorter
-/// than the Chop.
-fn chop_audio(chop: Chop, sources: &SourceAudio) -> Option<StereoBuffer> {
-    let source = sources.get(&chop.source)?;
-    let start = usize::try_from(chop.start.0).ok()?;
-    let end = usize::try_from(chop.end.0).ok()?;
-    let frames = source.frames().get(start..end)?;
-    Some(StereoBuffer::new(source.sample_rate(), frames.to_vec()))
+/// The audio of `chop` at the engine rate, cut from its Source's copy at that rate
+/// (the converted copy of the spec, made by rubato); `None` if `loaded` has no audio of
+/// its Source.
+pub(crate) fn chop_audio(
+    chop: Chop,
+    loaded: &BTreeMap<SourceId, LoadedSource>,
+) -> Option<StereoBuffer> {
+    let source = loaded.get(&chop.source)?;
+    let playback = &source.playback;
+    // A Source frame's place in the copy, to the nearest frame.
+    let (from, to) = (
+        u64::from(source.audio.sample_rate()),
+        u64::from(playback.sample_rate().hz()),
+    );
+    let at = |frame: u64| usize::try_from((frame * to + from / 2) / from.max(1)).ok();
+    let length = playback.frames().len();
+    let (start, end) = (at(chop.start.0)?.min(length), at(chop.end.0)?.min(length));
+    let frames = playback.frames().get(start..end)?;
+    Some(StereoBuffer::new(playback.sample_rate(), frames.to_vec()))
 }
 
 /// The Pad Settings as the engine plays them.

@@ -12,8 +12,7 @@ use s4mpler_engine::{
 
 use crate::settings::{BufferSize, Settings};
 
-/// The rate the app prefers when the user hasn't chosen one; the test sound is at this
-/// rate.
+/// The rate the app prefers when the user hasn't chosen one.
 const PREFERRED_SAMPLE_RATE: SampleRate = SampleRate::from_hz(48_000);
 /// The sample rates the Settings window offers, when the device supports them.
 const OFFERED_SAMPLE_RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
@@ -177,10 +176,15 @@ pub struct AudioOutput {
 }
 
 impl AudioOutput {
-    /// Starts the engine playing `pads` on the output device of `host` that `settings`
-    /// names, or the default one when it names none or one `host` doesn't have, at a
-    /// configuration the device supports (see [`stream_config`]).
-    pub fn open(host: &cpal::Host, pads: &Pads, settings: &Settings) -> anyhow::Result<Self> {
+    /// Starts the engine on the output device of `host` that `settings` names, or the
+    /// default one when it names none or one `host` doesn't have, at a configuration the
+    /// device supports (see [`stream_config`]), playing the Pads `pads_at` gives for the
+    /// device's rate: their Chops at that rate, built here, off the audio thread.
+    pub fn open(
+        host: &cpal::Host,
+        settings: &Settings,
+        pads_at: impl FnOnce(SampleRate) -> Pads,
+    ) -> anyhow::Result<Self> {
         let device = output_device(host, settings.output_device.as_deref())?;
         let (config, sample_format) = stream_config(&device, settings)?;
         let name = device_name(&device);
@@ -189,15 +193,8 @@ impl AudioOutput {
             config.sample_rate, config.channels, config.buffer_size
         );
         tracing::info!("opening {described}");
-        // The Chops are converted to the device's rate here, off the audio thread.
         let sample_rate = SampleRate::from_hz(config.sample_rate);
-        let mut pads = pads.clone();
-        for pad in PadId::all() {
-            if let Some(chop) = &mut pads[pad].chop {
-                *chop = chop.converted_to(sample_rate);
-            }
-        }
-        let engine = Engine::new(sample_rate, pads)?;
+        let engine = Engine::new(sample_rate, pads_at(sample_rate))?;
         let (commands, queue) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
         let (source_commands, source_queue) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
         // Each Play command releases at most one Source, so this never fills while the
@@ -274,13 +271,12 @@ impl AudioOutput {
         }
     }
 
-    /// Gives `pad` the Chop `chop`, at any rate, or takes its Chop away with `None`, from
-    /// the next buffer the engine renders; the Pad's sounding Voices end. The Chop is
-    /// converted to the engine rate here, off the audio thread, and the Chop it replaces
-    /// comes back to be dropped here too (ADR-0005).
-    pub fn set_chop(&mut self, pad: PadId, chop: Option<&StereoBuffer>) {
+    /// Gives `pad` the Chop `chop`, at the engine rate, or takes its Chop away with
+    /// `None`, from the next buffer the engine renders; the Pad's sounding Voices end.
+    /// The Chop it replaces comes back to be dropped here, off the audio thread
+    /// (ADR-0005).
+    pub fn set_chop(&mut self, pad: PadId, chop: Option<StereoBuffer>) {
         self.drop_released();
-        let chop = chop.map(|chop| chop.converted_to(self.sample_rate()));
         if self.chop_swaps.push(ChopSwap { pad, chop }).is_err() {
             tracing::warn!("engine Chop queue full; the Chop of Pad {pad} is not swapped");
         }

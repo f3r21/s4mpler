@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use eframe::egui;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use s4mpler_app::{App, ProjectDialogs};
 use s4mpler_project::{
     Attack, Bank, Cents, Channels, ChokeGroup, Chop, ContentHash, Cutoff, Edit, Filter, FilterType,
@@ -508,6 +508,18 @@ fn m1_ac_25_missing_and_changed_sources_are_marked_and_the_rest_stays_editable()
         &harness,
         "pad.wav has changed since it was imported; its Chops can't play."
     ));
+    // The Pads of their Chops show the Source missing, not empty.
+    for pad in ["Pad A2, key 2, Chop ", "Pad A3, key 3, Chop "] {
+        let label = harness
+            .get_by_label_contains(pad)
+            .accesskit_node()
+            .label()
+            .unwrap_or_default();
+        assert!(
+            label.ends_with(", Source missing"),
+            "{pad}…: shows its Source missing, as {label:?}"
+        );
+    }
 
     press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
     press(&mut harness, egui::Modifiers::COMMAND, egui::Key::S);

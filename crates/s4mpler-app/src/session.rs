@@ -5,16 +5,14 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use eframe::egui;
-use s4mpler_engine::SampleRate;
 use s4mpler_project::{Edit, OpenProject, Project, SourceFrames};
 
 use crate::audio::AudioOutput;
-use crate::engine_mapping::{chops_of, engine_pads};
+use crate::engine_mapping::{chops_of, engine_pads_at, settings_of};
 use crate::pad_area::PadArea;
 use crate::project_files::{self, untitled_project_folder};
 use crate::{
-    App, LoadedSource, RECOVERY_INTERVAL, SOURCES_MEMORY_WARNING, SourceAudio, Transport, View,
-    import,
+    App, LoadedSource, RECOVERY_INTERVAL, SOURCES_MEMORY_WARNING, Transport, View, import,
 };
 
 impl App {
@@ -27,12 +25,9 @@ impl App {
         self.import_messages.clear();
         self.project_messages.clear();
         let rate = self.audio.sample_rate();
-        let mut sources = SourceAudio::new();
         for source in project.sources() {
             match project_files::load_source(&folder, source, rate) {
                 Ok((audio, playback)) => {
-                    let own_rate = SampleRate::from_hz(audio.sample_rate());
-                    sources.insert(source.id, audio.playback_copy(own_rate));
                     self.loaded.insert(
                         source.id,
                         LoadedSource::new(audio, playback, &self.egui_ctx),
@@ -50,11 +45,13 @@ impl App {
         if let Some(warning) = self.memory_warning() {
             self.project_messages.push(warning);
         }
-        self.pads = engine_pads(&project, &sources);
         self.engine_chops = chops_of(&project);
-        self.pad_area = PadArea::new(&self.pads);
+        self.engine_settings = settings_of(&project);
         self.draft = None;
-        match AudioOutput::open(&self.host, &self.pads, &self.settings) {
+        let opened = AudioOutput::open(&self.host, &self.settings, |rate| {
+            engine_pads_at(&project, &mut self.loaded, rate)
+        });
+        match opened {
             Ok(audio) => self.audio = audio,
             Err(err) => {
                 tracing::error!("audio restart failed: {err:#}");
@@ -73,6 +70,8 @@ impl App {
         self.chop_message = None;
         self.last_written = project.clone();
         self.project = OpenProject::new(project);
+        self.pad_area = PadArea::new();
+        self.show_pad_chops(|_| true);
         self.project_folder = folder;
         self.project_located = located;
         self.recovery_due = None;

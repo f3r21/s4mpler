@@ -14,7 +14,11 @@ use std::path::{Path, PathBuf};
 
 use egui_kittest::{Harness, HarnessBuilder};
 use s4mpler_app::{App, ProjectDialogs, SourceAudio, WINDOW_SIZE};
-use s4mpler_project::Project;
+use s4mpler_engine::test_sound;
+use s4mpler_project::{
+    Bank, Channels, Chop, ContentHash, Edit, OpenProject, PadId, Project, Source, SourceFrames,
+    SourceId,
+};
 pub use simulated_device::{BUFFER_FRAMES, SimulatedDevice};
 
 #[global_allocator]
@@ -38,6 +42,64 @@ pub fn start_app_on(host: cpal::Host, settings: Option<PathBuf>) -> Harness<'sta
             Box::new(Vec::new),
         )
     })
+}
+
+/// A Project whose one Source is the M0 test sound, 250 ms at 48 kHz, with a Chop of the
+/// whole of it on Pad A1, and the Source's audio: what M0's tests press `1` to hear, now
+/// that no sound is loaded outside the Project.
+pub fn test_sound_project() -> (Project, SourceAudio) {
+    let audio = test_sound();
+    let id = SourceId(0);
+    let length = SourceFrames(audio.frames().len() as u64);
+    let mut project = OpenProject::new(Project::new());
+    project
+        .apply(Edit::AddSource(Source {
+            id,
+            file_name: "test sound.wav".to_owned(),
+            content_hash: ContentHash("test sound".to_owned()),
+            sample_rate: audio.sample_rate().hz(),
+            channels: Channels::Stereo,
+            length,
+        }))
+        .expect("the Source is new");
+    let a1 = PadId::new(Bank::A, 1).expect("1 is a Pad number");
+    project
+        .apply(Edit::CreateChop {
+            chop: Chop {
+                source: id,
+                start: SourceFrames(0),
+                end: length,
+            },
+            selected: a1,
+            bank: Bank::A,
+        })
+        .expect("Pad A1 is empty");
+    (project.project().clone(), SourceAudio::from([(id, audio)]))
+}
+
+/// The app opened with [`test_sound_project`] on `host`, with the settings stored at
+/// `settings`, or the defaults (not stored) when it is `None`.
+pub fn start_app_with_test_sound_on(
+    host: cpal::Host,
+    settings: Option<PathBuf>,
+) -> Harness<'static, App> {
+    let (project, sources) = test_sound_project();
+    start_app_with(Harness::builder(), move |cc| {
+        App::with_project(
+            cc,
+            host,
+            settings,
+            project,
+            &sources,
+            never_written_folder(),
+            Box::new(Vec::new),
+        )
+    })
+}
+
+/// [`start_app_with_test_sound_on`] on `device` with the default settings.
+pub fn start_app_with_test_sound(device: &SimulatedDevice) -> Harness<'static, App> {
+    start_app_with_test_sound_on(device.host(), None)
 }
 
 /// The app as it starts, on `device`, with wgpu set up from the start as eframe does,

@@ -1,23 +1,26 @@
 //! Edits of the open Project from the views: Pad Settings, Chops made, moved, deleted
 //! and dragged, Tap Chopping, undo and redo, and keeping the engine in step with them.
 
+use std::sync::Arc;
+
 use s4mpler_project::{Chop, Edit, PadId, PadSettings, SourceFrames, SourceId};
 use s4mpler_ui::{ChopEdge, EdgeDrag};
 
 use crate::audio::PadCommand;
 use crate::chop_view;
-use crate::engine_mapping::{engine_pad, engine_settings};
+use crate::engine_mapping::{chop_audio, engine_pad, engine_settings};
+use crate::pad_area::{self, ChopLook};
 use crate::{App, SNAP_DISTANCE, Transport};
 
 impl App {
     /// Makes the engine play `settings` on `pad` from its next buffer, without editing
     /// the Project.
     pub(crate) fn play_settings(&mut self, pad: PadId, settings: &PadSettings) {
-        let engine = engine_settings(settings);
-        let id = engine_pad(pad);
-        if self.pads[id].settings != engine {
-            self.pads[id].settings = engine;
-            self.audio.send(PadCommand::SetSettings(id, engine));
+        if self.engine_settings.get(&pad) != Some(settings) {
+            self.engine_settings.insert(pad, *settings);
+            let engine = engine_settings(settings);
+            self.audio
+                .send(PadCommand::SetSettings(engine_pad(pad), engine));
         }
     }
 
@@ -59,26 +62,46 @@ impl App {
     /// changed since the engine last got one, after an edit, an undo or a redo. A Chop
     /// whose Source has no audio stays silent.
     ///
-    /// Each changed Chop is cut from its Source here, converted and swapped into the
-    /// running engine without stopping audio (ADR-0005); `self.pads` keeps it for the
-    /// next audio restart.
+    /// Each changed Chop is cut here from its Source's copy at the engine rate and
+    /// swapped into the running engine without stopping audio (ADR-0005).
     pub(crate) fn play_project_chops(&mut self) {
+        let mut changed = Vec::new();
         for pad in PadId::all() {
             let chop = self.project.project().pad(pad).chop;
             if self.engine_chops.get(&pad).copied() == chop {
                 continue;
             }
-            let audio = chop.and_then(|chop| {
-                let loaded = self.loaded.get(&chop.source)?;
-                loaded.audio.stereo_range(chop.start.0, chop.end.0)
-            });
+            let audio = chop.and_then(|chop| chop_audio(chop, &self.loaded));
             match chop {
                 Some(chop) => self.engine_chops.insert(pad, chop),
                 None => self.engine_chops.remove(&pad),
             };
-            self.pad_area.set_chop(pad, audio.as_ref());
-            self.audio.set_chop(engine_pad(pad), audio.as_ref());
-            self.pads[engine_pad(pad)].chop = audio;
+            self.audio.set_chop(engine_pad(pad), audio);
+            changed.push(pad);
+        }
+        self.show_pad_chops(|pad| changed.contains(&pad));
+    }
+
+    /// Shows on each Pad that `shown` accepts its Chop as the Project holds it: its
+    /// length, its waveform from its Source's peaks, once they are built, and whether
+    /// its Source is missing.
+    pub(crate) fn show_pad_chops(&mut self, shown: impl Fn(PadId) -> bool) {
+        let project = self.project.project();
+        for pad in PadId::all().filter(|&pad| shown(pad)) {
+            let look = project.pad(pad).chop.and_then(|chop| {
+                let source = project.source(chop.source)?;
+                let frames = chop.end.0.saturating_sub(chop.start.0);
+                let waveform = self.loaded.get(&chop.source).and_then(|loaded| {
+                    let peaks = loaded.peaks.as_ref()?;
+                    Some(pad_area::waveform(peaks, &loaded.audio, chop))
+                });
+                Some(ChopLook {
+                    seconds: frames as f64 / f64::from(source.sample_rate.max(1)),
+                    waveform: waveform.unwrap_or_else(|| Arc::new([])),
+                    source_missing: self.missing.contains_key(&chop.source),
+                })
+            });
+            self.pad_area.set_chop(pad, look);
         }
     }
 

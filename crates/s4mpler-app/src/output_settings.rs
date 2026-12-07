@@ -4,6 +4,7 @@ use eframe::egui;
 
 use crate::App;
 use crate::audio::{AudioOutput, OutputChoices};
+use crate::engine_mapping::{engine_pads_at, settings_of};
 use crate::settings_window::{self, Change};
 
 impl App {
@@ -21,9 +22,14 @@ impl App {
             Change::SampleRate(rate) => settings.sample_rate = Some(rate.hz()),
             Change::BufferSize(size) => settings.buffer_size = size,
         }
-        match AudioOutput::open(&self.host, &self.pads, &settings) {
+        let project = self.project.project();
+        let opened = AudioOutput::open(&self.host, &settings, |rate| {
+            engine_pads_at(project, &mut self.loaded, rate)
+        });
+        match opened {
             Ok(audio) => {
                 self.audio = audio;
+                self.engine_settings = settings_of(project);
                 self.settings = settings;
                 self.settings_error = None;
                 if let Some(path) = &self.settings_path

@@ -15,9 +15,7 @@ impl App {
     /// rate changed.
     pub(crate) fn convert_sources_to(&mut self, rate: SampleRate) {
         for loaded in self.loaded.values_mut() {
-            if loaded.playback.sample_rate() != rate {
-                loaded.playback = Arc::new(loaded.audio.playback_copy(rate));
-            }
+            loaded.convert_to(rate);
         }
     }
 
