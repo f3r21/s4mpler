@@ -6,7 +6,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use anyhow::Context as _;
 use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
 use cpal::{FromSample, SampleFormat, SizedSample, SupportedStreamConfigRange};
-use s4mpler_engine::{Engine, FrameCount, PadId, PadSettings, Pads, SampleRate, StereoBuffer};
+use s4mpler_engine::{
+    Engine, FrameCount, PAD_COUNT, PadId, PadSettings, Pads, SampleRate, StereoBuffer,
+};
 
 use crate::settings::{BufferSize, Settings};
 
@@ -21,6 +23,9 @@ const UNNAMED_DEVICE: &str = "Unnamed device";
 const ENGINE_CHANNELS: u16 = 2;
 /// Commands waiting for the audio thread; a full queue drops new ones.
 const COMMAND_QUEUE_CAPACITY: usize = 64;
+/// Chop swaps waiting for the audio thread, and Chops waiting to be dropped by the UI:
+/// room for every Pad's Chop to change twice before the audio thread runs.
+const CHOP_QUEUE_CAPACITY: usize = 2 * PAD_COUNT;
 /// Stream errors waiting to be logged; a full queue drops new ones.
 const ERROR_QUEUE_CAPACITY: usize = 64;
 /// Frames the engine renders per step of the audio callback, into a buffer on the
@@ -38,6 +43,13 @@ pub enum PadCommand {
     Stop(PadId),
     /// Gives the Pad new Pad Settings, for the Voices it starts from then on.
     SetSettings(PadId, PadSettings),
+}
+
+/// A Pad's new Chop, at the engine rate, or `None` to take its Chop away: built on the UI
+/// thread and swapped in by the audio thread (ADR-0005).
+struct ChopSwap {
+    pad: PadId,
+    chop: Option<StereoBuffer>,
 }
 
 /// What the UI asks of the engine's Source player.
@@ -157,6 +169,9 @@ pub struct AudioOutput {
     source_report: Arc<AtomicU64>,
     /// Sources the engine let go of, to drop here rather than on the audio thread.
     released: rtrb::Consumer<Arc<StereoBuffer>>,
+    chop_swaps: rtrb::Producer<ChopSwap>,
+    /// Chops the engine let go of, to drop here rather than on the audio thread.
+    released_chops: rtrb::Consumer<StereoBuffer>,
     errors: rtrb::Consumer<cpal::Error>,
     _stream: cpal::Stream,
 }
@@ -189,8 +204,12 @@ impl AudioOutput {
         // UI drains it.
         let (released_in, released) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
         let source_report = Arc::new(AtomicU64::new(0));
+        let (chop_swaps, chop_swap_queue) = rtrb::RingBuffer::new(CHOP_QUEUE_CAPACITY);
+        let (released_chops_in, released_chops) = rtrb::RingBuffer::new(CHOP_QUEUE_CAPACITY);
         let renderer = Renderer {
             engine,
+            chop_swaps: chop_swap_queue,
+            released_chops: released_chops_in,
             commands: queue,
             source_commands: source_queue,
             source_commands_applied: 0,
@@ -230,6 +249,8 @@ impl AudioOutput {
             source_commands_sent: 0,
             source_report,
             released,
+            chop_swaps,
+            released_chops,
             errors,
             _stream: stream,
         })
@@ -250,6 +271,18 @@ impl AudioOutput {
     pub fn send(&mut self, command: PadCommand) {
         if self.commands.push(command).is_err() {
             tracing::warn!("engine command queue full; {command:?} dropped");
+        }
+    }
+
+    /// Gives `pad` the Chop `chop`, at any rate, or takes its Chop away with `None`, from
+    /// the next buffer the engine renders; the Pad's sounding Voices end. The Chop is
+    /// converted to the engine rate here, off the audio thread, and the Chop it replaces
+    /// comes back to be dropped here too (ADR-0005).
+    pub fn set_chop(&mut self, pad: PadId, chop: Option<&StereoBuffer>) {
+        self.drop_released();
+        let chop = chop.map(|chop| chop.converted_to(self.sample_rate()));
+        if self.chop_swaps.push(ChopSwap { pad, chop }).is_err() {
+            tracing::warn!("engine Chop queue full; the Chop of Pad {pad} is not swapped");
         }
     }
 
@@ -288,9 +321,10 @@ impl AudioOutput {
         }
     }
 
-    /// Drops the Sources the engine let go of.
-    fn drop_released(&mut self) {
+    /// Drops the Sources and Chops the engine let go of.
+    pub fn drop_released(&mut self) {
         while self.released.pop().is_ok() {}
+        while self.released_chops.pop().is_ok() {}
     }
 
     /// Logs the errors the stream reported since the last call. Call it from the UI
@@ -328,6 +362,8 @@ where
 /// device's channel count.
 struct Renderer {
     engine: Engine,
+    chop_swaps: rtrb::Consumer<ChopSwap>,
+    released_chops: rtrb::Producer<StereoBuffer>,
     commands: rtrb::Consumer<PadCommand>,
     source_commands: rtrb::Consumer<SourceCommand>,
     /// Source commands applied, wrapping at [`COMMAND_COUNT_WRAP`].
@@ -344,6 +380,16 @@ impl Renderer {
     ///
     /// Runs on the audio thread: no allocation, lock, I/O or logging (ADR-0005).
     fn render<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T]) {
+        // Before the Pad commands: a press sent after a swap plays the new Chop.
+        while let Ok(ChopSwap { pad, chop }) = self.chop_swaps.pop() {
+            if let Some(old) = self.engine.set_chop(pad, chop)
+                && let Err(rtrb::PushError::Full(old)) = self.released_chops.push(old)
+            {
+                // Leaked rather than freed here (ADR-0005); the queue holds as many as
+                // the swap queue, and the UI drains it before each swap.
+                std::mem::forget(old);
+            }
+        }
         while let Ok(command) = self.commands.pop() {
             match command {
                 PadCommand::Press(pad) => self.engine.press_pad(pad),

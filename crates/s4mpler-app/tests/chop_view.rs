@@ -1,7 +1,7 @@
-//! Seam 4 of ADR-0010: the Chop View showing a Source, on a simulated audio device.
+//! Seam 4 of ADR-0010: the Chop View showing a Source and making Chops, on a simulated
+//! audio device.
 //!
-//! Until Chops can be made in the app (#35), the tests open a Project whose Chops they
-//! generate.
+//! The tests open a Project whose Chops they generate, then make more through the view.
 
 mod support;
 
@@ -453,5 +453,297 @@ fn m1_ac_33_the_chop_view_uses_a_new_kit_from_the_next_frame() {
     assert!(
         found.is_empty(),
         "Instrument colours after the swap: {found:?}"
+    );
+}
+
+/// Drags the pointer from `from` to `to` with the primary button held, as a hand does,
+/// one move per frame.
+fn drag(harness: &mut Harness<'static, App>, from: Pos2, to: Pos2) {
+    harness.hover_at(from);
+    harness.step();
+    harness.drag_at(from);
+    harness.step();
+    for step in 1..=4 {
+        harness.hover_at(from.lerp(to, step as f32 / 4.0));
+        harness.step();
+    }
+    harness.drop_at(to);
+    harness.run();
+}
+
+/// The frames of a 6 s Source under `x` in the Overview, one point either side: the
+/// first and the last frame the point could stand for.
+fn overview_frames(inner: Rect, x: f32) -> std::ops::RangeInclusive<u64> {
+    let frame =
+        |x: f32| (f64::from((x - inner.left()) / inner.width()) * SOURCE_FRAMES as f64) as u64;
+    frame(x - 1.0)..=frame(x + 1.0)
+}
+
+/// The Chop the Project holds on `pad`.
+fn chop_on(harness: &Harness<'static, App>, pad: PadId) -> Option<Chop> {
+    harness.state().project().pad(pad).chop
+}
+
+/// Plays `key` once and returns the first buffer the device plays, then stops the Pad.
+fn play(harness: &mut Harness<'static, App>, device: &SimulatedDevice, key: Key) -> Vec<[f32; 2]> {
+    press(harness, key);
+    let played = device.render_buffer();
+    harness.key_press_modifiers(eframe::egui::Modifiers::SHIFT, key);
+    harness.run();
+    for _ in 0..2 {
+        device.render_buffer();
+    }
+    played
+}
+
+/// Whether `played` is the Source from frame `start` on, as the ramp tells.
+fn plays_from(played: &[[f32; 2]], start: u64) -> bool {
+    played.iter().enumerate().all(|(offset, frame)| {
+        let expected = ramp(start + offset as u64);
+        (frame[0] - expected[0]).abs() <= 1e-6 && (frame[1] - expected[1]).abs() <= 1e-6
+    })
+}
+
+#[test]
+fn m1_ac_07_a_range_dragged_in_the_overview_becomes_a_chop_with_return() {
+    let device = SimulatedDevice::new();
+    let mut harness = chop_view(&device);
+    let inner = overview_inner(&harness);
+    let x = |seconds: f32| inner.left() + inner.width() * seconds / 6.0;
+    let y = inner.center().y;
+
+    drag(&mut harness, Pos2::new(x(2.0), y), Pos2::new(x(2.5), y));
+    press(&mut harness, Key::Enter);
+
+    // A1 is selected and holds a Chop, so the next empty Pad of Bank A takes it: A4.
+    let chop = chop_on(&harness, pad(Bank::A, 4)).expect("A4 holds the new Chop");
+    assert_eq!(chop.source, SourceId(0), "the Chop is of the shown Source");
+    assert!(
+        overview_frames(inner, x(2.0)).contains(&chop.start.0)
+            && overview_frames(inner, x(2.5)).contains(&chop.end.0),
+        "the Chop spans the dragged 2–2.5 s: {chop:?}"
+    );
+    let played = play(&mut harness, &device, Key::Num4);
+    assert!(
+        plays_from(&played, chop.start.0),
+        "key 4 plays the new Chop from its start: {:?}",
+        &played[..2]
+    );
+}
+
+fn make_chop_enabled(harness: &Harness<'static, App>) -> bool {
+    !harness
+        .get_by_role_and_label(Role::Button, "MAKE CHOP, Return")
+        .accesskit_node()
+        .is_disabled()
+}
+
+#[test]
+fn m1_ac_07_a_range_dragged_in_the_zoom_becomes_a_chop_with_the_make_chop_button() {
+    let device = SimulatedDevice::new();
+    let mut harness = chop_view(&device);
+    harness.get_by_label("Chop A5, 1.00 s").click();
+    harness.run();
+    assert!(
+        !make_chop_enabled(&harness),
+        "Make Chop is disabled while nothing is selected"
+    );
+    // A5 lasts 3–4 s, so the Zoom shows 2–5 s.
+    let zoom = rect_of(&harness, "Zoom");
+    let x = |seconds: f32| zoom.left() + zoom.width() * (seconds - 2.0) / 3.0;
+    let y = zoom.center().y;
+
+    drag(&mut harness, Pos2::new(x(4.25), y), Pos2::new(x(4.75), y));
+    assert!(
+        make_chop_enabled(&harness),
+        "a selected range enables Make Chop"
+    );
+    harness.get_by_label("MAKE CHOP, Return").click();
+    harness.run();
+
+    // A5 is selected and holds a Chop, so the next empty Pad after it takes it: A6.
+    let chop = chop_on(&harness, pad(Bank::A, 6)).expect("A6 holds the new Chop");
+    let frames = |seconds: f32| (f64::from(seconds) * RATE as f64) as u64;
+    // One point of the Zoom spans 3 s over its width.
+    let point = (3 * RATE) as f32 / zoom.width();
+    assert!(
+        (chop.start.0 as f32 - frames(4.25) as f32).abs() <= point
+            && (chop.end.0 as f32 - frames(4.75) as f32).abs() <= point,
+        "the Chop spans the dragged 4.25–4.75 s: {chop:?}"
+    );
+    assert!(
+        !make_chop_enabled(&harness),
+        "the range is used up once it is a Chop"
+    );
+    let played = play(&mut harness, &device, Key::W);
+    assert!(
+        plays_from(&played, chop.start.0),
+        "key W plays the new Chop"
+    );
+}
+
+#[test]
+fn m1_ac_07_return_without_a_selected_range_makes_no_chop() {
+    let device = SimulatedDevice::new();
+    let mut harness = chop_view(&device);
+    let before = harness.state().project().clone();
+
+    press(&mut harness, Key::Enter);
+
+    assert_eq!(*harness.state().project(), before);
+}
+
+#[test]
+fn undo_and_redo_take_back_and_restore_a_new_chop_and_its_sound() {
+    let device = SimulatedDevice::new();
+    let mut harness = chop_view(&device);
+    let inner = overview_inner(&harness);
+    let x = |seconds: f32| inner.left() + inner.width() * seconds / 6.0;
+    let y = inner.center().y;
+    drag(&mut harness, Pos2::new(x(2.0), y), Pos2::new(x(2.5), y));
+    press(&mut harness, Key::Enter);
+    let a4 = pad(Bank::A, 4);
+    let chop = chop_on(&harness, a4).expect("A4 holds the new Chop");
+
+    harness.key_press_modifiers(eframe::egui::Modifiers::COMMAND, Key::Z);
+    harness.run();
+
+    assert_eq!(chop_on(&harness, a4), None, "⌘Z takes the Chop back");
+    assert!(
+        harness.query_by_label("Pad A4, key 4").is_some(),
+        "Pad A4 shows empty again"
+    );
+    let played = play(&mut harness, &device, Key::Num4);
+    assert!(
+        played.iter().flatten().all(|&sample| sample == 0.0),
+        "Pad A4 is silent again"
+    );
+
+    harness.key_press_modifiers(
+        eframe::egui::Modifiers::COMMAND | eframe::egui::Modifiers::SHIFT,
+        Key::Z,
+    );
+    harness.run();
+
+    assert_eq!(chop_on(&harness, a4), Some(chop), "⇧⌘Z restores the Chop");
+    let played = play(&mut harness, &device, Key::Num4);
+    assert!(
+        plays_from(&played, chop.start.0),
+        "Pad A4 plays the Chop again"
+    );
+}
+
+#[test]
+fn m1_ac_10_with_all_64_pads_holding_chops_a_new_chop_fails_with_a_message() {
+    let (project, sources) = project();
+    let mut full = OpenProject::new(project);
+    for pad in PadId::all() {
+        if full.project().pad(pad).chop.is_none() {
+            full.apply(Edit::CreateChop {
+                chop: Chop {
+                    source: SourceId(0),
+                    start: SourceFrames(0),
+                    end: SourceFrames(RATE),
+                },
+                selected: pad,
+                bank: Bank::A,
+            })
+            .expect("the Pad is empty");
+        }
+    }
+    let device = SimulatedDevice::new();
+    let mut harness = start_app_with_project(&device, full.project().clone(), sources);
+    press(&mut harness, Key::Tab);
+    wait_for_waveforms(&mut harness);
+    let before = harness.state().project().clone();
+    let inner = overview_inner(&harness);
+    let x = |seconds: f32| inner.left() + inner.width() * seconds / 6.0;
+    let y = inner.center().y;
+    drag(&mut harness, Pos2::new(x(2.0), y), Pos2::new(x(2.5), y));
+
+    press(&mut harness, Key::Enter);
+
+    assert_eq!(
+        *harness.state().project(),
+        before,
+        "the Project is unchanged"
+    );
+    harness.get_by_label("The Chop can't be made: all 64 Pads hold Chops.");
+    assert!(
+        harness
+            .query_by_label("Pad A4, key 4, Chop 1.00 s")
+            .is_some(),
+        "A4 keeps its Chop"
+    );
+}
+
+#[test]
+fn the_selected_chop_panel_shows_start_end_and_length_in_time_and_frames() {
+    let device = SimulatedDevice::new();
+    let mut harness = chop_view(&device);
+    harness.get_by_label("Chop A5, 1.00 s").click();
+    harness.run();
+
+    harness.get_by_label("Chop A5");
+    harness.get_by_label("ramp.wav");
+    // A5 lasts 3–4 s of a 48 kHz Source.
+    for (name, time, frames) in [
+        ("START", "0:03.000", "144 000 frames"),
+        ("END", "0:04.000", "192 000 frames"),
+        ("LENGTH", "1.000 s", "48 000 frames"),
+    ] {
+        let readout = harness.get_by_role_and_label(Role::TextInput, name);
+        assert_eq!(
+            readout.accesskit_node().value().as_deref(),
+            Some(time),
+            "{name}"
+        );
+        harness.get_by_label(frames);
+    }
+}
+
+#[test]
+fn the_whole_chop_view_with_all_16_pads_of_the_bank_fits_the_window() {
+    let device = SimulatedDevice::new();
+    let mut harness = chop_view(&device);
+    harness.get_by_label("Chop A5, 1.00 s").click();
+    harness.run();
+    let window = Rect::from_min_size(Pos2::ZERO, s4mpler_app::WINDOW_SIZE);
+
+    let pads: Vec<Rect> = harness
+        .get_all_by_label_contains("Pad A")
+        .filter(|node| {
+            node.accesskit_node()
+                .label()
+                .is_some_and(|l| l.contains(", key "))
+        })
+        .map(|node| node.rect())
+        .collect();
+    assert_eq!(pads.len(), 16, "the 16 Pads of Bank A are laid out");
+    for (name, rect) in pads.iter().map(|rect| ("a Pad", *rect)).chain([
+        ("the Chop Strip", rect_of(&harness, "Chop A5, 1.00 s")),
+        ("the Overview", rect_of(&harness, "Overview")),
+        ("the Zoom", rect_of(&harness, "Zoom")),
+        ("Make Chop", rect_of(&harness, "MAKE CHOP, Return")),
+        (
+            "the Selected Chop panel",
+            harness
+                .get_by_role_and_label(Role::TextInput, "LENGTH")
+                .rect(),
+        ),
+    ]) {
+        assert!(
+            window.contains_rect(rect),
+            "{name} at {rect:?} lies inside the window {window:?}"
+        );
+    }
+    let zoom = rect_of(&harness, "Zoom");
+    let top_of_pads = pads
+        .iter()
+        .map(|rect| rect.top())
+        .fold(rect_of(&harness, "BANK").top(), f32::min);
+    assert!(
+        zoom.bottom() < top_of_pads,
+        "the Zoom ({zoom:?}) ends above the Pads ({top_of_pads})"
     );
 }

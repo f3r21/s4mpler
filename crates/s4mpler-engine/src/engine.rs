@@ -414,6 +414,29 @@ impl Engine {
         real_time(|| self.pads[pad].settings = settings);
     }
 
+    /// Gives `pad` the Chop `chop`, which must be at the engine rate, or takes its Chop
+    /// away with `None`. The Pad's sounding Voices end at once: they can't go on with
+    /// audio they did not start with. Returns the Chop the Pad no longer holds, its old
+    /// one, or `chop` itself, unchanged, when it is not at the engine rate. The caller
+    /// drops it off the audio thread (ADR-0005).
+    #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn set_chop(&mut self, pad: PadId, chop: Option<StereoBuffer>) -> Option<StereoBuffer> {
+        real_time(|| {
+            if chop
+                .as_ref()
+                .is_some_and(|chop| chop.sample_rate() != self.sample_rate)
+            {
+                return chop;
+            }
+            for slot in &mut self.voices {
+                if slot.is_some_and(|voice| voice.pad == pad) {
+                    *slot = None;
+                }
+            }
+            std::mem::replace(&mut self.pads[pad].chop, chop)
+        })
+    }
+
     /// Renders the next `out.len()` frames into `out`.
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn process(&mut self, out: &mut [[f32; 2]]) {

@@ -1,12 +1,13 @@
 //! The Chop View (`design/screens/m1/chop-view.png`): the Chop Strip, the Overview and
-//! the Zoom of the shown Source, and the compact Pads of the current Bank.
+//! the Zoom of the shown Source, Make Chop, the compact Pads of the current Bank and the
+//! Selected Chop panel.
 
 use eframe::egui;
 use s4mpler_media::PeakPyramid;
 use s4mpler_project::{PadId, Project, Source, SourceFrames};
 use s4mpler_ui::{
-    ChopMark, ChopStrip, ChopStripEntry, Overview, OverviewState, PadSize, Waveform, Zoom,
-    ZoomState, active_kit, tokens,
+    Button, ChopMark, ChopStrip, ChopStripEntry, Overview, OverviewState, PadSize, PadTone,
+    Readout, Waveform, ZOOM_MIN_HEIGHT, Zoom, ZoomState, active_kit, tokens,
 };
 
 use crate::audio::PadCommand;
@@ -43,6 +44,10 @@ pub(crate) struct ChopViewInput {
     pub playhead: Option<SourceFrames>,
     /// A Chop Strip entry selected the Chop of this Pad.
     pub select: Option<PadId>,
+    /// A drag across the Overview or the Zoom selected this range, first frame first.
+    pub range: Option<[SourceFrames; 2]>,
+    /// Make Chop was clicked.
+    pub make_chop: bool,
     /// What the engine has to do for the Pads.
     pub commands: Vec<PadCommand>,
 }
@@ -53,6 +58,8 @@ pub(crate) struct ChopViewState<'a> {
     pub shown: Option<ShownSource<'a>>,
     pub playhead: SourceFrames,
     pub playing: bool,
+    /// The selected range of the shown Source, first frame first, if any.
+    pub range: Option<[SourceFrames; 2]>,
 }
 
 /// The Chops of `source` in Source order, with their Pads, as the waveform views mark
@@ -90,20 +97,21 @@ fn zoom_range(chops: &[ChopMark], length: u64) -> [u64; 2] {
         })
 }
 
-/// A section label in capitals on the left and a value on the right, above a panel.
-fn heading(ui: &mut egui::Ui, label: egui::text::LayoutJob, right: &str) {
-    let kit = active_kit(ui.ctx());
+/// A section label in capitals on the left and `right` on the right, above a panel.
+fn heading(ui: &mut egui::Ui, label: egui::text::LayoutJob, right: egui::text::LayoutJob) {
     let tokens = tokens();
     ui.horizontal(|ui| {
         ui.label(label);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(tokens.text.label.job(right, kit.colors.text_4));
+            ui.label(right);
         });
     });
     ui.add_space(tokens.space.s2);
 }
 
-/// Draws the Chop View into `ui`, with `pad_area`'s compact Pads under the Zoom.
+/// Draws the Chop View into `ui`: `pad_area`'s compact Pads and the Selected Chop panel
+/// along the bottom, and above them the Chop Strip, the Overview and the Zoom, which
+/// takes the height left, so the whole view fits the window.
 pub(crate) fn show(
     ui: &mut egui::Ui,
     state: &ChopViewState<'_>,
@@ -114,13 +122,34 @@ pub(crate) fn show(
     let mut input = ChopViewInput::default();
     let selected = pad_area.selected();
 
+    egui::Panel::bottom("chop view pads")
+        .resizable(false)
+        .show_separator_line(false)
+        .frame(egui::Frame::new())
+        .show(ui, |ui| {
+            ui.add_space(tokens.space.s3);
+            // The compact Pads take the left third; the Selected Chop panel the rest.
+            let width = (ui.available_width() - tokens.space.s6) / 3.0;
+            let column = egui::Layout::top_down(egui::Align::LEFT);
+            ui.horizontal_top(|ui| {
+                ui.allocate_ui_with_layout(egui::vec2(width, 0.0), column, |ui| {
+                    ui.set_width(width);
+                    input.commands = pad_area.show(ui, state.project, PadSize::Compact);
+                });
+                ui.add_space(tokens.space.s6 - ui.spacing().item_spacing.x);
+                let size = egui::vec2(ui.available_width(), 0.0);
+                ui.allocate_ui_with_layout(size, column, |ui| {
+                    selected_chop(ui, state.project, pad_area.selected());
+                });
+            });
+        });
+
     match &state.shown {
         None => {
             ui.label(tokens.text.body.job(
                 "No Source shown · import one with File > Import or drop files on the window",
                 kit.colors.text_4,
             ));
-            ui.add_space(tokens.space.s6);
         }
         Some(shown) => {
             let source = shown.source;
@@ -132,6 +161,7 @@ pub(crate) fn show(
                     .into_iter()
                     .unzip();
             let playhead = state.playhead.0;
+            let range = state.range.map(|[start, end]| [start.0, end.0]);
 
             let count = match chops.len() {
                 1 => "1 CHOP".to_owned(),
@@ -140,7 +170,7 @@ pub(crate) fn show(
             heading(
                 ui,
                 tokens.text.label.job("CHOP STRIP", kit.colors.text_4),
-                &count,
+                tokens.text.label.job(&count, kit.colors.text_4),
             );
             let entries: Vec<ChopStripEntry> = chops
                 .iter()
@@ -155,7 +185,7 @@ pub(crate) fn show(
             {
                 input.select = Some(pads[index]);
             }
-            ui.add_space(tokens.space.s4);
+            ui.add_space(tokens.space.s3);
 
             let mut label = tokens.text.label.job("OVERVIEW · ", kit.colors.text_4);
             label.append(
@@ -163,19 +193,29 @@ pub(crate) fn show(
                 0.0,
                 tokens.text.body.format(kit.colors.text),
             );
-            let span = format!("0:00.000 — {}", format_time(length, rate));
-            heading(ui, label, &span);
+            // Times read in B612 Mono, as everywhere else in the view.
+            let span = format!("{} — {}", format_time(0, rate), format_time(length, rate));
+            heading(
+                ui,
+                label,
+                tokens.text.value_sm.job(&span, kit.colors.text_4),
+            );
             let zoom = zoom_range(&chops, length);
             let overview = OverviewState {
                 length,
                 chops: chops.clone(),
                 zoom: Some(zoom),
+                selection: range,
                 playhead: Some(playhead),
             };
-            if let Some(frame) = Overview::new(&overview, waveform).show(ui).clicked_frame {
+            let response = Overview::new(&overview, waveform).show(ui);
+            if let Some(frame) = response.clicked_frame {
                 input.playhead = Some(SourceFrames(frame));
             }
-            ui.add_space(tokens.space.s4);
+            if let Some(dragged) = response.dragged_range {
+                input.range = Some(dragged.map(SourceFrames));
+            }
+            ui.add_space(tokens.space.s3);
 
             let mut label = tokens.text.label.job("ZOOM", kit.colors.text_4);
             if let Some(chop) = chops.iter().find(|chop| chop.selected) {
@@ -187,25 +227,125 @@ pub(crate) fn show(
                     tokens.text.label.format(color),
                 );
             }
-            heading(ui, label, "");
+            ui.horizontal(|ui| {
+                ui.label(label);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let make_chop = Button::new("MAKE CHOP")
+                        .shortcut("Return")
+                        .enabled(range.is_some_and(|[start, end]| start < end));
+                    input.make_chop = ui.add(make_chop).clicked();
+                });
+            });
+            ui.add_space(tokens.space.s2);
             let zoom = ZoomState {
                 start: zoom[0],
                 end: zoom[1],
                 sample_rate: rate,
                 chops,
+                selection: range,
                 playhead: Some(playhead),
             };
-            if let Some(frame) = Zoom::new(&zoom, waveform).show(ui).clicked_frame {
+            let height = ui.available_height().max(ZOOM_MIN_HEIGHT);
+            let response = Zoom::new(&zoom, waveform).height(height).show(ui);
+            if let Some(frame) = response.clicked_frame {
                 input.playhead = Some(SourceFrames(frame));
             }
-            ui.add_space(tokens.space.s6);
+            if let Some(dragged) = response.dragged_range {
+                input.range = Some(dragged.map(SourceFrames));
+            }
         }
     }
-
-    // The compact Pads take the left third; the Selected Chop panel (#35) the rest.
-    let width = (ui.available_width() - tokens.space.s6) / 3.0;
-    ui.allocate_ui(egui::vec2(width, ui.available_height()), |ui| {
-        input.commands = pad_area.show(ui, state.project, PadSize::Compact);
-    });
     input
+}
+
+/// The Selected Chop panel: the Chop of the selected Pad, its Source, and its start,
+/// end and length in time and in Source frames.
+fn selected_chop(ui: &mut egui::Ui, project: &Project, pad: PadId) {
+    let kit = active_kit(ui.ctx());
+    let tokens = tokens();
+    let frame = egui::Frame::new()
+        .fill(kit.colors.panel)
+        .stroke(egui::Stroke::new(tokens.size.stroke, kit.colors.line))
+        .corner_radius(tokens.radius.r1)
+        .inner_margin(tokens.space.s4);
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let chop = project.pad(pad).chop;
+        let source = chop.and_then(|chop| project.source(chop.source));
+        let (Some(chop), Some(source)) = (chop, source) else {
+            ui.label(tokens.text.label.job(
+                &format!("PAD {} · NO CHOP", pad_name(pad)),
+                kit.colors.text_4,
+            ));
+            ui.add_space(tokens.space.s2);
+            ui.label(tokens.text.body.job(
+                "Select a range in the Overview or the Zoom, then Make Chop",
+                kit.colors.text_4,
+            ));
+            return;
+        };
+        let color = kit.pad_color(position(usize::from(pad.number() - 1)), PadTone::Bright);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = tokens.space.s2;
+            let (led, _) = ui.allocate_exact_size(
+                egui::vec2(tokens.size.led, tokens.size.led),
+                egui::Sense::hover(),
+            );
+            ui.painter().rect_filled(led, tokens.radius.r0, color);
+            ui.label(
+                tokens
+                    .text
+                    .body_strong
+                    .job(&format!("Chop {}", pad_name(pad)), kit.colors.text),
+            );
+            ui.label(tokens.text.body.job(&source.file_name, kit.colors.text_3));
+        });
+        ui.add_space(tokens.space.s3);
+        let rate = source.sample_rate;
+        let length = chop.end.0 - chop.start.0;
+        let fields = [
+            ("START", format_time(chop.start.0, rate), chop.start.0),
+            ("END", format_time(chop.end.0, rate), chop.end.0),
+            (
+                "LENGTH",
+                format_duration(length as f64 / f64::from(rate.max(1))),
+                length,
+            ),
+        ];
+        ui.columns(fields.len(), |columns| {
+            for (ui, (name, time, frames)) in columns.iter_mut().zip(fields) {
+                ui.label(tokens.text.label.job(name, kit.colors.text_4));
+                ui.add_space(tokens.space.s1);
+                ui.add(Readout::new(name, time));
+                ui.add_space(tokens.space.s1);
+                ui.label(tokens.text.value_sm.job(
+                    &format!("{} frames", group_digits(frames)),
+                    kit.colors.text_3,
+                ));
+            }
+        });
+    });
+}
+
+/// A Chop's length as the Selected Chop panel shows it, to the millisecond: `ms` under
+/// 1 s, then `s`.
+fn format_duration(seconds: f64) -> String {
+    if seconds < 1.0 {
+        format!("{:.0} ms", seconds * 1000.0)
+    } else {
+        format!("{seconds:.3} s")
+    }
+}
+
+/// `n` with its digits in groups of three, `611 226`.
+fn group_digits(n: u64) -> String {
+    let digits = n.to_string();
+    let mut grouped = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(' ');
+        }
+        grouped.push(digit);
+    }
+    grouped
 }
