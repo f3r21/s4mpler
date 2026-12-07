@@ -39,6 +39,8 @@ pub const FADER_THUMB_HEIGHT: f32 = 14.0;
 pub const FADER_READOUT_WIDTH: f32 = 96.0;
 /// Height of the centre tick of a bipolar Fader: the thumb's.
 pub const FADER_TICK_HEIGHT: f32 = FADER_THUMB_HEIGHT / 2.0;
+/// Width and height of the triangle on a Select field (`design/components/Select.md`).
+pub const SELECT_GLYPH: f32 = 8.0;
 /// Width of the Sources list on the left of the Chop View
 /// (`design/screens/m1/chop-view.png`).
 pub const SOURCE_LIST_WIDTH: f32 = 280.0;

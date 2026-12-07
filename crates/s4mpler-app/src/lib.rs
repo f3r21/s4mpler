@@ -1,10 +1,12 @@
 //! The s4mpler app: the main window, the Sources list, importing, the Play View's Pad
-//! area, the Pad keys and the audio output.
+//! area, the Pad keys, the Settings window and the audio output.
 
 mod audio;
 mod import;
 mod menu;
 mod pad_area;
+mod settings;
+mod settings_window;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
@@ -15,10 +17,13 @@ use s4mpler_engine::{Pads, SampleRate, StereoBuffer};
 use s4mpler_project::{Bank, Chop, Edit, OpenProject, PadId, PadSettings, Project, SourceId};
 use s4mpler_ui::{SourceItem, SourceItemState};
 
-use audio::AudioOutput;
+use audio::{AudioOutput, OutputChoices};
 pub use menu::install_menu_bar;
 use menu::{MenuCommand, MenuCommands};
 use pad_area::PadArea;
+use settings::Settings;
+pub use settings::default_path as default_settings_path;
+use settings_window::Change;
 
 /// The app's name; the main window carries it as its title.
 pub const APP_NAME: &str = "s4mpler";
@@ -42,6 +47,16 @@ struct LoadedSource {
 
 /// The running app.
 pub struct App {
+    host: cpal::Host,
+    /// The engine Pads at their Sources' own rates; each audio restart converts them to
+    /// the device's.
+    pads: Pads,
+    settings: Settings,
+    settings_path: Option<PathBuf>,
+    /// What the Settings window offers, while it is open.
+    settings_window: Option<OutputChoices>,
+    /// Why the last change of settings could not be applied.
+    settings_error: Option<String>,
     audio: AudioOutput,
     pad_area: PadArea,
     project: OpenProject,
@@ -57,11 +72,13 @@ pub struct App {
 
 impl App {
     /// Opens an empty Project kept in `project_folder`, with the test sound on Pad A1
-    /// until Chops can be made (M1), and starts playing on `host`'s default output
-    /// device. `pick_sources` opens the file dialog of ⌘I and File > Import….
+    /// until Chops can be made (M1), and starts playing on `host` with the settings
+    /// stored at `settings_path` (with no path, the defaults, and changes are not
+    /// stored). `pick_sources` opens the file dialog of ⌘I and File > Import….
     pub fn new(
         cc: &eframe::CreationContext<'_>,
-        host: &cpal::Host,
+        host: cpal::Host,
+        settings_path: Option<PathBuf>,
         project_folder: PathBuf,
         pick_sources: PickSources,
     ) -> anyhow::Result<Self> {
@@ -69,28 +86,46 @@ impl App {
         let mut pads = engine_pads(&project, &SourceAudio::new());
         let a1 = PadId::new(Bank::A, 1).expect("1 is a Pad number");
         pads[engine_pad(a1)].chop = Some(s4mpler_engine::test_sound());
-        Self::open(cc, host, project, pads, project_folder, pick_sources)
+        Self::open(
+            cc,
+            host,
+            settings_path,
+            project,
+            pads,
+            project_folder,
+            pick_sources,
+        )
     }
 
     /// Opens `project`, kept in `project_folder`, whose Sources hold `sources`, and
-    /// starts playing its Pads on `host`'s default output device. A Chop whose Source
-    /// has no audio in `sources` stays silent. `pick_sources` opens the file dialog of
-    /// ⌘I and File > Import….
+    /// starts playing its Pads on `host` with the settings stored at `settings_path`, as
+    /// [`App::new`] does. A Chop whose Source has no audio in `sources` stays silent.
+    /// `pick_sources` opens the file dialog of ⌘I and File > Import….
     pub fn with_project(
         cc: &eframe::CreationContext<'_>,
-        host: &cpal::Host,
+        host: cpal::Host,
+        settings_path: Option<PathBuf>,
         project: Project,
         sources: &SourceAudio,
         project_folder: PathBuf,
         pick_sources: PickSources,
     ) -> anyhow::Result<Self> {
         let pads = engine_pads(&project, sources);
-        Self::open(cc, host, project, pads, project_folder, pick_sources)
+        Self::open(
+            cc,
+            host,
+            settings_path,
+            project,
+            pads,
+            project_folder,
+            pick_sources,
+        )
     }
 
     fn open(
         cc: &eframe::CreationContext<'_>,
-        host: &cpal::Host,
+        host: cpal::Host,
+        settings_path: Option<PathBuf>,
         project: Project,
         pads: Pads,
         project_folder: PathBuf,
@@ -98,8 +133,18 @@ impl App {
     ) -> anyhow::Result<Self> {
         s4mpler_ui::install(&cc.egui_ctx);
         let pad_area = PadArea::new(&project, &pads);
-        let audio = AudioOutput::open(host, &pads)?;
+        let settings = settings_path
+            .as_deref()
+            .map(Settings::load)
+            .unwrap_or_default();
+        let audio = AudioOutput::open(&host, &pads, &settings)?;
         Ok(Self {
+            host,
+            pads,
+            settings,
+            settings_path,
+            settings_window: None,
+            settings_error: None,
             audio,
             pad_area,
             project: OpenProject::new(project),
@@ -147,6 +192,62 @@ impl App {
                     self.import_messages.push(message);
                 }
             }
+        }
+    }
+
+    fn open_settings(&mut self) {
+        self.settings_window = Some(OutputChoices::of(&self.host, self.audio.config()));
+    }
+
+    /// Restarts audio with `change` applied, keeping the Pads and the Project; stores the
+    /// new settings once audio plays with them. If audio can't start with them, the old
+    /// stream keeps playing and the window shows why.
+    fn apply(&mut self, change: Change) {
+        let mut settings = self.settings.clone();
+        match change {
+            Change::OutputDevice(name) => settings.output_device = Some(name),
+            Change::SampleRate(rate) => settings.sample_rate = Some(rate.hz()),
+            Change::BufferSize(size) => settings.buffer_size = size,
+        }
+        match AudioOutput::open(&self.host, &self.pads, &settings) {
+            Ok(audio) => {
+                self.audio = audio;
+                self.settings = settings;
+                self.settings_error = None;
+                if let Some(path) = &self.settings_path
+                    && let Err(err) = self.settings.save(path)
+                {
+                    tracing::error!("settings not stored: {err:#}");
+                }
+            }
+            Err(err) => {
+                tracing::error!("audio restart failed: {err:#}");
+                let device = settings
+                    .output_device
+                    .unwrap_or_else(|| self.audio.config().device.clone());
+                self.settings_error = Some(format!("{device} can't play: {err:#}."));
+            }
+        }
+        self.open_settings();
+    }
+
+    fn show_settings(&mut self, ctx: &egui::Context) {
+        let Some(choices) = &self.settings_window else {
+            return;
+        };
+        let mut open = true;
+        let change = settings_window::show(
+            ctx,
+            &mut open,
+            choices,
+            self.audio.config(),
+            self.settings_error.as_deref(),
+        );
+        if !open {
+            self.settings_window = None;
+            self.settings_error = None;
+        } else if let Some(change) = change {
+            self.apply(change);
         }
     }
 
@@ -207,13 +308,15 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.audio.log_errors();
         self.convert_sources_to(self.audio.sample_rate());
-        let menu_import = self
-            .menu_commands
-            .pending()
-            .any(|command| command == MenuCommand::Import);
+        let menu_commands: Vec<MenuCommand> = self.menu_commands.pending().collect();
+        let key_settings =
+            ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma));
+        if key_settings || menu_commands.contains(&MenuCommand::OpenSettings) {
+            self.open_settings();
+        }
         let key_import =
             ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::I));
-        if menu_import || key_import {
+        if key_import || menu_commands.contains(&MenuCommand::Import) {
             let picked = (self.pick_sources)();
             self.import(&picked);
         }
@@ -254,6 +357,7 @@ impl eframe::App for App {
         for command in commands {
             self.audio.send(command);
         }
+        self.show_settings(ui.ctx());
     }
 }
 
