@@ -1,8 +1,8 @@
 //! The s4mpler app: opens the main window on the default output device.
 
 use s4mpler_app::{
-    APP_NAME, App, ProjectDialogs, WINDOW_SIZE, default_settings_path, install_menu_bar,
-    untitled_project_folder,
+    APP_NAME, App, IMPORT_EXTENSIONS, ProjectDialogs, WINDOW_SIZE, default_settings_path,
+    install_menu_bar, untitled_project_folder,
 };
 
 fn main() -> eframe::Result {
@@ -19,7 +19,7 @@ fn main() -> eframe::Result {
             let pick_sources = Box::new(|| {
                 rfd::FileDialog::new()
                     .set_title("Import Sources")
-                    .add_filter("WAV", &["wav", "wave"])
+                    .add_filter("Audio", IMPORT_EXTENSIONS)
                     .pick_files()
                     .unwrap_or_default()
             });

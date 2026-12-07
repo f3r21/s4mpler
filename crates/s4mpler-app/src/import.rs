@@ -7,6 +7,12 @@ use s4mpler_engine::{SampleRate, StereoBuffer};
 use s4mpler_media::{DecodeError, SourceAudio};
 use s4mpler_project::{Channels, ContentHash, Project, Source, SourceFrames};
 
+/// The file extensions of every format s4mpler imports, for ⌘I's file dialog: WAV,
+/// AIFF, FLAC, MP3, AAC (raw or in MPEG-4) and ALAC (in MPEG-4).
+pub const IMPORT_EXTENSIONS: &[&str] = &[
+    "wav", "wave", "aif", "aiff", "aifc", "flac", "mp3", "aac", "m4a", "mp4",
+];
+
 /// The folder of a Project that holds a copy of every imported file (ADR-0006).
 const SOURCES_FOLDER: &str = "sources";
 

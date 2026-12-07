@@ -31,6 +31,7 @@ use s4mpler_project::{Chop, OpenProject, PadId, PadSettings, Project, SourceFram
 
 use audio::{AudioOutput, OutputChoices};
 use engine_mapping::{chops_of, engine_pads_at, settings_of};
+pub use import::IMPORT_EXTENSIONS;
 use menu::MenuCommands;
 pub use menu::install_menu_bar;
 use pad_area::PadArea;

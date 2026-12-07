@@ -265,6 +265,32 @@ fn m1_ac_03_a_15_minute_mp3_is_playable_within_3_s_of_the_import_starting() {
     );
 }
 
+/// ⌘I's file dialog offers the file of every format a drop imports: WAV, AIFF, FLAC,
+/// MP3, AAC/M4A and ALAC, as the test files of M1-AC-01 name them.
+#[test]
+fn m1_ac_04_the_import_dialog_offers_every_format_a_drop_imports() {
+    let files = std::fs::read_dir(media("")).expect("the test media folder is readable");
+    let mut checked = 0;
+    for file in files {
+        let path = file.expect("a test file").path();
+        let Some(extension) = path.extension().and_then(|extension| extension.to_str()) else {
+            continue;
+        };
+        if extension == "sh" {
+            continue;
+        }
+        assert!(
+            s4mpler_app::IMPORT_EXTENSIONS.contains(&extension.to_lowercase().as_str()),
+            "the dialog offers .{extension} files"
+        );
+        checked += 1;
+    }
+    for wav in ["wav", "wave"] {
+        assert!(s4mpler_app::IMPORT_EXTENSIONS.contains(&wav), ".{wav}");
+    }
+    assert!(checked >= 7, "every test format is checked");
+}
+
 #[test]
 fn m1_ac_04_command_i_imports_the_picked_files_as_a_drop_does() {
     let files = tempfile::tempdir().expect("a temporary folder");
