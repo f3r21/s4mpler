@@ -18,6 +18,8 @@ s4mpler-engine.workspace = true
 s4mpler-media.workspace = true
 s4mpler-project.workspace = true
 s4mpler-ui.workspace = true
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.157"
 tracing = "0.1.44"
 
 [dev-dependencies]

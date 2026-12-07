@@ -20,11 +20,23 @@ pub use simulated_device::{BUFFER_FRAMES, SimulatedDevice};
 #[global_allocator]
 static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
-/// The app as it starts, on `device`. Its renderer starts only if the test takes a snapshot.
+/// The app as it starts, on `device`, with the default settings. Its renderer starts
+/// only if the test takes a snapshot.
 pub fn start_app(device: &SimulatedDevice) -> Harness<'static, App> {
-    let host = device.host();
+    start_app_on(device.host(), None)
+}
+
+/// The app as it starts, on `host`, with the settings stored at `settings`, or the
+/// defaults (not stored) when it is `None`.
+pub fn start_app_on(host: cpal::Host, settings: Option<PathBuf>) -> Harness<'static, App> {
     start_app_with(Harness::builder(), move |cc| {
-        App::new(cc, &host, never_written_folder(), Box::new(Vec::new))
+        App::new(
+            cc,
+            host,
+            settings,
+            never_written_folder(),
+            Box::new(Vec::new),
+        )
     })
 }
 
@@ -33,7 +45,7 @@ pub fn start_app(device: &SimulatedDevice) -> Harness<'static, App> {
 pub fn start_app_rendered(device: &SimulatedDevice) -> Harness<'static, App> {
     let host = device.host();
     start_app_with(Harness::builder().wgpu(), move |cc| {
-        App::new(cc, &host, never_written_folder(), Box::new(Vec::new))
+        App::new(cc, host, None, never_written_folder(), Box::new(Vec::new))
     })
 }
 
@@ -47,7 +59,13 @@ pub fn start_app_in(
     let host = device.host();
     let project_folder = project_folder.to_owned();
     start_app_with(Harness::builder(), move |cc| {
-        App::new(cc, &host, project_folder, Box::new(move || picked.clone()))
+        App::new(
+            cc,
+            host,
+            None,
+            project_folder,
+            Box::new(move || picked.clone()),
+        )
     })
 }
 
@@ -61,7 +79,8 @@ pub fn start_app_with_project(
     start_app_with(Harness::builder(), move |cc| {
         App::with_project(
             cc,
-            &host,
+            host,
+            None,
             project,
             &sources,
             never_written_folder(),
@@ -80,7 +99,8 @@ pub fn start_app_with_project_rendered(
     start_app_with(Harness::builder().wgpu(), move |cc| {
         App::with_project(
             cc,
-            &host,
+            host,
+            None,
             project,
             &sources,
             never_written_folder(),

@@ -2,7 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use s4mpler_app::{APP_NAME, App, WINDOW_SIZE, install_menu_bar};
+use s4mpler_app::{APP_NAME, App, WINDOW_SIZE, default_settings_path, install_menu_bar};
 
 fn main() -> eframe::Result {
     // Until Projects can be saved (#40), each run keeps its Project in a new folder
@@ -32,7 +32,8 @@ fn main() -> eframe::Result {
             });
             Ok(Box::new(App::new(
                 cc,
-                &cpal::default_host(),
+                cpal::default_host(),
+                default_settings_path(),
                 project_folder,
                 pick_sources,
             )?))

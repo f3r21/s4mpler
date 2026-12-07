@@ -10,12 +10,16 @@ use crate::APP_NAME;
 
 /// The id of File > Import….
 const IMPORT: &str = "import";
+/// The id of s4mpler > Settings….
+const SETTINGS: &str = "settings";
 
 /// What a menu item asks of the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MenuCommand {
     /// Import Sources from files the user picks (⌘I).
     Import,
+    /// Open the Settings window (⌘,).
+    OpenSettings,
 }
 
 /// Builds the menu bar and makes it the app's. Call it once, on the main thread, after
@@ -30,6 +34,13 @@ pub fn install_menu_bar() -> anyhow::Result<Menu> {
         true,
         &[
             &PredefinedMenuItem::about(None, None),
+            &PredefinedMenuItem::separator(),
+            &MenuItem::with_id(
+                SETTINGS,
+                "Settings…",
+                true,
+                Some(Accelerator::new(Modifiers::META, Code::Comma)),
+            ),
             &PredefinedMenuItem::separator(),
             &PredefinedMenuItem::services(None),
             &PredefinedMenuItem::separator(),
@@ -64,10 +75,15 @@ impl MenuCommands {
         let (sender, receiver) = mpsc::channel();
         let ctx = ctx.clone();
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-            if event.id() == IMPORT {
-                let _ = sender.send(MenuCommand::Import);
-                ctx.request_repaint();
-            }
+            let command = if event.id() == IMPORT {
+                MenuCommand::Import
+            } else if event.id() == SETTINGS {
+                MenuCommand::OpenSettings
+            } else {
+                return;
+            };
+            let _ = sender.send(command);
+            ctx.request_repaint();
         })));
         Self(receiver)
     }

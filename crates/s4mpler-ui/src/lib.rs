@@ -4,6 +4,7 @@
 //! Call [`install`] once on a new egui context. Widgets read their colours from
 //! [`active_kit`] every frame, so [`set_kit`] changes the whole look from the next frame.
 
+mod choice;
 mod fonts;
 mod kit;
 mod source_item;
@@ -13,6 +14,7 @@ mod widgets;
 
 use std::sync::{Arc, LazyLock};
 
+pub use choice::{Choice, Segmented, Select};
 pub use kit::{
     CapMaterial, CapProfile, Caps, Display, DisplayStyle, Glow, Kit, KitColors, KitError,
     LightShape, Lights, PadMaterial, PadOverride, PadPalette, PadPosition, PadSet, PadTone, Pulse,
@@ -21,7 +23,8 @@ pub use kit::{
 pub use source_item::{SourceItem, SourceItemState};
 pub use tokens::{
     PAD_BAR_HEIGHT, PAD_DROP_DASH, PAD_DROP_GAP, PAD_H_LARGE, PAD_WAVEFORM_HEIGHT, Radius,
-    SOURCE_LIST_WIDTH, Sizes, Spacing, Tokens, TypeStyle, TypeStyles, Typeface, tokens,
+    SELECT_GLYPH, SOURCE_LIST_WIDTH, Sizes, Spacing, Tokens, TypeStyle, TypeStyles, Typeface,
+    tokens,
 };
 pub use widgets::{KeyCap, Pad, PadDrop, PadSize, PadState};
 
