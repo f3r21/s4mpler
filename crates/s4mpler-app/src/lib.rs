@@ -1,7 +1,8 @@
-//! The s4mpler app: the main window, the Sources list, importing, the Play View's Pad
-//! area, the Pad keys, the Settings window and the audio output.
+//! The s4mpler app: the main window, the Play View and the Chop View with the Sources
+//! list, importing, the Pad keys, the Settings window and the audio output.
 
 mod audio;
+mod chop_view;
 mod import;
 mod menu;
 mod pad_area;
@@ -10,14 +11,21 @@ mod settings_window;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 
 use eframe::egui;
-use s4mpler_engine::{Pads, SampleRate, StereoBuffer};
-use s4mpler_project::{Bank, Chop, Edit, OpenProject, PadId, PadSettings, Project, SourceId};
-use s4mpler_ui::{SourceItem, SourceItemState};
+use s4mpler_engine::{FrameCount, Pads, SampleRate, StereoBuffer};
+use s4mpler_media::{PeakPyramid, PendingPeaks};
+use s4mpler_project::{
+    Bank, Chop, Edit, OpenProject, PadId, PadSettings, Project, SourceFrames, SourceId,
+};
+use s4mpler_ui::{
+    Button, Choice, Glyph, KeyCap, PadSize, Readout, Segmented, SourceItem, SourceItemState,
+};
 
-use audio::{AudioOutput, OutputChoices};
+use audio::{AudioOutput, OutputChoices, SourcePlayback};
+use chop_view::{ChopViewState, ShownSource, SourceWaveform};
 pub use menu::install_menu_bar;
 use menu::{MenuCommand, MenuCommands};
 use pad_area::PadArea;
@@ -39,10 +47,59 @@ pub type SourceAudio = HashMap<SourceId, StereoBuffer>;
 /// user cancels.
 pub type PickSources = Box<dyn FnMut() -> Vec<PathBuf>>;
 
-/// The decoded audio of an imported Source and its copy at the engine rate.
+/// How often the window redraws while the Source plays, so the playhead moves.
+const PLAYHEAD_REFRESH: Duration = Duration::from_millis(16);
+
+/// The decoded audio of a Source, its copy at the engine rate and its peaks.
 struct LoadedSource {
-    audio: s4mpler_media::SourceAudio,
-    playback: StereoBuffer,
+    audio: Arc<s4mpler_media::SourceAudio>,
+    playback: Arc<StereoBuffer>,
+    /// The peak pyramid, once built.
+    peaks: Option<PeakPyramid>,
+    /// The peak pyramid while it is being built in the background.
+    pending: Option<PendingPeaks>,
+}
+
+impl LoadedSource {
+    /// `audio`, with its copy at `rate` and its peaks being built in the background;
+    /// `ctx` redraws when they are ready.
+    fn new(audio: s4mpler_media::SourceAudio, rate: SampleRate, ctx: &egui::Context) -> Self {
+        let audio = Arc::new(audio);
+        let playback = Arc::new(audio.playback_copy(rate));
+        let ctx = ctx.clone();
+        let pending =
+            PeakPyramid::build_in_background(Arc::clone(&audio), move || ctx.request_repaint());
+        Self {
+            audio,
+            playback,
+            peaks: None,
+            pending: Some(pending),
+        }
+    }
+
+    /// Takes the peaks if they were built since the last call.
+    fn collect_peaks(&mut self) {
+        if let Some(peaks) = self.pending.as_ref().and_then(PendingPeaks::try_take) {
+            self.peaks = Some(peaks);
+            self.pending = None;
+        }
+    }
+}
+
+/// The two screens of the main window; Tab switches between them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum View {
+    Chop,
+    Play,
+}
+
+/// Whether the shown Source plays (Space in the Chop View).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Transport {
+    Stopped,
+    Playing,
+    /// Asked to stop; the audio thread has not reported where yet.
+    Stopping,
 }
 
 /// The running app.
@@ -64,6 +121,10 @@ pub struct App {
     loaded: BTreeMap<SourceId, LoadedSource>,
     /// The Source the Chop View shows.
     shown_source: Option<SourceId>,
+    view: View,
+    /// Where the shown Source plays from.
+    playhead: SourceFrames,
+    transport: Transport,
     /// Why the files of the last import were refused, one message each.
     import_messages: Vec<String>,
     pick_sources: PickSources,
@@ -111,7 +172,7 @@ impl App {
         pick_sources: PickSources,
     ) -> anyhow::Result<Self> {
         let pads = engine_pads(&project, sources);
-        Self::open(
+        let mut app = Self::open(
             cc,
             host,
             settings_path,
@@ -119,7 +180,22 @@ impl App {
             pads,
             project_folder,
             pick_sources,
-        )
+        )?;
+        let rate = app.audio.sample_rate();
+        for source in app.project.project().sources() {
+            if let Some(audio) = sources.get(&source.id) {
+                let audio = s4mpler_media::SourceAudio::from_stereo(audio);
+                app.loaded
+                    .insert(source.id, LoadedSource::new(audio, rate, &cc.egui_ctx));
+            }
+        }
+        app.shown_source = app
+            .project
+            .project()
+            .sources()
+            .first()
+            .map(|source| source.id);
+        Ok(app)
     }
 
     fn open(
@@ -151,6 +227,9 @@ impl App {
             project_folder,
             loaded: BTreeMap::new(),
             shown_source: None,
+            view: View::Play,
+            playhead: SourceFrames(0),
+            transport: Transport::Stopped,
             import_messages: Vec::new(),
             pick_sources,
             menu_commands: MenuCommands::new(&cc.egui_ctx),
@@ -162,12 +241,19 @@ impl App {
         self.project.project()
     }
 
+    /// Whether the peaks of every loaded Source are built, so every waveform is drawn.
+    pub fn waveforms_ready(&self) -> bool {
+        self.loaded.values().all(|loaded| loaded.peaks.is_some())
+    }
+
     /// Imports each file of `paths` as a Source, in order, and shows the last one
-    /// imported. Each refused file leaves a message; the Project keeps the others.
-    fn import(&mut self, paths: &[PathBuf]) {
+    /// imported in the Chop View. Each refused file leaves a message under the Sources
+    /// list; the Project keeps the others.
+    fn import(&mut self, paths: &[PathBuf], ctx: &egui::Context) {
         if paths.is_empty() {
             return;
         }
+        self.view = View::Chop;
         self.import_messages.clear();
         let rate = self.audio.sample_rate();
         for path in paths {
@@ -177,15 +263,9 @@ impl App {
                     self.project
                         .apply(Edit::AddSource(imported.source))
                         .expect("an imported Source has a free id");
-                    let playback = imported.audio.playback_copy(rate);
-                    self.loaded.insert(
-                        id,
-                        LoadedSource {
-                            audio: imported.audio,
-                            playback,
-                        },
-                    );
-                    self.shown_source = Some(id);
+                    self.loaded
+                        .insert(id, LoadedSource::new(imported.audio, rate, ctx));
+                    self.show_source(id);
                 }
                 Err(message) => {
                     tracing::warn!("{message}");
@@ -256,9 +336,128 @@ impl App {
     fn convert_sources_to(&mut self, rate: SampleRate) {
         for loaded in self.loaded.values_mut() {
             if loaded.playback.sample_rate() != rate {
-                loaded.playback = loaded.audio.playback_copy(rate);
+                loaded.playback = Arc::new(loaded.audio.playback_copy(rate));
             }
         }
+    }
+
+    /// Shows `id` in the Chop View, stopping the Source playing and putting the playhead
+    /// at its start.
+    fn show_source(&mut self, id: SourceId) {
+        if self.shown_source != Some(id) {
+            self.stop_source();
+            self.transport = Transport::Stopped;
+            self.playhead = SourceFrames(0);
+        }
+        self.shown_source = Some(id);
+    }
+
+    /// The shown Source's frame `position`, a frame of its copy at the engine rate.
+    fn source_frame(&self, FrameCount(position): FrameCount) -> SourceFrames {
+        let source_rate = self
+            .shown_source
+            .and_then(|id| self.project.project().source(id))
+            .map_or(1, |source| u64::from(source.sample_rate));
+        let engine_rate = u64::from(self.audio.sample_rate().hz());
+        SourceFrames((position as u64 * source_rate + engine_rate / 2) / engine_rate.max(1))
+    }
+
+    /// Plays the shown Source from the playhead, or from its start when the playhead is
+    /// at its end.
+    fn play_source(&mut self) {
+        let Some(id) = self.shown_source else { return };
+        let (Some(source), Some(loaded)) =
+            (self.project.project().source(id), self.loaded.get(&id))
+        else {
+            return;
+        };
+        if self.playhead.0 >= source.length.0 {
+            self.playhead = SourceFrames(0);
+        }
+        let engine_rate = u64::from(self.audio.sample_rate().hz());
+        let source_rate = u64::from(source.sample_rate).max(1);
+        let from = (self.playhead.0 * engine_rate + source_rate / 2) / source_rate;
+        let playback = Arc::clone(&loaded.playback);
+        self.audio.play_source(playback, FrameCount(from as usize));
+        self.transport = Transport::Playing;
+    }
+
+    /// Asks the engine to stop the Source; the playhead follows where it stopped.
+    fn stop_source(&mut self) {
+        if self.transport == Transport::Playing {
+            self.audio.stop_source();
+            self.transport = Transport::Stopping;
+        }
+    }
+
+    /// Space in the Chop View: plays the shown Source, or stops it.
+    fn toggle_source(&mut self) {
+        match self.transport {
+            Transport::Stopped => self.play_source(),
+            Transport::Playing | Transport::Stopping => self.stop_source(),
+        }
+    }
+
+    /// Moves the playhead with the Source while it plays, and to where it stopped.
+    fn follow_playback(&mut self, ctx: &egui::Context) {
+        if self.transport == Transport::Stopped {
+            return;
+        }
+        match self.audio.source_playback() {
+            SourcePlayback::Pending => {}
+            SourcePlayback::Playing(position) => self.playhead = self.source_frame(position),
+            SourcePlayback::Stopped(position) => {
+                self.playhead = self.source_frame(position);
+                self.transport = Transport::Stopped;
+            }
+        }
+        if self.transport != Transport::Stopped {
+            ctx.request_repaint_after(PLAYHEAD_REFRESH);
+        }
+    }
+
+    /// The toolbar: the wordmark, the view switch and, in the Chop View, the transport
+    /// and the playhead's time.
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        let kit = s4mpler_ui::active_kit(ui.ctx());
+        let tokens = s4mpler_ui::tokens();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = tokens.space.s2;
+            ui.label(tokens.text.label_strong.job("S4MPLER", kit.colors.text));
+            ui.add_space(tokens.space.s4);
+            let views = [
+                Choice::new(View::Chop, "CHOP"),
+                Choice::new(View::Play, "PLAY"),
+            ];
+            ui.add(Segmented::new("View", &mut self.view, &views));
+            ui.add(KeyCap::new("Tab"));
+            if self.view != View::Chop {
+                return;
+            }
+            let Some(source) = self
+                .shown_source
+                .and_then(|id| self.project.project().source(id))
+            else {
+                return;
+            };
+            let length = format!(
+                " / {}",
+                import::format_time(source.length.0, source.sample_rate)
+            );
+            let time = import::format_time(self.playhead.0, source.sample_rate);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add(Readout::new("Playhead", &time).suffix(&length));
+                let playing = self.transport == Transport::Playing;
+                let button = if playing {
+                    Button::icon("Stop", Glyph::Stop)
+                } else {
+                    Button::icon("Play", Glyph::Play)
+                };
+                if ui.add(button.shortcut("Space").live(playing)).clicked() {
+                    self.toggle_source();
+                }
+            });
+        });
     }
 
     /// The Sources list on the left (`design/screens/m1/chop-view.png`): every Source of
@@ -269,6 +468,7 @@ impl App {
         ui.label(tokens.text.label.job("SOURCES", kit.colors.text_4));
         ui.add_space(tokens.space.s3);
         let project = self.project.project();
+        let mut clicked = None;
         for source in project.sources() {
             let chops = s4mpler_project::PadId::all()
                 .filter(|&pad| {
@@ -294,20 +494,27 @@ impl App {
                 missing: false,
             };
             if ui.add(SourceItem::new(&state)).clicked() {
-                self.shown_source = Some(source.id);
+                clicked = Some(source.id);
             }
         }
         for message in &self.import_messages {
             ui.add_space(tokens.space.s3);
             ui.label(tokens.text.body.job(message, kit.colors.danger));
         }
+        if let Some(id) = clicked {
+            self.show_source(id);
+        }
     }
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
         self.audio.log_errors();
         self.convert_sources_to(self.audio.sample_rate());
+        for loaded in self.loaded.values_mut() {
+            loaded.collect_peaks();
+        }
         let menu_commands: Vec<MenuCommand> = self.menu_commands.pending().collect();
         let key_settings =
             ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::Comma));
@@ -318,7 +525,7 @@ impl eframe::App for App {
             ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::I));
         if key_import || menu_commands.contains(&MenuCommand::Import) {
             let picked = (self.pick_sources)();
-            self.import(&picked);
+            self.import(&picked, &ctx);
         }
         let dropped = ui.input(|input| {
             input
@@ -328,7 +535,22 @@ impl eframe::App for App {
                 .map(|file| file.path().to_owned())
                 .collect::<Vec<_>>()
         });
-        self.import(&dropped);
+        self.import(&dropped, &ctx);
+
+        if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Tab)) {
+            // Tab switches the view rather than moving keyboard focus.
+            ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
+            self.view = match self.view {
+                View::Chop => View::Play,
+                View::Play => View::Chop,
+            };
+        }
+        if self.view == View::Chop
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Space))
+        {
+            self.toggle_source();
+        }
+        self.follow_playback(&ctx);
 
         let mut commands = ui.input(|input| self.pad_area.handle_keys(input));
         let kit = s4mpler_ui::active_kit(ui.ctx());
@@ -336,24 +558,63 @@ impl eframe::App for App {
         let panel = egui::Frame::new()
             .fill(kit.colors.panel)
             .inner_margin(tokens.space.s4);
-        egui::Panel::left("sources")
+        egui::Panel::top("toolbar")
             .resizable(false)
-            .exact_size(s4mpler_ui::SOURCE_LIST_WIDTH)
             .frame(panel)
-            .show(ui, |ui| self.source_list(ui));
+            .show(ui, |ui| self.toolbar(ui));
+        if self.view == View::Chop {
+            egui::Panel::left("sources")
+                .resizable(false)
+                .exact_size(s4mpler_ui::SOURCE_LIST_WIDTH)
+                .frame(panel)
+                .show(ui, |ui| self.source_list(ui));
+        }
         let frame = egui::Frame::new()
             .fill(kit.colors.ground)
             .inner_margin(tokens.space.s4);
-        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-            ui.label(tokens.text.label_strong.job("S4MPLER", kit.colors.text));
-            ui.add_space(tokens.space.s4);
-            // The Play View: the Pad area on the left half; the right half is kept for
-            // the Pad Settings panel (#39).
-            let width = (ui.available_width() - tokens.space.s6) / 2.0;
-            ui.allocate_ui(egui::vec2(width, ui.available_height()), |ui| {
-                commands.extend(self.pad_area.show(ui));
+        egui::CentralPanel::default()
+            .frame(frame)
+            .show(ui, |ui| match self.view {
+                View::Play => {
+                    // The Pad area on the left half; the right half is kept for the Pad
+                    // Settings panel (#39).
+                    let width = (ui.available_width() - tokens.space.s6) / 2.0;
+                    ui.allocate_ui(egui::vec2(width, ui.available_height()), |ui| {
+                        commands.extend(self.pad_area.show(ui, PadSize::Large));
+                    });
+                }
+                View::Chop => {
+                    let shown = self.shown_source.and_then(|id| {
+                        let source = self.project.project().source(id)?;
+                        let waveform = self.loaded.get(&id).and_then(|loaded| {
+                            Some(SourceWaveform {
+                                audio: &loaded.audio,
+                                peaks: loaded.peaks.as_ref()?,
+                            })
+                        });
+                        Some(ShownSource { source, waveform })
+                    });
+                    let state = ChopViewState {
+                        project: self.project.project(),
+                        shown,
+                        playhead: self.playhead,
+                        playing: self.transport == Transport::Playing,
+                    };
+                    let input = chop_view::show(ui, &state, &mut self.pad_area);
+                    commands.extend(input.commands);
+                    if let Some(pad) = input.select {
+                        self.pad_area.select(pad);
+                        ui.ctx().request_repaint();
+                    }
+                    if let Some(playhead) = input.playhead {
+                        self.playhead = playhead;
+                        if self.transport == Transport::Playing {
+                            self.play_source();
+                        }
+                        ui.ctx().request_repaint();
+                    }
+                }
             });
-        });
         for command in commands {
             self.audio.send(command);
         }

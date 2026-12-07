@@ -17,6 +17,8 @@ use s4mpler_app::{App, SourceAudio, WINDOW_SIZE};
 use s4mpler_project::Project;
 pub use simulated_device::{BUFFER_FRAMES, SimulatedDevice};
 
+// `assert_no_alloc` checks only in debug builds; the release-built benchmarks go without.
+#[cfg(debug_assertions)]
 #[global_allocator]
 static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 

@@ -8,8 +8,8 @@ use eframe::egui;
 use s4mpler_ui::{
     Button, CHOP_STRIP_HEIGHT, Choice, ChopMark, ChopStrip, ChopStripEntry, Glyph, KeyCap,
     OVERVIEW_HEIGHT, Overview, OverviewState, Pad, PadDrop, PadPosition, PadSize, PadState,
-    SOURCE_LIST_WIDTH, Segmented, Select, SourceItem, SourceItemState, Waveform, ZOOM_HEIGHT, Zoom,
-    ZoomState, active_kit, tokens,
+    Readout, SOURCE_LIST_WIDTH, Segmented, Select, SourceItem, SourceItemState, Waveform,
+    ZOOM_HEIGHT, Zoom, ZoomState, active_kit, tokens,
 };
 
 /// Room a Pad or KeyCap story is drawn in: one compact Pad of the Chop View's 4 × 4 grid,
@@ -76,6 +76,13 @@ pub enum StoryInput {
     Zoom(ZoomState),
     /// A Chop Strip of the story Source's Chops.
     ChopStrip(Vec<ChopStripEntry>),
+    /// A Readout, its value and what follows it.
+    Readout {
+        /// The value.
+        value: String,
+        /// The text after the value, if any.
+        suffix: Option<String>,
+    },
 }
 
 /// The inputs of a Button story.
@@ -265,8 +272,6 @@ fn button_stories() -> Vec<Story> {
     ]
 }
 
-/// Room a SourceItem story
-
 /// A made-up Chop waveform for the stories: a decaying, beating tone in 64 columns.
 fn story_waveform() -> Arc<[[f32; 2]]> {
     (0..64_u8)
@@ -411,6 +416,24 @@ pub fn stories() -> Vec<Story> {
         .chain(button_stories())
         .chain([
             Story {
+                name: "readout",
+                component: "Readout",
+                input: StoryInput::Readout {
+                    value: "−3.0 dB".to_owned(),
+                    suffix: None,
+                },
+            },
+            Story {
+                name: "readout_suffix",
+                component: "Readout",
+                input: StoryInput::Readout {
+                    value: "0:14.557".to_owned(),
+                    suffix: Some(" / 3:18.000".to_owned()),
+                },
+            },
+        ])
+        .chain([
+            Story {
                 name: "overview",
                 component: "Overview",
                 input: StoryInput::Overview(OverviewState {
@@ -513,7 +536,7 @@ impl Story {
             StoryInput::Pad(_, PadSize::Compact) | StoryInput::KeyCap(_) => STORY_SIZE,
             StoryInput::Segmented { .. } | StoryInput::Select { .. } => CHOICE_STORY_SIZE,
             StoryInput::SourceItem(_) => SOURCE_ITEM_STORY_SIZE,
-            StoryInput::Button(_) => BUTTON_STORY_SIZE,
+            StoryInput::Button(_) | StoryInput::Readout { .. } => BUTTON_STORY_SIZE,
             StoryInput::Overview(_) => egui::vec2(WAVE_STORY_WIDTH, OVERVIEW_HEIGHT + 32.0),
             StoryInput::Zoom(_) => egui::vec2(WAVE_STORY_WIDTH, ZOOM_HEIGHT + 52.0),
             StoryInput::ChopStrip(_) => egui::vec2(WAVE_STORY_WIDTH, CHOP_STRIP_HEIGHT + 32.0),
@@ -554,6 +577,13 @@ impl Story {
                 }
                 StoryInput::Button(story) => {
                     ui.add(story.button());
+                }
+                StoryInput::Readout { value, suffix } => {
+                    let readout = Readout::new("Playhead", value);
+                    match suffix {
+                        Some(suffix) => ui.add(readout.suffix(suffix)),
+                        None => ui.add(readout),
+                    };
                 }
                 StoryInput::Overview(state) => {
                     Overview::new(state, Some(&StorySource)).show(ui);
@@ -605,6 +635,14 @@ impl Story {
                 ui.checkbox(&mut story.danger, "Danger");
                 ui.checkbox(&mut story.enabled, "Enabled");
                 ui.checkbox(&mut story.live, "Live");
+            }
+            StoryInput::Readout { value, suffix } => {
+                ui.label("Value");
+                ui.text_edit_singleline(value);
+                if let Some(suffix) = suffix {
+                    ui.label("Suffix");
+                    ui.text_edit_singleline(suffix);
+                }
             }
             StoryInput::Overview(state) => {
                 edit_chops(ui, &mut state.chops);

@@ -9,7 +9,8 @@ Usage: cargo xtask <command>
 
 Commands:
   ci      Run what CI runs, in order: format check, clippy with warnings
-          denied, all tests, cargo deny check. Stops at the first failure.
+          denied, all tests, the benchmarks in release, cargo deny check.
+          Stops at the first failure.
   bless   Run all tests and rewrite every golden WAV file and image snapshot
           from the current output. Review and commit the result, saying why.
   bundle  Build the release app, write an ad-hoc signed s4mpler.app to
@@ -47,6 +48,18 @@ const CI_STEPS: &[&[&str]] = &[
         "warnings",
     ],
     &["test", "--workspace", "--locked"],
+    // The benchmarks with fixed thresholds: ignored by `cargo test`, timed in release.
+    &[
+        "test",
+        "--release",
+        "--locked",
+        "--package",
+        "s4mpler-app",
+        "--test",
+        "nfr_3_frame_time",
+        "--",
+        "--ignored",
+    ],
     &["deny", "--locked", "check"],
 ];
 

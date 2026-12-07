@@ -369,3 +369,74 @@ impl Widget for Pad<'_> {
         response
     }
 }
+
+/// A recessed box showing one value in B612 Mono (`design/components/Readout.md`). Only
+/// the showing state so far; editing comes with the first editable value.
+pub struct Readout<'a> {
+    name: &'a str,
+    value: &'a str,
+    suffix: Option<&'a str>,
+}
+
+impl<'a> Readout<'a> {
+    /// A Readout of the parameter `name` (its accessible name) showing `value`.
+    #[must_use]
+    pub fn new(name: &'a str, value: &'a str) -> Self {
+        Self {
+            name,
+            value,
+            suffix: None,
+        }
+    }
+
+    /// The same Readout with `suffix` after the value in `text-4`, as the transport
+    /// time shows the Source's length.
+    #[must_use]
+    pub fn suffix(self, suffix: &'a str) -> Self {
+        Self {
+            suffix: Some(suffix),
+            ..self
+        }
+    }
+}
+
+impl Widget for Readout<'_> {
+    fn ui(self, ui: &mut Ui) -> Response {
+        let kit = active_kit(ui.ctx());
+        let tokens = tokens();
+        let style = tokens.text.value_lg;
+        let mut job = style.job(self.value, kit.colors.text);
+        if let Some(suffix) = self.suffix {
+            job.append(suffix, 0.0, style.format(kit.colors.text_4));
+        }
+        let galley = ui.fonts_mut(|fonts| fonts.layout_job(job));
+        let size = vec2(
+            galley.size().x + 2.0 * tokens.space.s2,
+            tokens.size.control_h,
+        );
+        let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+        if ui.is_rect_visible(rect) {
+            let painter = ui.painter();
+            painter.rect(
+                rect,
+                corner(tokens.radius.r1),
+                kit.display.background,
+                Stroke::new(tokens.size.stroke, kit.colors.line),
+                StrokeKind::Inside,
+            );
+            let at = Align2::LEFT_CENTER
+                .anchor_size(
+                    rect.left_center() + vec2(tokens.space.s2, 0.0),
+                    galley.size(),
+                )
+                .min;
+            painter.galley(at, galley, kit.colors.text);
+        }
+        let (name, value) = (self.name, self.value);
+        response.widget_info(|| WidgetInfo {
+            current_text_value: Some(value.to_owned()),
+            ..WidgetInfo::labeled(Role::Status, true, name)
+        });
+        response
+    }
+}
