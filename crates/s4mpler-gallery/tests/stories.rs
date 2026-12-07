@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use egui_kittest::{Harness, SnapshotResults};
-use s4mpler_gallery::{STORY_SIZE, Story, stories};
+use s4mpler_gallery::{Story, stories};
 use s4mpler_ui::Kit;
 
 const INSTRUMENT: &str = include_str!("../../../design/kits/instrument/kit.json");
@@ -13,7 +13,7 @@ const KIT_SWAP: &str = include_str!("kits/kit-swap/kit.json");
 fn render_story(story: &Story, kit: Kit) -> Harness<'static> {
     let story = story.clone();
     let mut harness = Harness::builder()
-        .with_size(STORY_SIZE)
+        .with_size(story.size())
         .wgpu()
         .with_context_setup(move |ctx| {
             s4mpler_ui::install(ctx);
