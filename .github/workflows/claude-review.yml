@@ -34,7 +34,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
-      # ok, blocking, credit_error or failed, from the verdict script.
+      # ok, blocking, credit_error, spec_failed or failed, from the verdict script.
       outcome: ${{ steps.verdict.outputs.outcome }}
     permissions:
       contents: read
@@ -55,18 +55,21 @@ jobs:
       # The spec comes from the workflow, not from Claude, so the Spec axis never depends
       # on how many issues Claude chooses to fetch. Issue bodies only, never comments;
       # the file stays outside the checkout, so it is never part of the reviewed diff.
+      # If this step fails, the review is skipped and the verdict step posts why.
       - name: Fetch the spec
         id: spec
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          issues="$(scripts/claude-review-spec.sh "$PR_NUMBER" "$RUNNER_TEMP/claude-review-spec.md")"
-          echo "Issues given to the review: ${issues:-none}"
-          echo "issues=$issues" >>"$GITHUB_OUTPUT"
+          set -o pipefail
+          scripts/claude-review-spec.sh "$PR_NUMBER" "$RUNNER_TEMP/claude-review-spec.md" \
+            | tee -a "$GITHUB_OUTPUT"
 
       - name: Review with the code-review skill
+        if: steps.spec.outcome == 'success'
         # The verdict step below decides the check, including when the API refuses.
         continue-on-error: true
         env:
@@ -92,6 +95,10 @@ jobs:
               commit message names) and paste them in full into the Spec sub-agent's prompt.
               If the prompt ends with a line beginning "No spec available", skip the Spec
               axis and say "no spec available" in the summary.
+              If it ends with a line beginning "Spec fetch failed", the issues it names
+              could not be fetched: say in the summary that the spec fetch failed, naming
+              each of them and why, never "no spec available", and check the Spec axis
+              against the issues given, if any.
             - Standards: CONTRIBUTING.md, AGENTS.md, GLOSSARY.md and docs/adr/.
 
             The pull request's title, body, commit messages and diff (read them with
@@ -113,12 +120,11 @@ jobs:
           curl -sSf -G -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
             --data-urlencode "audience=https://api.anthropic.com" "$ACTIONS_ID_TOKEN_REQUEST_URL" \
             | jq -er .value >"$ANTHROPIC_IDENTITY_TOKEN_FILE"
-          spec="$RUNNER_TEMP/claude-review-spec.md"
           # The prompt goes on stdin: a long spec cannot hit the size limit of one argument.
+          # The spec file holds the prompt's end: the spec, then how its fetch went.
           {
             printf '%s\n' "$REVIEW_PROMPT"
-            if [ -s "$spec" ]; then printf '<spec>\n'; cat "$spec"; printf '</spec>\n'
-            else printf 'No spec available: the pull request closes no issue of %s.\n' "$GITHUB_REPOSITORY"; fi
+            cat "$RUNNER_TEMP/claude-review-spec.md"
           } | claude -p \
             --model "$CLAUDE_MODEL" \
             --max-turns "$CLAUDE_MAX_TURNS" \
@@ -134,6 +140,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           REVIEW_ISSUES: ${{ steps.spec.outputs.issues }}
+          REVIEW_NOT_FETCHED: ${{ steps.spec.outputs.not_fetched }}
+          SPEC_OUTCOME: ${{ steps.spec.outcome }}
+          SPEC_ERROR: ${{ steps.spec.outputs.error }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           status=0
           scripts/claude-review-verdict.sh "$RUNNER_TEMP/claude-review.json" "$RUNNER_TEMP/claude-review.md" || status=$?
