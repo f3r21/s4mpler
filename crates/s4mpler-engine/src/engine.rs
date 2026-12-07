@@ -2,13 +2,15 @@
 
 use std::time::Duration;
 
-use crate::{PadId, Pads, SampleRate, TriggerMode, VoiceMode};
+use crate::{Filter, FilterType, PadId, PadSettings, Pads, SampleRate, TriggerMode, VoiceMode};
 
 /// At most this many Voices sound at once.
 pub const MAX_VOICES: usize = 64;
 /// How long a stopped Voice takes to fade out: by Mono restart, a Choke Group or a
 /// stop-Pad event.
 const STOP_FADE: Duration = Duration::from_millis(2);
+/// How long the end of a looping Chop crosses into its start.
+const LOOP_CROSSFADE: Duration = Duration::from_millis(10);
 
 /// Why an [`Engine`] can't be built.
 #[derive(Debug, thiserror::Error)]
@@ -35,11 +37,88 @@ struct Voice {
     pad: PadId,
     /// When the Voice started, in Voices started by the engine: lower is older.
     started: u64,
-    /// The next frame of the Chop to play.
-    position: usize,
+    /// Frames the Voice has played so far.
+    played: usize,
+    /// Chop frames per played frame, from tune.
+    rate: f64,
+    /// Frames from silence to full level at the start.
+    attack: usize,
     stage: Stage,
     /// The fall to silence the Voice is in, if any.
     fade: Option<Fade>,
+    /// The gain of the left and right channel, from volume and pan.
+    gains: [f32; 2],
+    /// Whether the Voice plays its Chop from the end.
+    reverse: bool,
+    /// For a looping Voice, the frames over which the Chop's end crosses into its
+    /// start; `None` when the Voice plays the Chop once.
+    loop_crossfade: Option<usize>,
+    /// The Voice's own filter, if the Pad has one.
+    filter: Option<StateVariableFilter>,
+}
+
+/// A 12 dB/oct state-variable filter discretised by the topology-preserving
+/// transform (trapezoidal integrators, cutoff prewarped), one state per channel.
+#[derive(Clone, Copy, Debug)]
+struct StateVariableFilter {
+    high_pass: bool,
+    /// 1 / Q.
+    damping: f64,
+    /// Coefficients from the cutoff and the damping.
+    a1: f64,
+    a2: f64,
+    a3: f64,
+    /// The two integrators' states of the left and right channel.
+    states: [[f64; 2]; 2],
+}
+
+impl StateVariableFilter {
+    /// The filter `filter` describes at `sample_rate`, or `None` when it is off.
+    fn new(filter: &Filter, sample_rate: SampleRate) -> Option<Self> {
+        let high_pass = match filter.filter_type {
+            FilterType::Off => return None,
+            FilterType::LowPass => false,
+            FilterType::HighPass => true,
+        };
+        let rate = f64::from(sample_rate.hz());
+        // Below Nyquist, or the prewarped cutoff turns negative and the filter blows up.
+        let cutoff = f64::from(filter.cutoff).clamp(20.0, 0.49 * rate);
+        // Resonance 0 to 100 % maps linearly to Q from 1/√2 (Butterworth) to 10.
+        let butterworth = std::f64::consts::FRAC_1_SQRT_2;
+        let q = butterworth
+            + (10.0 - butterworth) * f64::from(filter.resonance).clamp(0.0, 100.0) / 100.0;
+        let g = (std::f64::consts::PI * cutoff / rate).tan();
+        let damping = 1.0 / q;
+        let a1 = 1.0 / (1.0 + g * (g + damping));
+        Some(Self {
+            high_pass,
+            damping,
+            a1,
+            a2: g * a1,
+            a3: g * g * a1,
+            states: [[0.0; 2]; 2],
+        })
+    }
+
+    /// Filters the next frame.
+    fn process(&mut self, frame: [f32; 2]) -> [f32; 2] {
+        let mut out = [0.0; 2];
+        for ((input, state), out) in frame.into_iter().zip(&mut self.states).zip(&mut out) {
+            let input = f64::from(input);
+            let [ic1, ic2] = *state;
+            let v3 = input - ic2;
+            let band = self.a1 * ic1 + self.a2 * v3;
+            let low = ic2 + self.a2 * ic1 + self.a3 * v3;
+            *state = [2.0 * band - ic1, 2.0 * low - ic2];
+            let filtered = if self.high_pass {
+                input - self.damping * band - low
+            } else {
+                low
+            };
+            *out = filtered as f32;
+        }
+        out
+    }
 }
 
 /// A linear fall from a level to silence.
@@ -61,19 +140,74 @@ impl Fade {
 }
 
 impl Voice {
-    fn new(pad: PadId, started: u64) -> Self {
+    /// A Voice of `pad` with its Pad Settings, played at `sample_rate`.
+    fn new(pad: PadId, started: u64, settings: &PadSettings, sample_rate: SampleRate) -> Self {
+        // 10^(dB / 20); −∞ dB gives silence.
+        let volume = 10_f32.powf(settings.volume / 20.0);
+        let pan = f32::from(settings.pan.clamp(-100, 100)) / 100.0;
+        let balance = [(1.0 - pan).min(1.0), (1.0 + pan).min(1.0)];
+        // The spec's rate also has the Source-to-engine rate ratio, but the Chop is
+        // already at the engine rate (`Engine::new` checks it), so that ratio is 1.
+        let octaves = f64::from(settings.semitones) / 12.0 + f64::from(settings.cents) / 1200.0;
         Self {
             pad,
             started,
-            position: 0,
+            played: 0,
+            rate: octaves.exp2(),
+            attack: frames_in(settings.attack, sample_rate),
             stage: Stage::Sounding,
             fade: None,
+            gains: balance.map(|gain| gain * volume),
+            reverse: settings.reverse,
+            loop_crossfade: settings
+                .looping
+                .then(|| frames_in(LOOP_CROSSFADE, sample_rate)),
+            filter: StateVariableFilter::new(&settings.filter, sample_rate),
         }
     }
 
-    /// The level of the next frame, from 0 to 1.
+    /// The next frame of `chop` the Voice plays, or `None` once the Chop is over.
+    fn next_frame(&self, chop: &[[f32; 2]]) -> Option<[f32; 2]> {
+        // From the played frame count, not by adding up `rate`, so no error builds up.
+        let position = self.played as f64 * self.rate;
+        let length = chop.len() as f64;
+        let Some(crossfade) = self.loop_crossfade.filter(|_| !chop.is_empty()) else {
+            return (position < length).then(|| read(chop, self.reverse, position));
+        };
+        // The first pass plays the whole Chop. Its last `crossfade` frames cross into
+        // the first `crossfade`, so every later pass starts `crossfade` frames in and
+        // lasts `period` frames.
+        let crossfade = crossfade.min(chop.len() / 2) as f64;
+        let period = length - crossfade;
+        let position = if position < crossfade {
+            position
+        } else {
+            crossfade + (position - crossfade) % period
+        };
+        let tail = read(chop, self.reverse, position);
+        if position < period {
+            return Some(tail);
+        }
+        // Equal power: the two gains' squares sum to 1 throughout.
+        let angle = (position - period) / crossfade * std::f64::consts::FRAC_PI_2;
+        let (fade_out, fade_in) = (angle.cos() as f32, angle.sin() as f32);
+        let head = read(chop, self.reverse, position - period);
+        Some([0, 1].map(|channel| tail[channel] * fade_out + head[channel] * fade_in))
+    }
+
+    /// The level of the next frame, from 0 to 1: rising through the attack, then
+    /// full, until a fade takes over from the level reached.
     fn gain(&self) -> f32 {
-        self.fade.map_or(1.0, Fade::gain)
+        self.fade.map_or_else(
+            || {
+                if self.played >= self.attack {
+                    1.0
+                } else {
+                    self.played as f32 / self.attack as f32
+                }
+            },
+            Fade::gain,
+        )
     }
 
     /// Makes the Voice fall linearly from its level to silence over `frames` frames,
@@ -85,6 +219,46 @@ impl Voice {
             elapsed: 0,
         });
     }
+}
+
+/// The frame of `chop` at `position`, in Chop frames from its start, or from its end
+/// when `reverse`d, interpolated between frames. Outside the Chop is silence.
+fn read(chop: &[[f32; 2]], reverse: bool, position: f64) -> [f32; 2] {
+    let index = position.floor();
+    let fraction = (position - index) as f32;
+    let at = |offset: f64| {
+        let frame = index + offset;
+        if frame < 0.0 || frame >= chop.len() as f64 {
+            return [0.0, 0.0];
+        }
+        let frame = frame as usize;
+        chop[if reverse {
+            chop.len() - 1 - frame
+        } else {
+            frame
+        }]
+    };
+    let (before, current, next, after) = (at(-1.0), at(0.0), at(1.0), at(2.0));
+    [0, 1].map(|channel| {
+        hermite(
+            [
+                before[channel],
+                current[channel],
+                next[channel],
+                after[channel],
+            ],
+            fraction,
+        )
+    })
+}
+
+/// 4-point, 3rd-order Hermite interpolation of four neighbouring samples, at
+/// `fraction` of the way from the second to the third.
+fn hermite([before, current, next, after]: [f32; 4], fraction: f32) -> f32 {
+    let c1 = 0.5 * (next - before);
+    let c2 = before - 2.5 * current + 2.0 * next - 0.5 * after;
+    let c3 = 0.5 * (after - before) + 1.5 * (current - next);
+    ((c3 * fraction + c2) * fraction + c1) * fraction + current
 }
 
 /// Plays the 64 Pads. Lives on the audio thread once built.
@@ -144,7 +318,7 @@ impl Engine {
                 });
             }
             let slot = self.free_slot();
-            self.voices[slot] = Some(Voice::new(pad, self.started));
+            self.voices[slot] = Some(Voice::new(pad, self.started, &settings, self.sample_rate));
             self.started += 1;
         });
     }
@@ -187,18 +361,22 @@ impl Engine {
                 };
                 let chop = chop.frames();
                 for frame in out.iter_mut() {
-                    let Some(&[left, right]) = chop.get(voice.position) else {
+                    let Some(mut sample) = voice.next_frame(chop) else {
                         *slot = None;
                         break;
                     };
+                    if let Some(filter) = &mut voice.filter {
+                        sample = filter.process(sample);
+                    }
+                    let [left, right] = sample;
                     if voice.fade.is_some_and(|fade| fade.elapsed >= fade.length) {
                         *slot = None;
                         break;
                     }
                     let gain = voice.gain();
-                    frame[0] += left * gain;
-                    frame[1] += right * gain;
-                    voice.position += 1;
+                    frame[0] += left * gain * voice.gains[0];
+                    frame[1] += right * gain * voice.gains[1];
+                    voice.played += 1;
                     if let Some(fade) = &mut voice.fade {
                         fade.elapsed += 1;
                     }
@@ -242,8 +420,13 @@ impl Engine {
 
     /// `duration` in whole frames at the engine rate, rounded down.
     fn frames_in(&self, duration: Duration) -> usize {
-        (duration.as_secs_f64() * f64::from(self.sample_rate.hz())) as usize
+        frames_in(duration, self.sample_rate)
     }
+}
+
+/// `duration` in whole frames at `sample_rate`, rounded down.
+fn frames_in(duration: Duration, sample_rate: SampleRate) -> usize {
+    (duration.as_secs_f64() * f64::from(sample_rate.hz())) as usize
 }
 
 /// Runs `f`, which is engine processing. With the `alloc-guard` feature (tests only),
