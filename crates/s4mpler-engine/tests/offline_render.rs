@@ -3,7 +3,7 @@
 mod support;
 
 use s4mpler_engine::{
-    OutputFrame, PadEvent, RenderSettings, SampleRate, render_offline, test_sound,
+    FrameCount, OutputFrame, PadEvent, RenderSettings, SampleRate, render_offline, test_sound,
 };
 use support::{assert_matches_golden, in_child_process, run_in_child_process};
 
@@ -11,8 +11,8 @@ use support::{assert_matches_golden, in_child_process, run_in_child_process};
 fn m0_ac_06_pad_event_at_frame_0_matches_golden() {
     let settings = RenderSettings {
         sample_rate: SampleRate::from_hz(48_000),
-        buffer_size: 128,
-        length: 100 * 128,
+        buffer_size: FrameCount(128),
+        length: FrameCount(100 * 128),
     };
     let events = [PadEvent::Press { at: OutputFrame(0) }];
 

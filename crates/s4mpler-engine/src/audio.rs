@@ -20,6 +20,10 @@ impl SampleRate {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct OutputFrame(pub u64);
 
+/// A number of frames: a buffer size or a length of audio.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FrameCount(pub usize);
+
 /// Stereo audio in memory: frames of `[left, right]` 32-bit float samples.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StereoBuffer {

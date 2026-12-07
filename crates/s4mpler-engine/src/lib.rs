@@ -12,7 +12,7 @@ mod engine;
 mod render;
 mod test_sound;
 
-pub use audio::{OutputFrame, SampleRate, StereoBuffer};
+pub use audio::{FrameCount, OutputFrame, SampleRate, StereoBuffer};
 pub use engine::{Engine, EngineError};
 pub use render::{PadEvent, RenderSettings, render_offline};
 pub use test_sound::test_sound;
