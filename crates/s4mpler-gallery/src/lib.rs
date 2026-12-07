@@ -3,11 +3,16 @@
 //! (ADR-0010).
 
 use eframe::egui;
-use s4mpler_ui::{KeyCap, Pad, PadDrop, PadPosition, PadState, active_kit, tokens};
+use s4mpler_ui::{
+    Choice, KeyCap, Pad, PadDrop, PadPosition, PadState, Segmented, Select, active_kit, tokens,
+};
 
-/// Room a story is drawn in: one compact Pad of the Chop View's 4 × 4 grid, plus padding.
-/// A gallery canvas, not a design value.
+/// Room a Pad or KeyCap story is drawn in: one compact Pad of the Chop View's 4 × 4 grid,
+/// plus padding. A gallery canvas, not a design value.
 pub const STORY_SIZE: egui::Vec2 = egui::vec2(132.0, 96.0);
+/// Room a Segmented or Select story is drawn in, an open Select's list included. A
+/// gallery canvas, not a design value.
+pub const CHOICE_STORY_SIZE: egui::Vec2 = egui::vec2(320.0, 160.0);
 
 /// One widget in one state.
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +32,22 @@ pub enum StoryInput {
     Pad(PadState),
     /// A KeyCap and its key.
     KeyCap(String),
+    /// A Segmented, its options and the one that is on.
+    Segmented {
+        /// The options.
+        choices: Vec<Choice<String>>,
+        /// The value of the option that is on.
+        value: String,
+    },
+    /// A Select, its options, the chosen one, and whether its list is open.
+    Select {
+        /// The options.
+        choices: Vec<Choice<String>>,
+        /// The value of the chosen option.
+        value: String,
+        /// The list of options is open.
+        open: bool,
+    },
 }
 
 /// Every story, in gallery order.
@@ -85,10 +106,78 @@ pub fn stories() -> Vec<Story> {
             component: "KeyCap",
             input: StoryInput::KeyCap("Q".to_owned()),
         },
+        segmented(
+            "segmented",
+            vec![
+                Choice::new("one-shot".to_owned(), "ONE-SHOT"),
+                Choice::new("gate".to_owned(), "GATE"),
+            ],
+            "one-shot",
+        ),
+        segmented("segmented_numeric", buffer_sizes(), "128"),
+        segmented(
+            "segmented_disabled",
+            buffer_sizes()
+                .into_iter()
+                .map(|choice| {
+                    let enabled = choice.value != "64" && choice.value != "128";
+                    choice.enabled(enabled)
+                })
+                .collect(),
+            "256",
+        ),
+        select("select", false),
+        select("select_open", true),
     ]
 }
 
+fn segmented(name: &'static str, choices: Vec<Choice<String>>, value: &str) -> Story {
+    Story {
+        name,
+        component: "Segmented",
+        input: StoryInput::Segmented {
+            choices,
+            value: value.to_owned(),
+        },
+    }
+}
+
+/// The buffer sizes of the Settings window, numbers in B612 Mono.
+fn buffer_sizes() -> Vec<Choice<String>> {
+    ["64", "128", "256", "512"]
+        .into_iter()
+        .map(|frames| Choice::number(frames.to_owned(), frames))
+        .collect()
+}
+
+/// A Select of output devices, the second one chosen; the third can't be chosen.
+fn select(name: &'static str, open: bool) -> Story {
+    let device = |name: &str| Choice::new(name.to_owned(), name);
+    Story {
+        name,
+        component: "Select",
+        input: StoryInput::Select {
+            choices: vec![
+                device("MacBook Pro Speakers"),
+                device("Studio Display Speakers"),
+                device("USB Audio Interface").enabled(false),
+            ],
+            value: "Studio Display Speakers".to_owned(),
+            open,
+        },
+    }
+}
+
 impl Story {
+    /// The room the story is drawn in.
+    #[must_use]
+    pub fn size(&self) -> egui::Vec2 {
+        match self.input {
+            StoryInput::Pad(_) | StoryInput::KeyCap(_) => STORY_SIZE,
+            StoryInput::Segmented { .. } | StoryInput::Select { .. } => CHOICE_STORY_SIZE,
+        }
+    }
+
     /// Draws the story's widget on the Shell of the active Kit.
     pub fn show(&self, ui: &mut egui::Ui) {
         let kit = active_kit(ui.ctx());
@@ -103,6 +192,21 @@ impl Story {
                 StoryInput::KeyCap(key) => {
                     ui.add(KeyCap::new(key));
                 }
+                StoryInput::Segmented { choices, value } => {
+                    let mut value = value.clone();
+                    ui.add(Segmented::new(self.name, &mut value, choices));
+                }
+                StoryInput::Select {
+                    choices,
+                    value,
+                    open,
+                } => {
+                    let mut value = value.clone();
+                    let response = ui.add(Select::new(self.name, &mut value, choices));
+                    if *open {
+                        egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&response));
+                    }
+                }
             });
     }
 
@@ -114,7 +218,27 @@ impl Story {
                 ui.label("Key");
                 ui.text_edit_singleline(key);
             }
+            StoryInput::Segmented { choices, value } => edit_choices(ui, choices, value),
+            StoryInput::Select {
+                choices,
+                value,
+                open,
+            } => {
+                edit_choices(ui, choices, value);
+                ui.checkbox(open, "Open");
+            }
         }
+    }
+}
+
+fn edit_choices(ui: &mut egui::Ui, choices: &mut [Choice<String>], value: &mut String) {
+    ui.label("On / enabled");
+    for choice in choices {
+        ui.horizontal(|ui| {
+            ui.radio_value(value, choice.value.clone(), "");
+            ui.checkbox(&mut choice.enabled, "");
+            ui.text_edit_singleline(&mut choice.label);
+        });
     }
 }
 

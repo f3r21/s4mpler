@@ -7,6 +7,8 @@ pub mod simulated_device;
 #[path = "../../../s4mpler-engine/tests/support/wav.rs"]
 pub mod wav;
 
+use std::path::PathBuf;
+
 use egui_kittest::{Harness, HarnessBuilder};
 use s4mpler_app::App;
 pub use simulated_device::{BUFFER_FRAMES, SimulatedDevice};
@@ -14,21 +16,32 @@ pub use simulated_device::{BUFFER_FRAMES, SimulatedDevice};
 #[global_allocator]
 static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
-/// The app as it starts, on `device`. Its renderer starts only if the test takes a snapshot.
+/// The app as it starts, on `device`, with the default settings. Its renderer starts
+/// only if the test takes a snapshot.
 pub fn start_app(device: &SimulatedDevice) -> Harness<'static, App> {
-    start_app_with(Harness::builder(), device)
+    start_app_on(device.host(), None)
+}
+
+/// The app as it starts, on `host`, with the settings stored at `settings`, or the
+/// defaults (not stored) when it is `None`.
+pub fn start_app_on(host: cpal::Host, settings: Option<PathBuf>) -> Harness<'static, App> {
+    start_app_with(Harness::builder(), host, settings)
 }
 
 /// The app as it starts, on `device`, with wgpu set up from the start as eframe does,
 /// for image snapshots.
 pub fn start_app_rendered(device: &SimulatedDevice) -> Harness<'static, App> {
-    start_app_with(Harness::builder().wgpu(), device)
+    start_app_with(Harness::builder().wgpu(), device.host(), None)
 }
 
-fn start_app_with(builder: HarnessBuilder<App>, device: &SimulatedDevice) -> Harness<'static, App> {
-    let host = device.host();
-    let mut harness = builder
-        .build_eframe(move |cc| App::new(cc, &host).expect("the app opens the simulated device"));
+fn start_app_with(
+    builder: HarnessBuilder<App>,
+    host: cpal::Host,
+    settings: Option<PathBuf>,
+) -> Harness<'static, App> {
+    let mut harness = builder.build_eframe(move |cc| {
+        App::new(cc, host, settings).expect("the app opens the simulated device")
+    });
     harness.run();
     harness
 }

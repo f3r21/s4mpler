@@ -4,9 +4,13 @@ mod support;
 
 use std::collections::BTreeSet;
 
-use egui_kittest::kittest::Queryable as _;
+use eframe::egui::accesskit::{Role, Toggled};
+use eframe::egui::{Key, Modifiers};
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use s4mpler_engine::{SampleRate, test_sound};
-use support::{BUFFER_FRAMES, SimulatedDevice, start_app, start_app_rendered, wav::read_golden};
+use support::{
+    BUFFER_FRAMES, SimulatedDevice, start_app, start_app_on, start_app_rendered, wav::read_golden,
+};
 
 #[test]
 fn m0_ac_04_window_shows_the_app_name_and_one_pad() {
@@ -247,6 +251,220 @@ fn m1_ac_33_main_window_uses_a_new_kit_from_the_next_frame() {
         !instrument_pixels(&mut harness).is_empty(),
         "the window starts with the Instrument Kit"
     );
+
+    let kit_swap = s4mpler_ui::Kit::from_json(KIT_SWAP).expect("kit-swap is a valid Kit");
+    s4mpler_ui::set_kit(&harness.ctx, kit_swap);
+    harness.step();
+
+    let found = instrument_pixels(&mut harness);
+    assert!(
+        found.is_empty(),
+        "Instrument colours in the first frame after the swap, as (x, y, rgb): {found:?}"
+    );
+}
+
+/// Opens the Settings window with ⌘, as the user would.
+fn open_settings(harness: &mut egui_kittest::Harness<'_, s4mpler_app::App>) {
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Comma);
+    harness.run();
+}
+
+/// Clicks the option labelled `label` of a Segmented in the Settings window.
+fn choose(harness: &mut egui_kittest::Harness<'_, s4mpler_app::App>, label: &str) {
+    harness
+        .get_by_role_and_label(Role::RadioButton, label)
+        .click();
+    harness.run();
+}
+
+/// Whether the Segmented option labelled `label` is on.
+fn is_on(harness: &egui_kittest::Harness<'_, s4mpler_app::App>, label: &str) -> bool {
+    harness
+        .get_by_role_and_label(Role::RadioButton, label)
+        .accesskit_node()
+        .toggled()
+        == Some(Toggled::True)
+}
+
+/// Presses key 1 and returns for how many frames, over `buffers` buffers of `device`,
+/// the test sound sounds.
+fn sounding_frames(
+    harness: &mut egui_kittest::Harness<'_, s4mpler_app::App>,
+    device: &SimulatedDevice,
+    buffers: usize,
+) -> usize {
+    harness.key_press(Key::Num1);
+    harness.run();
+    let played: Vec<[f32; 2]> = (0..buffers).flat_map(|_| device.render_buffer()).collect();
+    played
+        .iter()
+        .rposition(|frame| frame.iter().any(|&sample| sample != 0.0))
+        .map_or(0, |last| last + 1)
+}
+
+#[test]
+fn m1_ac_29_command_comma_opens_settings_with_what_audio_plays_at() {
+    let device = SimulatedDevice::named("Speakers", 44_100..=48_000, 64..=512);
+    let mut harness = start_app_on(device.host(), None);
+    assert!(
+        harness
+            .query_by_role_and_label(Role::ComboBox, "Output device")
+            .is_none(),
+        "Settings is closed at start"
+    );
+
+    open_settings(&mut harness);
+
+    let output = harness.get_by_role_and_label(Role::ComboBox, "Output device");
+    assert_eq!(output.accesskit_node().value().as_deref(), Some("Speakers"));
+    assert!(is_on(&harness, "48 kHz"), "48 kHz is the default rate");
+    assert!(!is_on(&harness, "44.1 kHz"));
+    assert!(
+        is_on(&harness, "128"),
+        "128 frames is the default buffer size"
+    );
+    for label in ["64", "256", "512"] {
+        assert!(!is_on(&harness, label), "{label} is off");
+    }
+}
+
+#[test]
+fn m1_ac_29_changing_the_buffer_size_restarts_audio_with_it_and_keeps_the_pads() {
+    let device = SimulatedDevice::named("Speakers", 48_000..=48_000, 64..=512);
+    let mut harness = start_app_on(device.host(), None);
+    assert_eq!(device.render_buffer().len(), 128, "the default buffer size");
+
+    open_settings(&mut harness);
+    choose(&mut harness, "256");
+
+    assert_eq!(device.streams_built(), 2, "audio restarted once");
+    assert!(is_on(&harness, "256"), "Settings shows the new size");
+    let silence = device.render_buffer();
+    assert_eq!(silence.len(), 256, "audio plays in buffers of 256 frames");
+    assert!(silence.iter().flatten().all(|&sample| sample == 0.0));
+    harness.key_press(Key::Num1);
+    harness.run();
+    let played = device.render_buffer();
+    let test_sound = test_sound();
+    for (frame, (played, expected)) in played.iter().zip(test_sound.frames()).enumerate() {
+        assert!(
+            (played[0] - expected[0]).abs() <= 1e-6 && (played[1] - expected[1]).abs() <= 1e-6,
+            "frame {frame}: played {played:?}, test sound {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn m1_ac_29_changing_the_output_device_moves_audio_there_and_keeps_the_pads() {
+    let speakers = SimulatedDevice::named("Speakers", 48_000..=48_000, 128..=128);
+    let headphones = SimulatedDevice::named("Headphones", 44_100..=44_100, 128..=512);
+    let mut harness = start_app_on(
+        SimulatedDevice::host_of(&[speakers.clone(), headphones.clone()]),
+        None,
+    );
+    assert!(speakers.is_playing(), "audio starts on the default device");
+    assert!(!headphones.is_playing());
+
+    open_settings(&mut harness);
+    harness
+        .get_by_role_and_label(Role::ComboBox, "Output device")
+        .click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::ListBoxOption, "Headphones")
+        .click();
+    harness.run();
+
+    assert!(!speakers.is_playing(), "the old device stops");
+    assert!(headphones.is_playing(), "audio plays on the new device");
+    let output = harness.get_by_role_and_label(Role::ComboBox, "Output device");
+    assert_eq!(
+        output.accesskit_node().value().as_deref(),
+        Some("Headphones")
+    );
+    // The 250 ms test sound, converted to the new device's 44.1 kHz.
+    assert_eq!(sounding_frames(&mut harness, &headphones, 100), 11_025);
+}
+
+#[test]
+fn m1_ac_29_changing_the_sample_rate_reconverts_the_pads() {
+    let device = SimulatedDevice::named("Speakers", 44_100..=48_000, 128..=128);
+    let mut harness = start_app_on(device.host(), None);
+
+    open_settings(&mut harness);
+    choose(&mut harness, "44.1 kHz");
+
+    assert!(is_on(&harness, "44.1 kHz"));
+    // The 250 ms test sound still lasts 250 ms at the new rate.
+    assert_eq!(sounding_frames(&mut harness, &device, 100), 11_025);
+}
+
+#[test]
+fn m1_ac_29_settings_offers_only_what_the_device_supports() {
+    let device = SimulatedDevice::named("Speakers", 48_000..=48_000, 256..=4096);
+    let mut harness = start_app_on(device.host(), None);
+
+    open_settings(&mut harness);
+
+    for label in ["64", "128"] {
+        let node = harness.get_by_role_and_label(Role::RadioButton, label);
+        assert!(node.accesskit_node().is_disabled(), "{label} is disabled");
+    }
+    for label in ["256", "512"] {
+        let node = harness.get_by_role_and_label(Role::RadioButton, label);
+        assert!(!node.accesskit_node().is_disabled(), "{label} is enabled");
+    }
+    assert!(is_on(&harness, "256"), "the nearest size the device allows");
+    assert!(
+        harness
+            .query_by_role_and_label(Role::RadioButton, "48 kHz")
+            .is_some()
+    );
+    assert!(
+        harness
+            .query_by_role_and_label(Role::RadioButton, "44.1 kHz")
+            .is_none(),
+        "a rate the device lacks is not offered"
+    );
+}
+
+#[test]
+fn m1_ac_29_settings_are_stored_and_used_at_the_next_start() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let path = folder.path().join("s4mpler").join("settings.json");
+    let device = SimulatedDevice::named("Speakers", 44_100..=48_000, 64..=512);
+    let mut harness = start_app_on(device.host(), Some(path.clone()));
+    open_settings(&mut harness);
+    choose(&mut harness, "512");
+    choose(&mut harness, "44.1 kHz");
+    drop(harness);
+    assert!(path.exists(), "the settings are stored");
+
+    let device = SimulatedDevice::named("Speakers", 44_100..=48_000, 64..=512);
+    let mut harness = start_app_on(device.host(), Some(path));
+
+    assert_eq!(device.streams_built(), 1, "audio opens once, as stored");
+    assert_eq!(device.render_buffer().len(), 512, "the stored buffer size");
+    // The 250 ms test sound at the stored 44.1 kHz.
+    assert_eq!(sounding_frames(&mut harness, &device, 30), 11_025);
+}
+
+#[test]
+fn m1_ac_29_settings_window_matches_the_approved_snapshot() {
+    let device = SimulatedDevice::named("Speakers", 44_100..=48_000, 64..=512);
+    let mut harness = start_app_rendered(&device);
+    open_settings(&mut harness);
+
+    harness.snapshot("m1_ac_29_settings_window");
+}
+
+/// The Settings window, like the main window, paints only through the active Kit.
+#[test]
+fn m1_ac_33_settings_window_uses_a_new_kit_from_the_next_frame() {
+    const KIT_SWAP: &str = include_str!("../../s4mpler-gallery/tests/kits/kit-swap/kit.json");
+    let device = SimulatedDevice::new();
+    let mut harness = start_app_rendered(&device);
+    open_settings(&mut harness);
 
     let kit_swap = s4mpler_ui::Kit::from_json(KIT_SWAP).expect("kit-swap is a valid Kit");
     s4mpler_ui::set_kit(&harness.ctx, kit_swap);

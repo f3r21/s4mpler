@@ -26,6 +26,8 @@ pub const PAD_BAR_HEIGHT: f32 = 3.0;
 pub const PAD_DROP_DASH: f32 = 4.0;
 /// Gap of a Pad's dashed drop-target border.
 pub const PAD_DROP_GAP: f32 = 3.0;
+/// Width and height of the triangle on a Select field (`design/components/Select.md`).
+pub const SELECT_GLYPH: f32 = 8.0;
 
 /// Every size, space and type style the widgets read.
 #[derive(Clone, Debug)]
