@@ -4,6 +4,8 @@
 #   scripts/claude-review-verdict.sh <result-file> <body-file>
 # <result-file> is the JSON result of `claude -p --output-format json` (missing or
 # empty if Claude Code did not run); its `structured_output` holds the findings.
+# REVIEW_ISSUES, if set, lists the issues the review was given as its spec; the log
+# shows them next to the turns and the permission denials of the run.
 # Exit 0: pass (no blocking finding, or the API credit is exhausted);
 # exit 1: blocking findings; exit 2: the review did not run.
 # In GitHub Actions it also sets the step output `outcome`: ok, blocking,
@@ -20,7 +22,11 @@ body="${2:?usage: $0 <result-file> <body-file>}"
 output=""
 if [ -s "$result" ]; then
   echo "Claude Code ended with:"
-  jq -c '{subtype, is_error, num_turns, total_cost_usd, api_error_status,
+  jq -c --arg issues "${REVIEW_ISSUES:-}" '{subtype, is_error, num_turns,
+          issues: ($issues | if . == "" then "none (no spec available)" else . end),
+          permission_denials: (.permission_denials // [] | length),
+          denied: [.permission_denials[]? | .tool_input.command // .tool_name],
+          total_cost_usd, api_error_status,
           result: (if .structured_output then null else .result end)}' "$result" || true
   output="$(jq -c '.structured_output // empty' "$result" 2>/dev/null || true)"
 fi
