@@ -38,6 +38,28 @@ jobs:
           path: crates/*/tests/snapshots/
           if-no-files-found: ignore
 
+  # The M0 end-to-end scenario (#8): from a fresh checkout, without a cache, through
+  # `cargo xtask ci` and `cargo xtask bundle` to key 1 on the simulated audio device.
+  m0-scenario:
+    runs-on: macos-latest
+    steps:
+      - name: Require Apple Silicon
+        run: test "$(uname -m)" = arm64
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-deny@0.22.3
+      - run: scripts/m0-scenario.sh
+      - name: Probe launching the bundled app
+        continue-on-error: true
+        run: |
+          target/bundle/s4mpler.app/Contents/MacOS/s4mpler > app.log 2>&1 &
+          pid=$!
+          sleep 10
+          if kill -0 "$pid" 2>/dev/null; then echo "app still running after 10 s"; kill "$pid"; else status=0; wait "$pid" || status=$?; echo "app exited with $status"; cat app.log; exit 1; fi
+
   # PROTOTYPE (M0-06, #7): the Signalsmith Stretch spike. Builds cold, without
   # a cache, so its log gives honest build timings. Delete this job with
   # spikes/s4mpler-stretch when the real stretch crate lands (M5).
