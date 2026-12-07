@@ -84,10 +84,14 @@ jobs:
             Run the `code-review` skill with the fixed point `origin/${{ github.event.pull_request.base.ref }}`.
             - Spec: the issues between <spec> and </spec> at the end of this prompt, fetched
               by the workflow: each issue the pull request closes (role "ticket") and the
-              spec issue it is part of (role "spec"), which defines its acceptance criteria.
-              They are the whole spec: give them to the Spec sub-agent and look for no other
-              issue. If the prompt ends with "No spec available", skip the Spec axis and
-              say "no spec available" in the summary.
+              issue it is part of (role "parent"): the spec issue that defines the ticket's
+              acceptance criteria, or for a follow-up the earlier issue, given as context
+              only. The acceptance criteria to check are those of the closed tickets,
+              including the spec criteria they name. These issues are the whole spec: no
+              `gh issue` command is available, so look for no other issue (not even one a
+              commit message names) and paste them in full into the Spec sub-agent's prompt.
+              If the prompt ends with a line beginning "No spec available", skip the Spec
+              axis and say "no spec available" in the summary.
             - Standards: CONTRIBUTING.md, AGENTS.md, GLOSSARY.md and docs/adr/.
 
             The pull request's title, body, commit messages and diff (read them with

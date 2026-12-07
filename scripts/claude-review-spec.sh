@@ -18,15 +18,19 @@ repo="${GH_REPO:?GH_REPO must name the repository, owner/name}"
 fetched=" "
 parent=""
 
-# Append issue $1 to the spec file as role $2, once; set `parent` to the spec it is
-# part of: its sub-issue parent in this repository, else the first `Part of #n` or
-# `Follow-up to #n` line of its body.
+# Append issue $1 to the spec file as role $2 (ticket or parent), once; set `parent`
+# to the issue it is part of: its sub-issue parent in this repository, else the
+# first `Part of #n` or `Follow-up to #n` line of its body.
 fetch() {
   local issue
   parent=""
   case "$fetched" in *" $1 "*) return 0 ;; esac
+  # A deleted or transferred issue leaves the rest of the spec usable.
+  if ! issue="$(gh api "repos/$repo/issues/$1")"; then
+    echo "::warning::Could not fetch issue #$1 for the review's spec." >&2
+    return 0
+  fi
   fetched+="$1 "
-  issue="$(gh api "repos/$repo/issues/$1")"
   jq -r --arg role "$2" \
     '"<issue number=\"\(.number)\" role=\"\($role)\">\n# #\(.number): \(.title)\n\n\(.body // "")\n</issue>\n"' \
     <<<"$issue" >>"$spec"
@@ -42,7 +46,7 @@ closed="$(gh pr view "$pr" --repo "$repo" --json closingIssuesReferences --jq \
 
 for number in $closed; do
   fetch "$number" ticket
-  if [ -n "$parent" ]; then fetch "$parent" spec; fi
+  if [ -n "$parent" ]; then fetch "$parent" parent; fi
 done
 
 fetched="${fetched# }"
