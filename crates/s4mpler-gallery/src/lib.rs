@@ -3,11 +3,18 @@
 //! (ADR-0010).
 
 use eframe::egui;
-use s4mpler_ui::{KeyCap, Pad, PadDrop, PadPosition, PadState, active_kit, tokens};
+use s4mpler_ui::{
+    KeyCap, Pad, PadDrop, PadPosition, PadState, SOURCE_LIST_WIDTH, SourceItem, SourceItemState,
+    active_kit, tokens,
+};
 
 /// Room a story is drawn in: one compact Pad of the Chop View's 4 × 4 grid, plus padding.
 /// A gallery canvas, not a design value.
 pub const STORY_SIZE: egui::Vec2 = egui::vec2(132.0, 96.0);
+
+/// Room a SourceItem story is drawn in: the Sources list's width, one row high, plus
+/// padding. A gallery canvas, not a design value.
+pub const SOURCE_ITEM_STORY_SIZE: egui::Vec2 = egui::vec2(SOURCE_LIST_WIDTH, 88.0);
 
 /// One widget in one state.
 #[derive(Clone, Debug, PartialEq)]
@@ -27,6 +34,8 @@ pub enum StoryInput {
     Pad(PadState),
     /// A KeyCap and its key.
     KeyCap(String),
+    /// A row of the Sources list.
+    SourceItem(SourceItemState),
 }
 
 /// Every story, in gallery order.
@@ -85,10 +94,58 @@ pub fn stories() -> Vec<Story> {
             component: "KeyCap",
             input: StoryInput::KeyCap("Q".to_owned()),
         },
+        source_item(
+            "source_item_shown",
+            SourceItemState {
+                shown: true,
+                ..source(
+                    "Strings and keys.aiff",
+                    "3:18.000 · 44.1 kHz · stereo · 6 Chops",
+                )
+            },
+        ),
+        source_item(
+            "source_item_other",
+            source("Drum take 07.flac", "1:05.000 · 48 kHz · stereo · 3 Chops"),
+        ),
+        source_item(
+            "source_item_missing",
+            SourceItemState {
+                missing: true,
+                ..source("Street ambience.wav", "Missing from sources/")
+            },
+        ),
     ]
 }
 
+/// A Source that is not shown and not missing.
+fn source(name: &str, details: &str) -> SourceItemState {
+    SourceItemState {
+        name: name.to_owned(),
+        details: details.to_owned(),
+        shown: false,
+        missing: false,
+    }
+}
+
+fn source_item(name: &'static str, state: SourceItemState) -> Story {
+    Story {
+        name,
+        component: "SourceItem",
+        input: StoryInput::SourceItem(state),
+    }
+}
+
 impl Story {
+    /// The room the story is drawn in.
+    #[must_use]
+    pub fn size(&self) -> egui::Vec2 {
+        match self.input {
+            StoryInput::SourceItem(_) => SOURCE_ITEM_STORY_SIZE,
+            StoryInput::Pad(_) | StoryInput::KeyCap(_) => STORY_SIZE,
+        }
+    }
+
     /// Draws the story's widget on the Shell of the active Kit.
     pub fn show(&self, ui: &mut egui::Ui) {
         let kit = active_kit(ui.ctx());
@@ -103,6 +160,9 @@ impl Story {
                 StoryInput::KeyCap(key) => {
                     ui.add(KeyCap::new(key));
                 }
+                StoryInput::SourceItem(state) => {
+                    ui.add(SourceItem::new(state));
+                }
             });
     }
 
@@ -113,6 +173,14 @@ impl Story {
             StoryInput::KeyCap(key) => {
                 ui.label("Key");
                 ui.text_edit_singleline(key);
+            }
+            StoryInput::SourceItem(state) => {
+                ui.label("Name");
+                ui.text_edit_singleline(&mut state.name);
+                ui.label("Details");
+                ui.text_edit_singleline(&mut state.details);
+                ui.checkbox(&mut state.shown, "Shown");
+                ui.checkbox(&mut state.missing, "Missing");
             }
         }
     }

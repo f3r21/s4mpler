@@ -3,9 +3,14 @@
 //! Engine processing runs under `assert_no_alloc` in tests (ADR-0005): with the
 //! allocator below, a heap allocation or deallocation inside it aborts the test binary.
 
+// Each test binary uses its own part of the support.
+#![allow(dead_code, unused_imports)]
+
 pub mod simulated_device;
 #[path = "../../../s4mpler-engine/tests/support/wav.rs"]
 pub mod wav;
+
+use std::path::{Path, PathBuf};
 
 use egui_kittest::{Harness, HarnessBuilder};
 use s4mpler_app::App;
@@ -25,10 +30,31 @@ pub fn start_app_rendered(device: &SimulatedDevice) -> Harness<'static, App> {
     start_app_with(Harness::builder().wgpu(), device)
 }
 
+/// The app as it starts, on `device`, with its Project in `project_folder`; the file
+/// dialog of ⌘I picks `picked` every time it opens.
+pub fn start_app_in(
+    device: &SimulatedDevice,
+    project_folder: &Path,
+    picked: Vec<PathBuf>,
+) -> Harness<'static, App> {
+    let host = device.host();
+    let project_folder = project_folder.to_owned();
+    let mut harness = Harness::builder().build_eframe(move |cc| {
+        App::new(cc, &host, project_folder, Box::new(move || picked.clone()))
+            .expect("the app opens the simulated device")
+    });
+    harness.run();
+    harness
+}
+
 fn start_app_with(builder: HarnessBuilder<App>, device: &SimulatedDevice) -> Harness<'static, App> {
     let host = device.host();
-    let mut harness = builder
-        .build_eframe(move |cc| App::new(cc, &host).expect("the app opens the simulated device"));
+    // The app writes into its Project folder only when a Source is imported.
+    let project_folder = std::env::temp_dir().join("s4mpler-tests-never-written.s4mpler");
+    let mut harness = builder.build_eframe(move |cc| {
+        App::new(cc, &host, project_folder, Box::new(Vec::new))
+            .expect("the app opens the simulated device")
+    });
     harness.run();
     harness
 }

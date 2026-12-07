@@ -17,7 +17,7 @@ use crate::tokens::{PAD_BAR_HEIGHT, PAD_DROP_DASH, PAD_DROP_GAP, Tokens, tokens}
     clippy::cast_sign_loss,
     reason = "radius tokens are small whole numbers of points"
 )]
-fn corner(points: f32) -> CornerRadius {
+pub(crate) fn corner(points: f32) -> CornerRadius {
     CornerRadius::same(points.round() as u8)
 }
 

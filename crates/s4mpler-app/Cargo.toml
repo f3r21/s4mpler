@@ -11,8 +11,12 @@ publish.workspace = true
 anyhow = "1.0.105"
 cpal = "0.18.2"
 eframe = { version = "0.38.0", default-features = false, features = ["wgpu", "accesskit"] }
+muda = { version = "0.22.2", default-features = false }
+rfd = { version = "0.18.0", default-features = false }
 rtrb = "0.4.1"
 s4mpler-engine.workspace = true
+s4mpler-media.workspace = true
+s4mpler-project.workspace = true
 s4mpler-ui.workspace = true
 tracing = "0.1.44"
 
@@ -25,3 +29,4 @@ egui_kittest = { version = "0.38.0", features = ["wgpu", "snapshot", "eframe"] }
 hound.workspace = true
 # Tests run engine processing under the allocation guard (ADR-0005).
 s4mpler-engine = { workspace = true, features = ["alloc-guard"] }
+tempfile = "3.27.0"

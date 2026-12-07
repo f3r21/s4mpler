@@ -35,6 +35,7 @@ pub enum PadCommand {
 pub struct AudioOutput {
     commands: rtrb::Producer<PadCommand>,
     errors: rtrb::Consumer<cpal::Error>,
+    sample_rate: SampleRate,
     _stream: cpal::Stream,
 }
 
@@ -86,8 +87,14 @@ impl AudioOutput {
         Ok(Self {
             commands,
             errors,
+            sample_rate,
             _stream: stream,
         })
+    }
+
+    /// The rate the engine renders at: the device's.
+    pub fn sample_rate(&self) -> SampleRate {
+        self.sample_rate
     }
 
     /// Sends `command` to the engine, which applies it before the next buffer it
