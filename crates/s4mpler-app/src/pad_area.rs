@@ -7,7 +7,7 @@ use std::sync::Arc;
 use eframe::egui::{self, Key, Rect, vec2};
 use s4mpler_engine::{Pads, StereoBuffer};
 use s4mpler_project::{Bank, PadId, PadSettings, Project, TriggerMode, VoiceMode};
-use s4mpler_ui::{KeyCap, Pad, PadPosition, PadSize, PadState, active_kit, tokens};
+use s4mpler_ui::{KeyCap, Pad, PadDrop, PadPosition, PadSize, PadState, active_kit, tokens};
 
 use crate::audio::PadCommand;
 use crate::engine_pad;
@@ -56,6 +56,15 @@ impl ChopView {
         })
         .unwrap_or_default()
     }
+}
+
+/// What the user did in the Pad area this frame.
+#[derive(Default)]
+pub(crate) struct PadAreaInput {
+    /// What the engine has to do for the Pads.
+    pub commands: Vec<PadCommand>,
+    /// A Pad holding a Chop was dropped on another Pad: the first onto the second.
+    pub moved: Option<(PadId, PadId)>,
 }
 
 /// The Pad area's state: what each Pad's Chop looks like, the shown Bank, the selected
@@ -113,6 +122,36 @@ impl PadArea {
         self.chops[&pad].length.as_deref()
     }
 
+    /// Plays `pad` from a control other than its Pad, such as Play Chop, the way a Pad
+    /// plays: from the pointer press on `response` until the button goes up, or once for
+    /// a click from the accessibility tree. Returns what the engine has to do.
+    pub(crate) fn audition(
+        &mut self,
+        ui: &egui::Ui,
+        response: &egui::Response,
+        pad: PadId,
+    ) -> Vec<PadCommand> {
+        let (pressed, released) = ui.input(|input| {
+            (
+                input.pointer.primary_pressed(),
+                input.pointer.primary_released(),
+            )
+        });
+        let id = engine_pad(pad);
+        if pressed && response.contains_pointer() {
+            if released {
+                // Pressed and let go in one frame, after `show` looked for the release.
+                return vec![PadCommand::Press(id), PadCommand::Release(id)];
+            }
+            self.held_click = Some(pad);
+            vec![PadCommand::Press(id)]
+        } else if response.clicked() && !released {
+            vec![PadCommand::Press(id), PadCommand::Release(id)]
+        } else {
+            Vec::new()
+        }
+    }
+
     /// Applies this frame's key events in order: ← and → switch Bank without wrapping,
     /// when `bank_keys`; a Pad key plays its Pad of the shown Bank, stops it with ⇧, and
     /// releases the Pad it started when it goes up. Keys pressed with ⌘ or ⌃ are
@@ -165,16 +204,18 @@ impl PadArea {
 
     /// Draws the Bank, the 4 × 4 grid of the shown Bank's Pads in `size` and the key
     /// legend. A Pad pressed with the pointer is selected and plays until the button goes
-    /// up. Returns what the engine has to do.
+    /// up. A Pad holding a Chop can be dragged onto another Pad, which shows what the drop
+    /// will do while the pointer is over it (M1-AC-31). Returns what the user did.
     pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,
         project: &Project,
         size: PadSize,
-    ) -> Vec<PadCommand> {
+    ) -> PadAreaInput {
         let kit = active_kit(ui.ctx());
         let tokens = tokens();
         let mut commands = Vec::new();
+        let mut moved = None;
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = tokens.space.s2;
@@ -191,9 +232,27 @@ impl PadArea {
         let origin = ui.cursor().min;
         let pointer_pressed = ui.input(|input| input.pointer.primary_pressed());
         let selected_before = self.selected;
+        let dragged = egui::DragAndDrop::payload::<PadId>(ui.ctx()).map(|pad| *pad);
+        let pointer = ui.input(|input| input.pointer.latest_pos());
         for (index, (_, key)) in PAD_KEYS.iter().enumerate() {
             let id = pad_of(self.bank, index);
             let chop = &self.chops[&id];
+            let (row, column) = (index / GRID_COLUMNS, index % GRID_COLUMNS);
+            let rect = Rect::from_min_size(
+                origin + vec2(column as f32 * (width + gap), row as f32 * (height + gap)),
+                vec2(width, height),
+            );
+            let has_chop = project.pad(id).chop.is_some();
+            let drop = match (dragged, pointer) {
+                (Some(from), Some(pointer)) if from != id && rect.contains(pointer) => {
+                    Some(if has_chop {
+                        PadDrop::Swap
+                    } else {
+                        PadDrop::Move
+                    })
+                }
+                _ => None,
+            };
             let state = PadState {
                 chop: chop
                     .length
@@ -201,14 +260,18 @@ impl PadArea {
                     .map(|length| summary(length, &project.pad(id).settings)),
                 waveform: Arc::clone(&chop.waveform),
                 selected: id == self.selected,
+                drop,
                 ..PadState::empty(&pad_name(id), key, position(index))
             };
-            let (row, column) = (index / GRID_COLUMNS, index % GRID_COLUMNS);
-            let rect = Rect::from_min_size(
-                origin + vec2(column as f32 * (width + gap), row as f32 * (height + gap)),
-                vec2(width, height),
-            );
             let response = ui.put(rect, Pad::new(&state).size(size));
+            if has_chop {
+                response.dnd_set_drag_payload(id);
+            }
+            if let Some(from) = response.dnd_release_payload::<PadId>()
+                && *from != id
+            {
+                moved = Some((*from, id));
+            }
             if pointer_pressed && response.contains_pointer() {
                 self.selected = id;
                 commands.push(PadCommand::Press(engine_pad(id)));
@@ -231,7 +294,7 @@ impl PadArea {
         }
         if size == PadSize::Compact {
             // The Chop View has no room for the key legend (`chop-view.png`).
-            return commands;
+            return PadAreaInput { commands, moved };
         }
         ui.add_space(tokens.space.s3);
 
@@ -243,12 +306,12 @@ impl PadArea {
             ui.add(KeyCap::new("⇧ + key"));
             ui.label(tokens.text.label.job("STOP PAD", kit.colors.text_4));
         });
-        commands
+        PadAreaInput { commands, moved }
     }
 }
 
 /// Pad `index` (0 to 15) of `bank`.
-fn pad_of(bank: Bank, index: usize) -> PadId {
+pub(crate) fn pad_of(bank: Bank, index: usize) -> PadId {
     let number = u8::try_from(index + 1).expect("a Pad index is 0 to 15");
     PadId::new(bank, number).expect("a Pad index is 0 to 15")
 }
@@ -266,7 +329,7 @@ fn step_bank(bank: Bank, step: isize) -> Bank {
     Bank::ALL[index.saturating_add_signed(step).min(last)]
 }
 
-fn bank_name(bank: Bank) -> &'static str {
+pub(crate) fn bank_name(bank: Bank) -> &'static str {
     match bank {
         Bank::A => "A",
         Bank::B => "B",
