@@ -40,7 +40,8 @@ jobs:
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      # No rust-cache: this job can write releases, so it never restores a cache that
+      # another workflow could have poisoned. It builds cold.
       - run: cargo xtask bundle
       - name: Zip the app
         id: zip
