@@ -185,10 +185,11 @@ impl PadArea {
                 continue;
             };
             let key = physical_key.unwrap_or(*key);
-            match key {
-                Key::ArrowLeft if *pressed && bank_keys => self.bank = step_bank(self.bank, -1),
-                Key::ArrowRight if *pressed && bank_keys => self.bank = step_bank(self.bank, 1),
-                _ => {}
+            if let Some(&(_, _, step)) = BANK_KEYS.iter().find(|(bank_key, ..)| *bank_key == key)
+                && *pressed
+                && bank_keys
+            {
+                self.bank = step_bank(self.bank, step);
             }
             if *pressed && (modifiers.command || modifiers.ctrl) {
                 continue;
@@ -232,8 +233,9 @@ impl PadArea {
             ui.spacing_mut().item_spacing.x = tokens.space.s2;
             ui.label(tokens.text.label.job("BANK", kit.colors.text_4));
             ui.label(tokens.text.value.job(bank_name(self.bank), kit.colors.text));
-            ui.add(KeyCap::new("←"));
-            ui.add(KeyCap::new("→"));
+            for (_, cap, _) in BANK_KEYS {
+                ui.add(KeyCap::new(cap));
+            }
         });
         ui.add_space(tokens.space.s2);
 
@@ -304,22 +306,17 @@ impl PadArea {
         {
             commands.push(PadCommand::Release(engine_pad(held)));
         }
-        if size == PadSize::Compact {
-            // The Chop View has no room for the key legend (`chop-view.png`).
-            return PadAreaInput { commands, moved };
-        }
-        ui.add_space(tokens.space.s3);
-
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = tokens.space.s2;
-            ui.add(KeyCap::new("1–V"));
-            ui.label(tokens.text.label.job("PLAY", kit.colors.text_4));
-            ui.add_space(tokens.space.s4);
-            ui.add(KeyCap::new("⇧ + key"));
-            ui.label(tokens.text.label.job("STOP PAD", kit.colors.text_4));
-        });
         PadAreaInput { commands, moved }
     }
+}
+
+/// The keys that switch Bank: each key, its cap and how many Banks it steps.
+pub(crate) const BANK_KEYS: [(Key, &str, isize); 2] =
+    [(Key::ArrowLeft, "←", -1), (Key::ArrowRight, "→", 1)];
+
+/// The cap that names all 16 Pad keys at once, from the first to the last: `1–V`.
+pub(crate) fn pad_keys_cap() -> String {
+    format!("{}–{}", PAD_KEYS[0].1, PAD_KEYS[PAD_KEYS.len() - 1].1)
 }
 
 /// Pad `index` (0 to 15) of `bank`.

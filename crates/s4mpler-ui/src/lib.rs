@@ -44,7 +44,7 @@ pub use waveform::{
     ChopEdge, ChopMark, ChopStrip, ChopStripEntry, EdgeDrag, Overview, OverviewState, ViewResponse,
     Waveform, ZOOM_MIN_FRAMES, Zoom, ZoomState, scrolled, zoomed,
 };
-pub use widgets::{KeyCap, Pad, PadDrop, PadSize, PadState};
+pub use widgets::{KeyCap, KeyLegend, Pad, PadDrop, PadSize, PadState};
 
 /// Where the active Kit lives in the egui context's memory.
 fn kit_id() -> egui::Id {

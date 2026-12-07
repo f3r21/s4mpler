@@ -72,6 +72,50 @@ impl Widget for KeyCap<'_> {
     }
 }
 
+/// A row of keys, each a [`KeyCap`] followed by what it does in capitals
+/// (`design/components/KeyLegend.md`).
+pub struct KeyLegend<'a> {
+    keys: &'a [(&'a str, &'a str)],
+}
+
+impl<'a> KeyLegend<'a> {
+    /// A legend of `keys`: each the key's cap and what it does, e.g. `("T", "TAP")`.
+    #[must_use]
+    pub fn new(keys: &'a [(&'a str, &'a str)]) -> Self {
+        Self { keys }
+    }
+}
+
+impl Widget for KeyLegend<'_> {
+    fn ui(self, ui: &mut Ui) -> Response {
+        let kit = active_kit(ui.ctx());
+        let tokens = tokens();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = tokens.space.s4;
+            for &(key, action) in self.keys {
+                let cap = KeyCap::new(key);
+                let (cap_galley, cap_size) = cap.layout(ui, &kit, tokens);
+                let text = ui.fonts_mut(|fonts| {
+                    fonts.layout_job(tokens.text.label.job(action, kit.colors.text_4))
+                });
+                let height = cap_size.y.max(text.size().y);
+                let size = vec2(cap_size.x + tokens.space.s2 + text.size().x, height);
+                let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+                if ui.is_rect_visible(rect) {
+                    let cap_rect = Align2::LEFT_CENTER.anchor_size(rect.left_center(), cap_size);
+                    KeyCap::paint(ui, cap_rect, cap_galley, &kit, tokens);
+                    let at = pos2(cap_rect.right() + tokens.space.s2, rect.center().y);
+                    let text_at = Align2::LEFT_CENTER.anchor_size(at, text.size()).min;
+                    ui.painter().galley(text_at, text, kit.colors.text_4);
+                }
+                let name = format!("{key} {action}");
+                response.widget_info(|| WidgetInfo::labeled(Role::Label, true, &name));
+            }
+        })
+        .response
+    }
+}
+
 /// What dropping the dragged Pad on this one will do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PadDrop {

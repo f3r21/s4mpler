@@ -7,6 +7,7 @@ use s4mpler_ui::PadSize;
 
 use crate::chop_view::{self, ChopViewState, ShownSource, SourceWaveform};
 use crate::menu::MenuCommand;
+use crate::shortcuts::{CHOP_VIEW_KEYS, ChopKey, UNDO};
 use crate::{App, Transport, View};
 
 impl eframe::App for App {
@@ -77,25 +78,18 @@ impl eframe::App for App {
                 View::Play => View::Chop,
             };
         }
-        if self.view == View::Chop
-            && !typing
-            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Space))
-        {
-            self.toggle_source();
-        }
-        if self.view == View::Chop
-            && !typing
-            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Enter))
-        {
-            self.make_chop();
-        }
         self.follow_playback(&ctx);
-        // After following playback, so the tap lands where the Source has played to.
-        if self.view == View::Chop
-            && !typing
-            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::T))
-        {
-            self.tap();
+        // After following playback, so a tap lands where the Source has played to.
+        if self.view == View::Chop && !typing {
+            for (key, _, _, action) in CHOP_VIEW_KEYS {
+                if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key)) {
+                    match action {
+                        ChopKey::PlaySource => self.toggle_source(),
+                        ChopKey::Tap => self.tap(),
+                        ChopKey::MakeChop => self.make_chop(),
+                    }
+                }
+            }
         }
 
         let mut commands = if typing {
@@ -112,6 +106,13 @@ impl eframe::App for App {
             .resizable(false)
             .frame(panel)
             .show(ui, |ui| self.toolbar(ui));
+        let bar = egui::Frame::new()
+            .fill(kit.colors.panel)
+            .inner_margin(egui::vec2(tokens.space.s4, tokens.space.s2));
+        egui::Panel::bottom("shortcuts")
+            .resizable(false)
+            .frame(bar)
+            .show(ui, |ui| self.shortcut_bar(ui));
         if self.view == View::Chop {
             egui::Panel::left("sources")
                 .resizable(false)
@@ -242,14 +243,13 @@ fn key_commands(input: &mut egui::InputState) -> Vec<MenuCommand> {
 /// The undo and redo commands of the keys pressed this frame, taken out of `input`: the
 /// native menu's accelerators take them in the app, egui gets them in tests.
 fn undo_keys(input: &mut egui::InputState) -> Vec<MenuCommand> {
-    let command = egui::Modifiers::COMMAND;
     // ⇧⌘Z first: matching ignores an extra ⇧.
     [
-        (command | egui::Modifiers::SHIFT, MenuCommand::Redo),
-        (command, MenuCommand::Undo),
+        (UNDO.modifiers | egui::Modifiers::SHIFT, MenuCommand::Redo),
+        (UNDO.modifiers, MenuCommand::Undo),
     ]
     .into_iter()
-    .filter(|&(modifiers, _)| input.consume_key(modifiers, egui::Key::Z))
+    .filter(|&(modifiers, _)| input.consume_key(modifiers, UNDO.logical_key))
     .map(|(_, command)| command)
     .collect()
 }

@@ -7,10 +7,13 @@ use std::sync::Arc;
 use eframe::egui;
 use s4mpler_ui::{
     Button, CHOP_STRIP_HEIGHT, Choice, ChopMark, ChopStrip, ChopStripEntry, Fader, Glyph, KeyCap,
-    LedToggle, OVERVIEW_HEIGHT, Overview, OverviewState, Pad, PadDrop, PadPosition, PadSize,
-    PadState, PadTone, Readout, SOURCE_LIST_WIDTH, Segmented, Select, SourceItem, SourceItemState,
-    Unit, Waveform, ZOOM_HEIGHT, Zoom, ZoomState, active_kit, tokens,
+    KeyLegend, LedToggle, OVERVIEW_HEIGHT, Overview, OverviewState, Pad, PadDrop, PadPosition,
+    PadSize, PadState, PadTone, Readout, SOURCE_LIST_WIDTH, Segmented, Select, SourceItem,
+    SourceItemState, Unit, Waveform, ZOOM_HEIGHT, Zoom, ZoomState, active_kit, tokens,
 };
+
+/// The height of a KeyLegend story: one row of keys.
+const KEY_LEGEND_STORY_HEIGHT: f32 = 48.0;
 
 /// Room a Pad or KeyCap story is drawn in: one compact Pad of the Chop View's 4 × 4 grid,
 /// plus padding. A gallery canvas, not a design value.
@@ -56,6 +59,8 @@ pub enum StoryInput {
     Pad(PadState, PadSize),
     /// A KeyCap and its key.
     KeyCap(String),
+    /// A KeyLegend and its keys: each a cap and what the key does.
+    KeyLegend(Vec<(String, String)>),
     /// A Segmented, its options and the one that is on.
     Segmented {
         /// The options.
@@ -482,11 +487,30 @@ pub fn stories() -> Vec<Story> {
         .map(|(_, name, state)| pad(*name, state.clone(), PadSize::Large));
     compact
         .chain(large)
-        .chain([Story {
-            name: "keycap",
-            component: "KeyCap",
-            input: StoryInput::KeyCap("Q".to_owned()),
-        }])
+        .chain([
+            Story {
+                name: "keycap",
+                component: "KeyCap",
+                input: StoryInput::KeyCap("Q".to_owned()),
+            },
+            Story {
+                name: "key_legend",
+                component: "KeyLegend",
+                input: StoryInput::KeyLegend(
+                    [
+                        ("Space", "PLAY"),
+                        ("T", "TAP"),
+                        ("Return", "MAKE CHOP"),
+                        ("1–V", "PADS"),
+                        ("⇧ + key", "STOP PAD"),
+                        ("← →", "BANK"),
+                        ("Cmd+Z", "UNDO"),
+                    ]
+                    .map(|(cap, action)| (cap.to_owned(), action.to_owned()))
+                    .to_vec(),
+                ),
+            },
+        ])
         .chain([
             source_item(
                 "source_item_shown",
@@ -709,6 +733,7 @@ impl Story {
             StoryInput::ChopStrip(_) => egui::vec2(WAVE_STORY_WIDTH, CHOP_STRIP_HEIGHT + 32.0),
             StoryInput::Fader { .. } => FADER_STORY_SIZE,
             StoryInput::Readout { .. } | StoryInput::LedToggle { .. } => CONTROL_STORY_SIZE,
+            StoryInput::KeyLegend(_) => egui::vec2(WAVE_STORY_WIDTH, KEY_LEGEND_STORY_HEIGHT),
         }
     }
 
@@ -725,6 +750,13 @@ impl Story {
                 }
                 StoryInput::KeyCap(key) => {
                     ui.add(KeyCap::new(key));
+                }
+                StoryInput::KeyLegend(keys) => {
+                    let keys: Vec<(&str, &str)> = keys
+                        .iter()
+                        .map(|(cap, action)| (cap.as_str(), action.as_str()))
+                        .collect();
+                    ui.add(KeyLegend::new(&keys));
                 }
                 StoryInput::Segmented { choices, value } => {
                     let mut value = value.clone();
@@ -798,6 +830,14 @@ impl Story {
             StoryInput::KeyCap(key) => {
                 ui.label("Key");
                 ui.text_edit_singleline(key);
+            }
+            StoryInput::KeyLegend(keys) => {
+                for (cap, action) in keys {
+                    ui.horizontal(|ui| {
+                        ui.text_edit_singleline(cap);
+                        ui.text_edit_singleline(action);
+                    });
+                }
             }
             StoryInput::Segmented { choices, value } => edit_choices(ui, choices, value),
             StoryInput::Select {

@@ -16,6 +16,7 @@ mod project_files;
 mod session;
 mod settings;
 mod settings_window;
+mod shortcuts;
 mod transport;
 mod window;
 

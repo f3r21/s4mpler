@@ -262,6 +262,22 @@ impl AudioOutput {
         })
     }
 
+    /// What audio plays at, as the status line shows it: the device, its rate and the
+    /// frames per buffer the stream really uses, e.g. `Speakers · 48 kHz · 128`.
+    pub fn status(&self) -> String {
+        let OutputConfig {
+            device,
+            sample_rate,
+            buffer_frames,
+        } = &self.config;
+        let rate = crate::import::format_rate(sample_rate.hz());
+        let frames = self.stream.buffer_size().ok().or(*buffer_frames);
+        match frames {
+            Some(frames) => format!("{device} · {rate} · {frames}"),
+            None => format!("{device} · {rate}"),
+        }
+    }
+
     /// What the stream plays at.
     pub fn config(&self) -> &OutputConfig {
         &self.config

@@ -773,6 +773,45 @@ fn m1_ac_29_settings_offers_only_what_the_device_supports() {
     );
 }
 
+/// The status line names the output audio really plays at: on a device without the
+/// default 48 kHz and 128 frames, the rate and buffer size the device gave (#17).
+#[test]
+fn m1_ac_29_the_status_line_shows_the_output_audio_plays_at() {
+    let device = SimulatedDevice::named("Speakers", 44_100..=44_100, 512..=1024);
+    let harness = start_app_on(device.host(), None);
+
+    harness.get_by_label("Speakers · 44.1 kHz · 512");
+}
+
+/// The shortcut bar names the keys of the view it is in, as they work there.
+#[test]
+fn the_shortcut_bar_lists_the_keys_of_the_shown_view() {
+    let device = SimulatedDevice::new();
+    let mut harness = start_app(&device);
+    for key in ["1–V PLAY", "⇧ + key STOP PAD", "← → BANK", "Cmd+Z UNDO"] {
+        harness.get_by_label(key);
+    }
+    assert!(
+        harness.query_by_label("T TAP").is_none(),
+        "no Tap in the Play View"
+    );
+
+    harness.key_press(Key::Tab);
+    harness.run();
+
+    for key in [
+        "Space PLAY",
+        "T TAP",
+        "Return MAKE CHOP",
+        "1–V PADS",
+        "⇧ + key STOP PAD",
+        "← → BANK",
+        "Cmd+Z UNDO",
+    ] {
+        harness.get_by_label(key);
+    }
+}
+
 #[test]
 fn m1_ac_29_settings_are_stored_and_used_at_the_next_start() {
     let folder = tempfile::tempdir().expect("a temporary folder");
