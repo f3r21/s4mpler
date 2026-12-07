@@ -3,16 +3,12 @@
 mod audio;
 mod fonts;
 
-use anyhow::Context as _;
 use eframe::egui;
 
 use audio::AudioOutput;
 
 /// The app's name; the main window carries it as its title.
 pub const APP_NAME: &str = "s4mpler";
-
-/// The test sound, written by `build.rs` from `s4mpler_engine::test_sound`.
-const TEST_SOUND_WAV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/test-sound.wav"));
 
 /// The running app.
 pub struct App {
@@ -23,8 +19,7 @@ impl App {
     /// Loads the fonts and starts playing on `host`'s default output device.
     pub fn new(cc: &eframe::CreationContext<'_>, host: &cpal::Host) -> anyhow::Result<Self> {
         fonts::install(&cc.egui_ctx);
-        let pad = decode_wav(TEST_SOUND_WAV).context("decode the embedded test sound")?;
-        let audio = AudioOutput::open(host, pad)?;
+        let audio = AudioOutput::open(host, s4mpler_engine::test_sound())?;
         Ok(Self { audio })
     }
 }
@@ -57,20 +52,4 @@ fn pad_key_pressed(input: &egui::InputState) -> bool {
                 if physical_key.unwrap_or(*key) == egui::Key::Num1
         )
     })
-}
-
-fn decode_wav(bytes: &[u8]) -> anyhow::Result<s4mpler_engine::StereoBuffer> {
-    let mut reader = hound::WavReader::new(bytes)?;
-    let spec = reader.spec();
-    anyhow::ensure!(
-        spec.channels == 2,
-        "expected stereo, got {} channels",
-        spec.channels
-    );
-    let samples: Vec<f32> = reader.samples::<f32>().collect::<Result<_, _>>()?;
-    let frames = samples.as_chunks::<2>().0.to_vec();
-    Ok(s4mpler_engine::StereoBuffer::new(
-        s4mpler_engine::SampleRate::from_hz(spec.sample_rate),
-        frames,
-    ))
 }
