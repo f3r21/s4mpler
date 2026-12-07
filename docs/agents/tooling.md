@@ -28,6 +28,12 @@ Keep one source of truth per thing: instructions only in `AGENTS.md` (no `CLAUDE
 2. Open the folder in Claude Code and approve the project MCP server when asked; open it in Antigravity and trust the workspace.
 3. Permissions (which commands agents may run without asking) are personal: set them in your own Claude Code and Antigravity settings. The repository does not ship any.
 
+## Claude in CI
+
+- Pull requests are reviewed by Claude in CI (`claude-review`, ADR-0011, ticket M0-08) with the `code-review` skill.
+- It authenticates through workload identity federation: GitHub's OIDC token is exchanged for short-lived access through a service account of the Claude Console organization linked to the Max plan, and the federation rule accepts only this repository's pull-request workflows. The rule matches on token claims (`repository_owner_id`, `repository`, `event_name` = `pull_request`, `actor_id`), not on `sub`: this repository was created after 2026-07-15, so GitHub issues immutable subjects (`repo:f3r21@31838677/s4mpler@1486894349:…`) and a name-only subject pattern would never match. GitHub also withholds OIDC tokens from `pull_request` runs of forks. No API key exists to leak. That plan's monthly API credit covers the Claude API, the Agent SDK and `claude -p`, but not interactive Claude Code; interactive sessions on the Mac keep using the plan's own limits.
+- Auto-reload stays off in the Console, so CI can never spend beyond the monthly credit; when it runs out, the check passes with a notice until the credit renews.
+
 ## Known limits
 
 - If installing `rust-analyzer-lsp` says the plugin or the marketplace `claude-plugins-official` is not found, that Mac has not registered Anthropic's official marketplace: run `claude plugin marketplace add anthropics/claude-plugins-official`, then install again. The setup script does this itself.

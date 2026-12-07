@@ -14,7 +14,7 @@ Each milestone ends in something the maintainer can open and use. Order: walking
 
 | ID | Name | Delivers |
 |---|---|---|
-| M0 | Walking skeleton | CI, bundle, one key plays a sound, both test harnesses, RT guard, two spikes (system audio, Signalsmith FFI) |
+| M0 | Walking skeleton | CI, bundle, one key plays a sound, both test harnesses, RT guard, Claude review of pull requests, two spikes (system audio, Signalsmith FFI) |
 | M1 | Chops | Import, Chop View (three panels), several Sources, manual and tap chopping, 64 Pads with Pad Settings, Projects, undo/redo, `s4mpler-ui` and the component gallery |
 | M2 | Sequencer | Overdub with Quantize, Grid editing, Patterns, Time Signatures, Swing, Metronome, Count-in, Song |
 | M3 | Export | Mixdown, Stems, Chop Files with SFZ, MIDI |

@@ -4,7 +4,7 @@ Drafts of the milestone spec issues, in the `to-spec` template plus an Acceptanc
 
 | File | Issue title | State |
 |---|---|---|
-| `m0-walking-skeleton.md` | Spec: M0 Walking skeleton | Ready to publish; tickets drafted in `m0-tickets.md` |
+| `m0-walking-skeleton.md` | Spec: M0 Walking skeleton | Published as #1; tickets M0-01 to M0-08 are its sub-issues |
 | `m1-chops.md` | Spec: M1 Chops | Ready to publish; mockups approved 2026-12-07 |
 | `m2-sequencer.md` | Spec: M2 Sequencer | Ready to publish; needs approved mockups before UI tickets |
 | `m3-export.md` | Spec: M3 Export | Ready to publish; needs approved mockups before UI tickets |
@@ -17,7 +17,7 @@ Drafts of the milestone spec issues, in the `to-spec` template plus an Acceptanc
 
 1. Publish a spec as a GitHub issue labelled `ready-for-agent` (see `docs/agents/issue-tracker.md`), with the body of its file.
 2. Cut its tickets with `/to-tickets` when the milestone starts, not earlier, so they are written against the code that exists by then. Tickets are published `needs-triage`; the maintainer approves each one's acceptance criteria.
-3. Once a spec is published, the issue is the source of truth. Delete the draft file from this folder in the same PR that publishes it, and keep `v1-overview.md` up to date instead.
+3. Once a spec is published, the issue is the source of truth. Replace the draft file's content with a link to the issue in the next commit, and keep `v1-overview.md` up to date instead.
 
 ## Acceptance criteria
 
