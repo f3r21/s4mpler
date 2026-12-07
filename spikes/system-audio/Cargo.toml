@@ -1,0 +1,15 @@
+# PROTOTYPE for ticket #6 (M0-05). Throwaway: not a workspace member and not
+# part of the release build. Run it with run-spike.sh next to this file.
+[package]
+name = "system-audio-spike"
+version = "0.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+# Its own workspace, so the repository's workspace (and `cargo xtask ci`) ignores it.
+[workspace]
+
+[dependencies]
+cpal = "0.18.2"
+hound = "3.5.1"
