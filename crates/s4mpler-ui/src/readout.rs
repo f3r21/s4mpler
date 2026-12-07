@@ -98,6 +98,31 @@ impl<'a> Readout<'a> {
     fn field_id(id: Id) -> Id {
         id.with("typing")
     }
+
+    /// Makes the editable Readout whose response has `id` show `text` being typed, all
+    /// of it selected, from the next frame on, as a double-click does; `invalid` marks
+    /// text that Return could not confirm. Does nothing while it already edits. For
+    /// gallery stories.
+    pub fn begin_typing(ctx: &egui::Context, id: Id, text: &str, invalid: bool) {
+        if ctx.data(|data| data.get_temp::<Typing>(id)).is_some() {
+            return;
+        }
+        let field = Self::field_id(id);
+        let mut state = egui::text_edit::TextEditState::default();
+        state.cursor.set_char_range(Some(CCursorRange::two(
+            CCursor::new(0),
+            CCursor::new(text.chars().count()),
+        )));
+        state.store(ctx, field);
+        ctx.memory_mut(|memory| memory.request_focus(field));
+        let typing = Typing {
+            text: text.to_owned(),
+            invalid,
+            focused: false,
+        };
+        ctx.data_mut(|data| data.insert_temp(id, typing));
+        ctx.request_repaint();
+    }
 }
 
 impl Widget for Readout<'_> {
@@ -150,21 +175,10 @@ impl Widget for Readout<'_> {
         }
 
         let field = Self::field_id(id);
-        let mut typing = ui.data(|data| data.get_temp::<Typing>(id));
-        if typing.is_none() && response.double_clicked() {
-            let text = unit.bare(*value);
-            let mut state = egui::text_edit::TextEditState::default();
-            state.cursor.set_char_range(Some(CCursorRange::two(
-                CCursor::new(0),
-                CCursor::new(text.chars().count()),
-            )));
-            state.store(ui.ctx(), field);
-            ui.memory_mut(|memory| memory.request_focus(field));
-            typing = Some(Typing {
-                text,
-                ..Typing::default()
-            });
+        if response.double_clicked() {
+            Self::begin_typing(ui.ctx(), id, &unit.bare(*value), false);
         }
+        let typing = ui.data(|data| data.get_temp::<Typing>(id));
 
         if let Some(mut state) = typing {
             let border = if state.invalid {
@@ -186,6 +200,8 @@ impl Widget for Readout<'_> {
                 })
                 .desired_width(inner.width());
             let edited = ui.put(inner, edit);
+            ui.ctx()
+                .accesskit_node_builder(field, |node| node.set_label(name));
             if edited.changed() {
                 state.invalid = false;
             }

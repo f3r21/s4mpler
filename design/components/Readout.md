@@ -6,6 +6,6 @@ A recessed box that shows one value with its unit in B612 Mono; double-click tur
 
 **States.** Showing; editing (border `text`, focus ring, caret, the bare number selected); invalid entry (border `danger` until corrected or cancelled). Next to a `signal` LED while playing.
 
-**Behaviour.** Double-click edits. Return confirms, Esc cancels, the value clamps to its range. Units may be typed or omitted (`3.5k`, `3500 Hz`).
+**Behaviour.** Double-click edits. Return confirms, Esc cancels, the value clamps to its range. Units may be typed or omitted (`3.5k`, `3500 Hz`); a time without a unit is in ms, a frequency without one in Hz. The text offered for editing keeps the unit where the shown unit changes with the value (`180 ms`, `3.5k`).
 
-**egui.** `Readout::new(text)` and `Readout::editable(&mut value, parse)`; a `TextEdit` only while editing; AccessKit label is the parameter name.
+**egui.** `Readout::new(name, text)` and `Readout::editable(name, &mut value, unit, range)`; a `TextEdit` only while editing; AccessKit role `TextInput` (egui drops the name of a `Label`), named by the parameter, with the formatted value as its value and a SetValue action that takes typed text.

@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use eframe::egui;
 use s4mpler_ui::{
-    Choice, KeyCap, Pad, PadDrop, PadPosition, PadSize, PadState, SOURCE_LIST_WIDTH, Segmented,
-    Select, SourceItem, SourceItemState, active_kit, tokens,
+    Choice, Fader, KeyCap, LedToggle, Pad, PadDrop, PadPosition, PadSize, PadState, PadTone,
+    Readout, SOURCE_LIST_WIDTH, Segmented, Select, SourceItem, SourceItemState, Unit, active_kit,
+    tokens,
 };
 
 /// Room a Pad or KeyCap story is drawn in: one compact Pad of the Chop View's 4 × 4 grid,
@@ -19,6 +20,13 @@ pub const LARGE_STORY_SIZE: egui::Vec2 = egui::vec2(206.0, 150.0);
 /// Room a Segmented or Select story is drawn in, an open Select's list included. A
 /// gallery canvas, not a design value.
 pub const CHOICE_STORY_SIZE: egui::Vec2 = egui::vec2(320.0, 160.0);
+
+/// Room a Fader story is drawn in: about the width of the Play View's Pad Settings
+/// panel, one row high, plus padding. A gallery canvas, not a design value.
+pub const FADER_STORY_SIZE: egui::Vec2 = egui::vec2(560.0, 60.0);
+/// Room a Readout or LedToggle story is drawn in: one control, plus padding. A gallery
+/// canvas, not a design value.
+pub const CONTROL_STORY_SIZE: egui::Vec2 = egui::vec2(180.0, 60.0);
 
 /// Room a SourceItem story is drawn in: the Sources list's width, one row high, plus
 /// padding. A gallery canvas, not a design value.
@@ -60,6 +68,73 @@ pub enum StoryInput {
     },
     /// A row of the Sources list.
     SourceItem(SourceItemState),
+    /// A Fader for one of the Pad Settings.
+    Fader {
+        /// Which Pad Setting the Fader sets, which gives its name, unit and range.
+        setting: FaderSetting,
+        /// The value it shows.
+        value: f32,
+        /// The Fader has keyboard focus.
+        focused: bool,
+    },
+    /// An editable Readout of a cutoff.
+    Readout {
+        /// The value it shows, in Hz.
+        value: f32,
+        /// The text being typed into it, and whether Return refused it; `None` while
+        /// it shows its value.
+        typing: Option<(String, bool)>,
+    },
+    /// A LedToggle.
+    LedToggle {
+        /// The label.
+        label: String,
+        /// The LED is on.
+        on: bool,
+        /// The toggle can be clicked.
+        enabled: bool,
+        /// The toggle has keyboard focus.
+        focused: bool,
+    },
+}
+
+/// The Pad Settings the Fader stories show, as the Play View's Pad Settings panel sets
+/// them up.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FaderSetting {
+    /// Volume: −60 to +6 dB, silent at the left end.
+    Volume,
+    /// Pan: bipolar, L100 to R100.
+    Pan,
+    /// Fine tune: bipolar, −100 to +100 ct.
+    Cents,
+    /// Cutoff: logarithmic, 20 Hz to 20 kHz.
+    Cutoff,
+}
+
+impl FaderSetting {
+    /// The Fader for this setting, setting `value`, in Pad A4's colour.
+    fn fader<'a>(self, value: &'a mut f32, kit: &s4mpler_ui::Kit) -> Fader<'a> {
+        let position = PadPosition::new(4).expect("4 is a Pad position");
+        let color = kit.pad_color(position, PadTone::Bright);
+        let fader = match self {
+            Self::Volume => Fader::new("VOLUME", value, -60.0..=6.0, Unit::Decibels)
+                .silent_at_min()
+                .default_value(0.0),
+            Self::Pan => Fader::new("PAN", value, -100.0..=100.0, Unit::Pan)
+                .bipolar()
+                .integer()
+                .default_value(0.0),
+            Self::Cents => Fader::new("FINE", value, -100.0..=100.0, Unit::Cents)
+                .bipolar()
+                .integer()
+                .default_value(0.0),
+            Self::Cutoff => Fader::new("CUTOFF", value, 20.0..=20_000.0, Unit::Hertz)
+                .log()
+                .default_value(20_000.0),
+        };
+        fader.color(color)
+    }
 }
 
 /// A made-up Chop waveform for the stories: a decaying, beating tone in 64 columns.
@@ -193,8 +268,64 @@ pub fn stories() -> Vec<Story> {
             ),
             select("select", false),
             select("select_open", true),
+            fader("fader_rest", FaderSetting::Volume, -3.0, false),
+            fader("fader_at_default", FaderSetting::Volume, 0.0, false),
+            fader(
+                "fader_silent",
+                FaderSetting::Volume,
+                f32::NEG_INFINITY,
+                false,
+            ),
+            fader("fader_bipolar", FaderSetting::Pan, -10.0, false),
+            fader("fader_bipolar_right", FaderSetting::Cents, 15.0, false),
+            fader("fader_log", FaderSetting::Cutoff, 3500.0, false),
+            fader("fader_focused", FaderSetting::Volume, -3.0, true),
+            readout("readout_showing", None),
+            readout("readout_editing", Some(("3.5k", false))),
+            readout("readout_invalid", Some(("3.5q", true))),
+            led_toggle("led_toggle_off", "LOOP", false, true, false),
+            led_toggle("led_toggle_on", "LOOP", true, true, false),
+            led_toggle("led_toggle_disabled", "SYNC TO BPM", false, false, false),
+            led_toggle("led_toggle_focused", "REVERSE", false, true, true),
         ])
         .collect()
+}
+
+fn fader(name: &'static str, setting: FaderSetting, value: f32, focused: bool) -> Story {
+    Story {
+        name,
+        component: "Fader",
+        input: StoryInput::Fader {
+            setting,
+            value,
+            focused,
+        },
+    }
+}
+
+/// A Readout of a 3.5 kHz cutoff, showing it or with `typing` typed into it.
+fn readout(name: &'static str, typing: Option<(&str, bool)>) -> Story {
+    Story {
+        name,
+        component: "Readout",
+        input: StoryInput::Readout {
+            value: 3500.0,
+            typing: typing.map(|(text, invalid)| (text.to_owned(), invalid)),
+        },
+    }
+}
+
+fn led_toggle(name: &'static str, label: &str, on: bool, enabled: bool, focused: bool) -> Story {
+    Story {
+        name,
+        component: "LedToggle",
+        input: StoryInput::LedToggle {
+            label: label.to_owned(),
+            on,
+            enabled,
+            focused,
+        },
+    }
 }
 
 /// A Source that is not shown and not missing.
@@ -261,6 +392,8 @@ impl Story {
             StoryInput::Pad(_, PadSize::Compact) | StoryInput::KeyCap(_) => STORY_SIZE,
             StoryInput::Segmented { .. } | StoryInput::Select { .. } => CHOICE_STORY_SIZE,
             StoryInput::SourceItem(_) => SOURCE_ITEM_STORY_SIZE,
+            StoryInput::Fader { .. } => FADER_STORY_SIZE,
+            StoryInput::Readout { .. } | StoryInput::LedToggle { .. } => CONTROL_STORY_SIZE,
         }
     }
 
@@ -296,6 +429,38 @@ impl Story {
                 StoryInput::SourceItem(state) => {
                     ui.add(SourceItem::new(state));
                 }
+                StoryInput::Fader {
+                    setting,
+                    value,
+                    focused,
+                } => {
+                    let mut value = *value;
+                    let response = ui.add(setting.fader(&mut value, &kit));
+                    if *focused {
+                        response.request_focus();
+                    }
+                }
+                StoryInput::Readout { value, typing } => {
+                    let mut value = *value;
+                    let readout =
+                        Readout::editable("CUTOFF", &mut value, Unit::Hertz, 20.0..=20_000.0);
+                    let response = ui.add(readout);
+                    if let Some((text, invalid)) = typing {
+                        Readout::begin_typing(ui.ctx(), response.id, text, *invalid);
+                    }
+                }
+                StoryInput::LedToggle {
+                    label,
+                    on,
+                    enabled,
+                    focused,
+                } => {
+                    let mut on = *on;
+                    let response = ui.add(LedToggle::new(&mut on, label).enabled(*enabled));
+                    if *focused {
+                        response.request_focus();
+                    }
+                }
             });
     }
 
@@ -323,6 +488,46 @@ impl Story {
                 ui.text_edit_singleline(&mut state.details);
                 ui.checkbox(&mut state.shown, "Shown");
                 ui.checkbox(&mut state.missing, "Missing");
+            }
+            StoryInput::Fader {
+                setting,
+                value,
+                focused,
+            } => {
+                ui.label("Setting");
+                ui.horizontal(|ui| {
+                    ui.radio_value(setting, FaderSetting::Volume, "Volume");
+                    ui.radio_value(setting, FaderSetting::Pan, "Pan");
+                    ui.radio_value(setting, FaderSetting::Cents, "Fine");
+                    ui.radio_value(setting, FaderSetting::Cutoff, "Cutoff");
+                });
+                ui.add(egui::DragValue::new(value).prefix("Value "));
+                ui.checkbox(focused, "Focused");
+            }
+            StoryInput::Readout { value, typing } => {
+                ui.add(egui::DragValue::new(value).prefix("Value (Hz) "));
+                let mut is_typing = typing.is_some();
+                ui.checkbox(&mut is_typing, "Typing");
+                match (is_typing, typing.as_mut()) {
+                    (true, Some((text, invalid))) => {
+                        ui.text_edit_singleline(text);
+                        ui.checkbox(invalid, "Invalid");
+                    }
+                    (true, None) => *typing = Some((String::new(), false)),
+                    (false, _) => *typing = None,
+                }
+            }
+            StoryInput::LedToggle {
+                label,
+                on,
+                enabled,
+                focused,
+            } => {
+                ui.label("Label");
+                ui.text_edit_singleline(label);
+                ui.checkbox(on, "On");
+                ui.checkbox(enabled, "Enabled");
+                ui.checkbox(focused, "Focused");
             }
         }
     }

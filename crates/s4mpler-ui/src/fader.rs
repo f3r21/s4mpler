@@ -282,7 +282,10 @@ impl Widget for Fader<'_> {
             let fine = ui.input(|input| input.modifiers.shift);
             let delta = response.drag_delta().x / track.width().max(1.0);
             let delta = if fine { delta * FINE } else { delta };
-            let position = ui.data(|data| data.get_temp::<f32>(drag_id)).unwrap_or(0.0) + delta;
+            let position = ui
+                .data(|data| data.get_temp::<f32>(drag_id))
+                .unwrap_or_else(|| self.position(*self.value))
+                + delta;
             let position = position.clamp(0.0, 1.0);
             ui.data_mut(|data| data.insert_temp(drag_id, position));
             *self.value = self.value_at(position);
@@ -331,11 +334,8 @@ impl Widget for Fader<'_> {
         if ui.is_rect_visible(row) {
             let colors = &kit.colors;
             let painter = ui.painter();
-            let label_color = if response.dragged() {
-                colors.text
-            } else {
-                colors.text_2
-            };
+            // Dragging looks like rest: the thumb and the Readout follow the pointer.
+            let label_color = colors.text_2;
             let galley = ui
                 .fonts_mut(|fonts| fonts.layout_job(tokens.text.label.job(self.name, label_color)));
             painter.galley(

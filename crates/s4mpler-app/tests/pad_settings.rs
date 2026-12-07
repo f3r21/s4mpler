@@ -5,9 +5,9 @@
 mod support;
 
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Key, Modifiers};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, vec2};
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use s4mpler_app::{App, SourceAudio};
 use s4mpler_engine::{SampleRate, StereoBuffer};
 use s4mpler_project::{
@@ -430,4 +430,149 @@ fn m1_ac_14_choke_group_set_in_the_play_view_chokes_and_undoes() {
         1e-6,
         "A1 in no Choke Group",
     );
+}
+
+/// Sends the primary pointer button at `pos`, down or up, and runs a frame.
+fn pointer_button(harness: &mut Harness<'_, App>, pos: Pos2, pressed: bool) {
+    harness.event(Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    });
+    harness.run();
+}
+
+/// Moves the pointer to `pos` and runs a frame.
+fn pointer_to(harness: &mut Harness<'_, App>, pos: Pos2) {
+    harness.event(Event::PointerMoved(pos));
+    harness.run();
+}
+
+/// The volume Fader's value in dB, as AccessKit reports it.
+fn volume(harness: &Harness<'_, App>) -> f64 {
+    harness
+        .get_by_role_and_label(Role::Slider, "VOLUME")
+        .accesskit_node()
+        .numeric_value()
+        .expect("a Fader reports its value")
+}
+
+/// A Fader dragged over several frames plays its value from the next buffer while the
+/// drag lasts, and the whole drag is one edit: one undo returns to the value before it.
+#[test]
+fn m1_ac_21_a_dragged_fader_plays_at_once_and_is_one_undoable_edit() {
+    let device = SimulatedDevice::new();
+    let (project, sources) = project_of(vec![constant(0.5, 48_000)]);
+    let mut harness = start_app_with_project(&device, project, sources);
+    let start = harness
+        .get_by_role_and_label(Role::Slider, "VOLUME")
+        .rect()
+        .center();
+
+    pointer_to(&mut harness, start);
+    pointer_button(&mut harness, start, true);
+    for step in 1..=4 {
+        pointer_to(&mut harness, start - vec2(20.0 * step as f32, 0.0));
+    }
+    let dragged = volume(&harness);
+    assert!(
+        dragged < -3.0,
+        "the drag turned the volume down to {dragged} dB"
+    );
+    assert_eq!(
+        harness.state().project().pad(pad(1)).settings,
+        s4mpler_project::PadSettings::default(),
+        "the Project changes when the drag ends"
+    );
+    harness.key_press(Key::Num1);
+    harness.run();
+    let gain = 10_f64.powf(dragged / 20.0) as f32;
+    assert_matches(
+        &device.render_buffer(),
+        &constant(0.5 * gain, BUFFER_FRAMES),
+        1e-6,
+        "the dragged volume",
+    );
+
+    pointer_button(&mut harness, start - vec2(80.0, 0.0), false);
+    assert_eq!(
+        f64::from(
+            harness
+                .state()
+                .project()
+                .pad(pad(1))
+                .settings
+                .volume
+                .decibels()
+        ),
+        dragged,
+        "the drag's value is the edit"
+    );
+    undo(&mut harness);
+    assert_eq!(volume(&harness), 0.0, "one undo undoes the whole drag");
+}
+
+/// ⌥-click resets a Fader to its default, as one undoable edit.
+#[test]
+fn m1_ac_21_option_click_resets_a_fader_to_its_default() {
+    let device = SimulatedDevice::new();
+    let (project, sources) = project_of(vec![constant(0.5, 4800)]);
+    let mut harness = start_app_with_project(&device, project, sources);
+    set_fader(&mut harness, "TUNE", 7.0);
+
+    harness
+        .get_by_role_and_label(Role::Slider, "TUNE")
+        .click_modifiers(Modifiers::ALT);
+    harness.run();
+
+    let semitones = |harness: &Harness<'_, App>| {
+        harness
+            .state()
+            .project()
+            .pad(pad(1))
+            .settings
+            .semitones
+            .get()
+    };
+    assert_eq!(semitones(&harness), 0, "⌥-click resets tune to 0 st");
+    undo(&mut harness);
+    assert_eq!(semitones(&harness), 7, "undo brings back +7 st");
+}
+
+/// The Play View with Pad A4 selected and Pad Settings like the approved mockup's
+/// (`design/screens/m1/play-view.png`): −3 dB, L10, −2 st, +15 ct, 5 ms attack, 180 ms
+/// release, a low-pass at 3.5 kHz with 20 % resonance.
+#[test]
+fn m1_play_view_pad_settings_match_the_approved_snapshot() {
+    let chops = (0..4).map(|_| sine(220.0, 24_000)).collect();
+    let (project, sources) = project_of(chops);
+    let mut project = OpenProject::new(project);
+    let settings = s4mpler_project::PadSettings {
+        volume: s4mpler_project::Volume::new(-3.0).expect("in range"),
+        pan: s4mpler_project::Pan::new(-10).expect("in range"),
+        semitones: s4mpler_project::Semitones::new(-2).expect("in range"),
+        cents: s4mpler_project::Cents::new(15).expect("in range"),
+        attack: s4mpler_project::Attack::new(0.005).expect("in range"),
+        release: s4mpler_project::Release::new(0.18).expect("in range"),
+        filter: s4mpler_project::Filter {
+            filter_type: s4mpler_project::FilterType::LowPass,
+            cutoff: s4mpler_project::Cutoff::new(3500.0).expect("in range"),
+            resonance: s4mpler_project::Resonance::new(20.0).expect("in range"),
+        },
+        ..s4mpler_project::PadSettings::default()
+    };
+    project
+        .apply(Edit::SetPadSettings {
+            pad: pad(4),
+            settings,
+        })
+        .expect("the Pad exists");
+    let device = SimulatedDevice::new();
+    let mut harness =
+        support::start_app_with_project_rendered(&device, project.project().clone(), sources);
+    harness.get_by_label("Pad A4, key 4, Chop 500 ms").click();
+    harness.run();
+
+    harness.snapshot("m1_play_view_pad_settings");
 }
