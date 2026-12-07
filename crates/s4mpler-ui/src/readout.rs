@@ -121,7 +121,7 @@ impl Widget for Readout<'_> {
             }
             response.widget_info(|| WidgetInfo {
                 current_text_value: Some(text.clone()),
-                ..WidgetInfo::labeled(Role::Label, true, name)
+                ..WidgetInfo::labeled(Role::TextInput, true, name)
             });
             return response;
         };
@@ -154,9 +154,10 @@ impl Widget for Readout<'_> {
         if typing.is_none() && response.double_clicked() {
             let text = unit.bare(*value);
             let mut state = egui::text_edit::TextEditState::default();
-            state
-                .cursor
-                .set_char_range(Some(CCursorRange::two(CCursor::new(0), CCursor::new(text.chars().count()))));
+            state.cursor.set_char_range(Some(CCursorRange::two(
+                CCursor::new(0),
+                CCursor::new(text.chars().count()),
+            )));
             state.store(ui.ctx(), field);
             ui.memory_mut(|memory| memory.request_focus(field));
             typing = Some(Typing {
@@ -229,7 +230,7 @@ impl Widget for Readout<'_> {
         let shown = unit.format(*value);
         response.widget_info(|| WidgetInfo {
             current_text_value: Some(shown.clone()),
-            ..WidgetInfo::labeled(Role::Label, true, name)
+            ..WidgetInfo::labeled(Role::TextInput, true, name)
         });
         ui.ctx().accesskit_node_builder(id, |node| {
             node.add_action(accesskit::Action::SetValue);

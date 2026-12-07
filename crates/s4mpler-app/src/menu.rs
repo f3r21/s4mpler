@@ -12,6 +12,10 @@ use crate::APP_NAME;
 const IMPORT: &str = "import";
 /// The id of s4mpler > Settings….
 const SETTINGS: &str = "settings";
+/// The id of Edit > Undo.
+const UNDO: &str = "undo";
+/// The id of Edit > Redo.
+const REDO: &str = "redo";
 
 /// What a menu item asks of the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,6 +24,10 @@ pub enum MenuCommand {
     Import,
     /// Open the Settings window (⌘,).
     OpenSettings,
+    /// Undo the last Project edit (⌘Z).
+    Undo,
+    /// Redo the last Project edit undone (⇧⌘Z).
+    Redo,
 }
 
 /// Builds the menu bar and makes it the app's. Call it once, on the main thread, after
@@ -61,7 +69,28 @@ pub fn install_menu_bar() -> anyhow::Result<Menu> {
             Some(Accelerator::new(Modifiers::META, Code::KeyI)),
         )],
     )?;
-    let menu = Menu::with_items(&[&app, &file])?;
+    let edit = Submenu::with_items(
+        "Edit",
+        true,
+        &[
+            &MenuItem::with_id(
+                UNDO,
+                "Undo",
+                true,
+                Some(Accelerator::new(Modifiers::META, Code::KeyZ)),
+            ),
+            &MenuItem::with_id(
+                REDO,
+                "Redo",
+                true,
+                Some(Accelerator::new(
+                    Modifiers::META | Modifiers::SHIFT,
+                    Code::KeyZ,
+                )),
+            ),
+        ],
+    )?;
+    let menu = Menu::with_items(&[&app, &file, &edit])?;
     menu.init_for_nsapp();
     Ok(menu)
 }
@@ -79,6 +108,10 @@ impl MenuCommands {
                 MenuCommand::Import
             } else if event.id() == SETTINGS {
                 MenuCommand::OpenSettings
+            } else if event.id() == UNDO {
+                MenuCommand::Undo
+            } else if event.id() == REDO {
+                MenuCommand::Redo
             } else {
                 return;
             };

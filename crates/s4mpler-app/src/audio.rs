@@ -3,7 +3,7 @@
 use anyhow::Context as _;
 use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
 use cpal::{FromSample, SampleFormat, SizedSample, SupportedStreamConfigRange};
-use s4mpler_engine::{Engine, PadId, Pads, SampleRate};
+use s4mpler_engine::{Engine, PadId, PadSettings, Pads, SampleRate};
 
 use crate::settings::{BufferSize, Settings};
 
@@ -33,6 +33,8 @@ pub enum PadCommand {
     Release(PadId),
     /// Fades out every Voice of the Pad within 2 ms.
     Stop(PadId),
+    /// Gives the Pad new Pad Settings, for the Voices it starts from then on.
+    SetSettings(PadId, PadSettings),
 }
 
 /// What an output stream plays at.
@@ -251,6 +253,9 @@ impl Renderer {
                 PadCommand::Press(pad) => self.engine.press_pad(pad),
                 PadCommand::Release(pad) => self.engine.release_pad(pad),
                 PadCommand::Stop(pad) => self.engine.stop_pad(pad),
+                PadCommand::SetSettings(pad, settings) => {
+                    self.engine.set_pad_settings(pad, settings);
+                }
             }
         }
         let mut stereo = [[0.0_f32; 2]; RENDER_STEP_FRAMES];

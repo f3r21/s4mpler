@@ -348,6 +348,15 @@ impl Engine {
         real_time(|| self.stop_voices(|voice, _| voice == pad));
     }
 
+    /// Gives `pad` the Pad Settings `settings`. Voices started from now on play with
+    /// them, and releasing the Pad follows its new Trigger Mode and release; Voices
+    /// already sounding keep the volume, pan, tune, attack, filter, reverse and loop
+    /// they started with.
+    #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn set_pad_settings(&mut self, pad: PadId, settings: PadSettings) {
+        real_time(|| self.pads[pad].settings = settings);
+    }
+
     /// Renders the next `out.len()` frames into `out`.
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn process(&mut self, out: &mut [[f32; 2]]) {

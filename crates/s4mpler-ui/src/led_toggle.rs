@@ -1,9 +1,7 @@
 //! The LedToggle (`design/components/LedToggle.md`): an on/off switch drawn as a
 //! button with a square LED.
 
-use egui::{
-    Align2, Rect, Response, Role, Sense, Ui, Vec2, Widget, WidgetInfo, pos2, vec2,
-};
+use egui::{Align2, Rect, Response, Role, Sense, Ui, Vec2, Widget, WidgetInfo, pos2, vec2};
 
 use crate::active_kit;
 use crate::choice::{ButtonLook, paint_focus};
@@ -43,9 +41,8 @@ impl Widget for LedToggle<'_> {
         let tokens = tokens();
         let Self { on, label, enabled } = self;
         let style = tokens.text.label;
-        let galley = ui.fonts_mut(|fonts| {
-            fonts.layout_job(style.job(label, egui::Color32::PLACEHOLDER))
-        });
+        let galley =
+            ui.fonts_mut(|fonts| fonts.layout_job(style.job(label, egui::Color32::PLACEHOLDER)));
         let led = tokens.size.led;
         let width = tokens.space.s2 + led + tokens.space.s2 + galley.size().x + tokens.space.s2;
         let sense = if enabled {

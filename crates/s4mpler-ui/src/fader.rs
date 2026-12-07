@@ -215,8 +215,9 @@ fn requested_steps(ui: &Ui, response: &Response) -> f32 {
                 (Key::ArrowLeft, -1.0),
                 (Key::ArrowDown, -1.0),
             ] {
-                let coarse = input.count_and_consume_key(Modifiers::NONE, key) as f32;
+                // ⇧ first: matching ignores an extra ⇧.
                 let fine = input.count_and_consume_key(Modifiers::SHIFT, key) as f32;
+                let coarse = input.count_and_consume_key(Modifiers::NONE, key) as f32;
                 steps += sign * (coarse + fine * FINE);
             }
         }
@@ -260,10 +261,8 @@ impl Widget for Fader<'_> {
         let height = tokens.size.control_h;
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
         let label = Rect::from_min_size(row.min, vec2(FADER_LABEL_WIDTH, height));
-        let readout = Rect::from_min_max(
-            pos2(row.right() - FADER_READOUT_WIDTH, row.top()),
-            row.max,
-        );
+        let readout =
+            Rect::from_min_max(pos2(row.right() - FADER_READOUT_WIDTH, row.top()), row.max);
         let track = Rect::from_min_max(
             pos2(label.right() + tokens.space.s2, row.top()),
             pos2(readout.left() - tokens.space.s4, row.bottom()),
@@ -337,8 +336,8 @@ impl Widget for Fader<'_> {
             } else {
                 colors.text_2
             };
-            let galley =
-                ui.fonts_mut(|fonts| fonts.layout_job(tokens.text.label.job(self.name, label_color)));
+            let galley = ui
+                .fonts_mut(|fonts| fonts.layout_job(tokens.text.label.job(self.name, label_color)));
             painter.galley(
                 Align2::LEFT_CENTER
                     .anchor_size(label.left_center(), galley.size())
@@ -361,10 +360,8 @@ impl Widget for Fader<'_> {
             } else {
                 groove.left()
             };
-            let fill = Rect::from_x_y_ranges(
-                origin.min(thumb_x)..=origin.max(thumb_x),
-                groove.y_range(),
-            );
+            let fill =
+                Rect::from_x_y_ranges(origin.min(thumb_x)..=origin.max(thumb_x), groove.y_range());
             painter.rect_filled(
                 fill,
                 corner(tokens.radius.r0),
@@ -373,8 +370,11 @@ impl Widget for Fader<'_> {
             if self.bipolar {
                 painter.vline(
                     origin,
-                    Rect::from_center_size(pos2(origin, track.center().y), vec2(0.0, FADER_TICK_HEIGHT))
-                        .y_range(),
+                    Rect::from_center_size(
+                        pos2(origin, track.center().y),
+                        vec2(0.0, FADER_TICK_HEIGHT),
+                    )
+                    .y_range(),
                     Stroke::new(tokens.size.stroke, colors.edge),
                 );
             }
