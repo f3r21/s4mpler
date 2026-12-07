@@ -8,7 +8,17 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+assert_no_alloc = { workspace = true, optional = true }
 thiserror = "2.0.21"
 
 [dev-dependencies]
+assert_no_alloc.workspace = true
 hound.workspace = true
+# The engine's own tests always run processing under the allocation guard.
+s4mpler-engine = { path = ".", features = ["alloc-guard"] }
+
+[features]
+# Runs engine processing under `assert_no_alloc` (ADR-0005). For tests only: a test
+# binary that installs `assert_no_alloc::AllocDisabler` aborts on any heap allocation
+# or deallocation inside processing.
+alloc-guard = ["dep:assert_no_alloc"]

@@ -36,23 +36,35 @@ impl Engine {
     /// Starts a Voice of the Pad at the next frame [`Engine::process`] renders,
     /// restarting the sounding one.
     pub fn press_pad(&mut self) {
-        self.voice = Some(0);
+        real_time(|| self.voice = Some(0));
     }
 
     /// Renders the next `out.len()` frames into `out`.
     pub fn process(&mut self, out: &mut [[f32; 2]]) {
-        let pad = self.pad.frames();
-        for frame in out {
-            *frame = match self.voice {
-                Some(position) if position < pad.len() => {
-                    self.voice = Some(position + 1);
-                    pad[position]
-                }
-                _ => {
-                    self.voice = None;
-                    [0.0, 0.0]
-                }
-            };
-        }
+        real_time(|| {
+            let pad = self.pad.frames();
+            for frame in out {
+                *frame = match self.voice {
+                    Some(position) if position < pad.len() => {
+                        self.voice = Some(position + 1);
+                        pad[position]
+                    }
+                    _ => {
+                        self.voice = None;
+                        [0.0, 0.0]
+                    }
+                };
+            }
+        });
     }
+}
+
+/// Runs `f`, which is engine processing. With the `alloc-guard` feature (tests only),
+/// it runs under `assert_no_alloc`.
+#[inline(always)]
+fn real_time<T>(f: impl FnOnce() -> T) -> T {
+    #[cfg(feature = "alloc-guard")]
+    return assert_no_alloc::assert_no_alloc(f);
+    #[cfg(not(feature = "alloc-guard"))]
+    f()
 }
