@@ -67,6 +67,9 @@ pub const ZOOM_TINT: f32 = 0.10;
 pub const SELECTION_TINT: f32 = 0.10;
 /// The least room between two times of the Zoom's ruler.
 pub const ZOOM_RULER_SPACING: f32 = 80.0;
+/// How far either side of the middle of a narrow Zoom frame in the Overview a drag
+/// still takes the frame, so a frame a few points wide can be grabbed.
+pub const ZOOM_FRAME_GRAB: f32 = 4.0;
 /// Height of a Chop Strip entry (`design/screens/m1/chop-view.png`).
 pub const CHOP_STRIP_HEIGHT: f32 = 104.0;
 /// Widest a Chop Strip entry gets (`design/components/ChopStrip.md`).

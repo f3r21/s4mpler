@@ -5,16 +5,16 @@
 //! plain numbers here and the app converts them.
 
 use egui::{
-    Align2, Color32, Mesh, Painter, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui,
-    WidgetInfo, pos2, vec2,
+    Align2, Color32, CursorIcon, Event, Mesh, MouseWheelUnit, Painter, Pos2, Rect, Response, Role,
+    Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 
 use crate::active_kit;
 use crate::kit::{Kit, PadPosition, PadTone};
 use crate::tokens::{
     CHOP_STRIP_ENTRY_MAX_WIDTH, CHOP_STRIP_HEIGHT, OVERVIEW_HEIGHT, OVERVIEW_MARKER_HEIGHT,
-    SELECTION_TINT, Tokens, ZOOM_HEIGHT, ZOOM_RULER_SPACING, ZOOM_TAB_HEIGHT, ZOOM_TAB_WIDTH,
-    ZOOM_TINT, tokens,
+    SELECTION_TINT, Tokens, ZOOM_FRAME_GRAB, ZOOM_HEIGHT, ZOOM_RULER_SPACING, ZOOM_TAB_HEIGHT,
+    ZOOM_TAB_WIDTH, ZOOM_TINT, tokens,
 };
 use crate::widgets::corner;
 
@@ -27,6 +27,10 @@ pub trait Waveform {
     /// Fills each of `columns` with the lowest and highest sample, from −1 to 1, of its
     /// share of the frames from `start` to `end`, split into equal stretches.
     fn peaks(&self, start: f64, end: f64, columns: &mut [[f32; 2]]);
+
+    /// Frame `frame` with its channels mixed to one, from −1 to 1, for the Zoom at
+    /// sample zoom, which reads at most a few hundred.
+    fn sample(&self, frame: u64) -> f32;
 }
 
 /// A Chop as the waveform views mark it.
@@ -70,6 +74,58 @@ pub struct ViewResponse {
     /// While the pointer drags across the view: the frames from where the drag started
     /// to where the pointer is, first frame first. It becomes the selected range.
     pub dragged_range: Option<[u64; 2]>,
+    /// The frames the Zoom shows from the next frame on, after a scroll or a zoom over
+    /// the Zoom or a drag of the Overview's Zoom frame.
+    pub view: Option<[u64; 2]>,
+    /// The selected Chop's edge while its tab is dragged in the Zoom.
+    pub edge: Option<EdgeDrag>,
+}
+
+/// One of the two boundaries of a Chop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ChopEdge {
+    /// The Chop's first frame.
+    Start,
+    /// The frame after the Chop's last.
+    End,
+}
+
+/// The selected Chop's edge dragged by its tab in the Zoom.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EdgeDrag {
+    /// Which edge.
+    pub edge: ChopEdge,
+    /// The frame under the pointer.
+    pub frame: u64,
+    /// The drag ended this frame, placing the edge.
+    pub done: bool,
+}
+
+/// The fewest frames the Zoom shows: a few dozen samples, each drawn as a dot.
+pub const ZOOM_MIN_FRAMES: u64 = 32;
+
+/// `view` with `factor` times as many frames, at least [`ZOOM_MIN_FRAMES`] and at most
+/// the `length` of the Source, keeping frame `anchor` where it is in the view.
+#[must_use]
+pub fn zoomed(view: [u64; 2], factor: f64, anchor: f64, length: u64) -> [u64; 2] {
+    let [start, end] = view.map(|frame| frame as f64);
+    let span = ((end - start) * factor).clamp(ZOOM_MIN_FRAMES.min(length) as f64, length as f64);
+    let fraction = ((anchor - start) / (end - start).max(1.0)).clamp(0.0, 1.0);
+    placed(anchor - fraction * span, span, length)
+}
+
+/// `view` moved by `frames` (back when negative), within the `length` of the Source.
+#[must_use]
+pub fn scrolled(view: [u64; 2], frames: f64, length: u64) -> [u64; 2] {
+    let [start, end] = view.map(|frame| frame as f64);
+    placed(start + frames, end - start, length)
+}
+
+/// The `span` frames from `start`, moved to lie within the `length` of the Source.
+fn placed(start: f64, span: f64, length: u64) -> [u64; 2] {
+    let span = (span.round().max(1.0) as u64).min(length);
+    let start = start.round().clamp(0.0, (length - span) as f64) as u64;
+    [start, start + span]
 }
 
 /// The x of `frame` in `rect`, which shows the frames from `start` to `end`.
@@ -169,6 +225,45 @@ fn paint_wave(
         );
     }
     painter.add(Shape::mesh(mesh));
+}
+
+/// Draws the frames from `start` to `end` of `waveform` across `rect` at sample zoom,
+/// where each frame is wider than a point: a line through the samples with a square dot
+/// on each, in `color_at` its frame.
+fn paint_samples(
+    painter: &Painter,
+    rect: Rect,
+    waveform: &dyn Waveform,
+    (start, end): (f64, f64),
+    color_at: impl Fn(f64) -> Color32,
+    tokens: &Tokens,
+) {
+    let half = rect.height() / 2.0;
+    let first = start.floor() as u64;
+    let last = (end.ceil() as u64).min(waveform.length());
+    let points: Vec<(Pos2, Color32)> = (first..last)
+        .map(|frame| {
+            let x = x_of(frame as f64, rect, start, end);
+            let y = rect.center().y - waveform.sample(frame).clamp(-1.0, 1.0) * half;
+            (pos2(x, y), color_at(frame as f64))
+        })
+        .collect();
+    for pair in points.windows(2) {
+        let [(from, color), (to, _)] = [pair[0], pair[1]];
+        painter.line_segment([from, to], Stroke::new(tokens.size.stroke, color));
+    }
+    // Square dots: hard edges, as everything else (design/README.md, Principles).
+    let dot = vec2(
+        2.0 * tokens.size.stroke_strong,
+        2.0 * tokens.size.stroke_strong,
+    );
+    for (at, color) in points {
+        painter.rect_filled(
+            Rect::from_center_size(at, dot),
+            corner(tokens.radius.r0),
+            color,
+        );
+    }
 }
 
 /// A recessed Display well filling `rect`.
@@ -283,12 +378,51 @@ impl<'a> Overview<'a> {
         response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Overview"));
         let inner = rect.shrink(tokens.space.s1);
         let clicked_frame = clicked_frame(&response, inner, span.0, span.1);
-        let dragged_range = dragged_range(ui, &response, inner, span.0, span.1);
+        let view = self.dragged_zoom(ui, &response, inner);
+        let dragged_range = if view.is_some() {
+            None
+        } else {
+            dragged_range(ui, &response, inner, span.0, span.1)
+        };
         ViewResponse {
             response,
             clicked_frame,
             dragged_range,
+            view,
+            edge: None,
         }
+    }
+
+    /// While a drag that started on the Zoom frame goes on: the frames the Zoom shows
+    /// next, moved with the pointer. Such a drag selects no range.
+    fn dragged_zoom(&self, ui: &Ui, response: &Response, inner: Rect) -> Option<[u64; 2]> {
+        let state = self.state;
+        let zoom = state.zoom?;
+        let span = (0.0, state.length as f64);
+        // The Zoom's first frame when the drag started on the frame.
+        let id = response.id.with("zoom frame drag");
+        if response.drag_started() {
+            let origin = ui.input(|input| input.pointer.press_origin())?;
+            // Inside the frame's lines, or near a narrow frame's middle; never when the
+            // Zoom shows the whole Source, which leaves nothing to move.
+            let left = x_of(zoom[0] as f64, inner, span.0, span.1);
+            let right = x_of(zoom[1] as f64, inner, span.0, span.1);
+            let half = ((right - left) / 2.0 - tokens().size.stroke).max(ZOOM_FRAME_GRAB);
+            let on_frame =
+                zoom != [0, state.length] && (origin.x - (left + right) / 2.0).abs() < half;
+            ui.data_mut(|data| data.insert_temp(id, on_frame.then_some(zoom[0])));
+        }
+        if !response.dragged() {
+            ui.data_mut(|data| data.remove::<Option<u64>>(id));
+            return None;
+        }
+        let start = ui.data(|data| data.get_temp::<Option<u64>>(id)).flatten()?;
+        let (origin, now) =
+            ui.input(|input| (input.pointer.press_origin(), input.pointer.latest_pos()));
+        let frames_per_point = state.length as f64 / f64::from(inner.width().max(1.0));
+        let moved = f64::from(now?.x - origin?.x) * frames_per_point;
+        let span = zoom[1] - zoom[0];
+        Some(scrolled([start, start + span], moved, state.length))
     }
 }
 
@@ -317,6 +451,8 @@ fn marker_lanes(chops: &[ChopMark]) -> Vec<usize> {
 /// Everything the Zoom shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ZoomState {
+    /// The shown Source's length in frames.
+    pub length: u64,
     /// The first frame shown.
     pub start: u64,
     /// The frame after the last shown.
@@ -374,13 +510,33 @@ impl<'a> Zoom<'a> {
         let size = vec2(ui.available_width(), height.max(ruler_height));
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         let (ruler, well) = rect.split_top_bottom_at_y(rect.top() + ruler_height);
-        let response = ui.interact(well, ui.scope_id().with("zoom"), Sense::click_and_drag());
+        let id = ui.scope_id().with("zoom");
+        let response = ui.interact(well, id, Sense::click_and_drag());
         let span = (state.start as f64, state.end as f64);
+        let selected = state.chops.iter().find(|chop| chop.selected);
+        // The tabs come after the well, so a press on a tab drags the edge, not a range.
+        let tabs: Vec<(ChopEdge, Rect, Response)> = selected
+            .map(|chop| {
+                [ChopEdge::Start, ChopEdge::End].map(|edge| {
+                    let rect = tab_rect(chop, edge, well, span);
+                    let response = ui
+                        .interact(rect, id.with(edge), Sense::drag())
+                        .on_hover_cursor(CursorIcon::ResizeHorizontal);
+                    let name = match edge {
+                        ChopEdge::Start => format!("Chop {} start", chop.pad),
+                        ChopEdge::End => format!("Chop {} end", chop.pad),
+                    };
+                    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &name));
+                    (edge, rect, response)
+                })
+            })
+            .into_iter()
+            .flatten()
+            .collect();
         if ui.is_rect_visible(rect) {
             self.paint_ruler(ui, ruler, &kit, tokens);
             let painter = ui.painter_at(well);
             paint_well(&painter, well, kit.display.edge, &kit, tokens);
-            let selected = state.chops.iter().find(|chop| chop.selected);
             if let Some(chop) = selected {
                 let left = x_of(chop.start as f64, well, span.0, span.1);
                 let right = x_of(chop.end as f64, well, span.0, span.1);
@@ -403,38 +559,24 @@ impl<'a> Zoom<'a> {
                         .or_else(|| state.chops.iter().find(|chop| chop.contains(frame)))
                         .map_or(kit.display.wave, |chop| chop.color(&kit))
                 };
-                paint_wave(
-                    &painter,
-                    well.shrink(tokens.space.s1),
-                    waveform,
-                    span,
-                    color_at,
-                    tokens,
-                );
+                let inner = well.shrink(tokens.space.s1);
+                if span.1 - span.0 < f64::from(inner.width()) {
+                    paint_samples(&painter, inner, waveform, span, color_at, tokens);
+                } else {
+                    paint_wave(&painter, inner, waveform, span, color_at, tokens);
+                }
             }
             if let Some(chop) = selected {
                 let color = chop.color(&kit);
                 let stroke = Stroke::new(tokens.size.stroke_strong, color);
-                let tab = vec2(ZOOM_TAB_WIDTH, ZOOM_TAB_HEIGHT);
-                for (frame, align) in [
-                    (chop.start, Align2::CENTER_TOP),
-                    (chop.end, Align2::CENTER_BOTTOM),
-                ] {
+                for (edge, tab, _) in &tabs {
+                    let frame = match edge {
+                        ChopEdge::Start => chop.start,
+                        ChopEdge::End => chop.end,
+                    };
                     let x = x_of(frame as f64, well, span.0, span.1);
                     painter.vline(x, well.y_range(), stroke);
-                    let anchor = pos2(
-                        x,
-                        if align == Align2::CENTER_TOP {
-                            well.top()
-                        } else {
-                            well.bottom()
-                        },
-                    );
-                    painter.rect_filled(
-                        align.anchor_size(anchor, tab),
-                        corner(tokens.radius.r0),
-                        color,
-                    );
+                    painter.rect_filled(*tab, corner(tokens.radius.r0), color);
                 }
             }
             if let Some(playhead) = state.playhead {
@@ -442,14 +584,82 @@ impl<'a> Zoom<'a> {
                 paint_playhead(&painter, well, x, &kit, tokens);
             }
         }
-        response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Zoom"));
+        let rate = f64::from(state.sample_rate.max(1));
+        let shown = format!(
+            "{} to {}",
+            ruler_time(span.0 / rate, 0.001),
+            ruler_time(span.1 / rate, 0.001),
+        );
+        response.widget_info(|| WidgetInfo {
+            current_text_value: Some(shown.clone()),
+            ..WidgetInfo::labeled(Role::Image, true, "Zoom")
+        });
+        let pointer = ui.input(|input| input.pointer.latest_pos());
+        let edge = tabs.iter().find_map(|(edge, _, response)| {
+            let done = response.drag_stopped();
+            let x = pointer?.x;
+            (response.dragged() || done).then(|| EdgeDrag {
+                edge: *edge,
+                frame: frame_at(x, well, span.0, span.1),
+                done,
+            })
+        });
+        let view = pointer
+            .filter(|&pointer| well.contains(pointer))
+            .and_then(|pointer| self.scrolled_or_zoomed(ui, well, pointer));
         let clicked_frame = clicked_frame(&response, well, span.0, span.1);
         let dragged_range = dragged_range(ui, &response, well, span.0, span.1);
         ViewResponse {
             response,
             clicked_frame,
             dragged_range,
+            view,
+            edge,
         }
+    }
+
+    /// The frames to show after this frame's scrolling over the Zoom: a scroll pans;
+    /// pinch, ⌘-scroll or ⌥-scroll zooms around the `pointer`. Read from the wheel
+    /// events themselves, unsmoothed, so a scroll ends with its modifier.
+    fn scrolled_or_zoomed(&self, ui: &Ui, well: Rect, pointer: Pos2) -> Option<[u64; 2]> {
+        let state = self.state;
+        let view = [state.start, state.end];
+        let span = (state.start as f64, state.end as f64);
+        let (line, zoom_speed) = ui.ctx().options(|options| {
+            let input = &options.input_options;
+            (input.line_scroll_speed, input.scroll_zoom_speed)
+        });
+        let (mut pan, mut zoom) = (0.0_f32, 0.0_f32);
+        let pinch = ui.input(|input| {
+            for event in &input.events {
+                if let Event::MouseWheel {
+                    unit,
+                    delta,
+                    modifiers,
+                    ..
+                } = event
+                {
+                    let points = match unit {
+                        MouseWheelUnit::Point => delta.x + delta.y,
+                        MouseWheelUnit::Line => (delta.x + delta.y) * line,
+                        MouseWheelUnit::Page => (delta.x + delta.y) * well.width(),
+                    };
+                    if modifiers.alt {
+                        zoom += points;
+                    } else if !modifiers.command {
+                        pan += points;
+                    }
+                }
+            }
+            input.zoom_delta()
+        });
+        let factor = f64::from((-zoom_speed * zoom).exp() / pinch);
+        if factor != 1.0 {
+            let anchor = frame_at(pointer.x, well, span.0, span.1) as f64;
+            return Some(zoomed(view, factor, anchor, state.length));
+        }
+        let frames_per_point = (span.1 - span.0) / f64::from(well.width().max(1.0));
+        (pan != 0.0).then(|| scrolled(view, -f64::from(pan) * frames_per_point, state.length))
     }
 
     /// The times along the top, at the widest round step that leaves
@@ -484,6 +694,22 @@ impl<'a> Zoom<'a> {
                 kit.colors.text_4,
             );
             tick += step;
+        }
+    }
+}
+
+/// The tab of `chop`'s `edge` in `well`, which shows the frames from `span.0` to
+/// `span.1`: hanging from the top at the start, standing on the bottom at the end.
+fn tab_rect(chop: &ChopMark, edge: ChopEdge, well: Rect, span: (f64, f64)) -> Rect {
+    let size = vec2(ZOOM_TAB_WIDTH, ZOOM_TAB_HEIGHT);
+    match edge {
+        ChopEdge::Start => {
+            let x = x_of(chop.start as f64, well, span.0, span.1);
+            Align2::CENTER_TOP.anchor_size(pos2(x, well.top()), size)
+        }
+        ChopEdge::End => {
+            let x = x_of(chop.end as f64, well, span.0, span.1);
+            Align2::CENTER_BOTTOM.anchor_size(pos2(x, well.bottom()), size)
         }
     }
 }

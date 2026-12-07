@@ -217,6 +217,35 @@ impl SourceAudio {
         ))
     }
 
+    /// Frame `frame` with its channels mixed to one, from −1 to 1; `None` past the end.
+    #[must_use]
+    pub fn mixed(&self, frame: u64) -> Option<f32> {
+        let first = usize::try_from(frame).ok()?.checked_mul(self.channels)?;
+        let samples = self.samples.get(first..first + self.channels)?;
+        Some(samples.iter().sum::<f32>() / self.channels as f32)
+    }
+
+    /// The zero crossing nearest to the boundary before frame `frame`, at most `within`
+    /// frames away, the earlier one of two as near; `None` if there is none.
+    ///
+    /// A boundary sits between two frames, and it is a zero crossing when the channels
+    /// mixed to one change sign across it or are zero on either side. The Source's own
+    /// start and end are not crossings.
+    #[must_use]
+    pub fn nearest_zero_crossing(&self, frame: u64, within: u64) -> Option<u64> {
+        let is_crossing = |boundary: u64| {
+            let before = boundary.checked_sub(1).and_then(|frame| self.mixed(frame));
+            match (before, self.mixed(boundary)) {
+                (Some(before), Some(after)) => before * after <= 0.0,
+                _ => false,
+            }
+        };
+        (0..=within).find_map(|distance| {
+            let earlier = frame.checked_sub(distance).filter(|&b| is_crossing(b));
+            earlier.or_else(|| Some(frame + distance).filter(|&b| is_crossing(b)))
+        })
+    }
+
     /// The samples of `channel` at `rate`.
     fn channel_at(&self, channel: usize, rate: u32) -> Vec<f32> {
         let samples: Vec<f32> = self
