@@ -169,6 +169,9 @@ pub struct App {
     /// The selected Chop as it shows while one of its edges is dragged; it becomes one
     /// edit when the drag ends.
     dragged_chop: Option<(PadId, Chop)>,
+    /// Where the open Chop of Tap Chopping starts, and in which Source: the last tap
+    /// while the Source plays. The next tap or the stop ends it.
+    tap: Option<(SourceId, SourceFrames)>,
     /// Why the last Chop could not be made.
     chop_message: Option<String>,
     transport: Transport,
@@ -276,6 +279,7 @@ impl App {
             zoom: None,
             snap: true,
             dragged_chop: None,
+            tap: None,
             chop_message: None,
             host,
             pads,
@@ -382,6 +386,7 @@ impl App {
         self.transport = Transport::Stopped;
         self.playhead = SourceFrames(0);
         self.range = None;
+        self.tap = None;
         self.chop_message = None;
         self.last_written = project.clone();
         self.project = OpenProject::new(project);
@@ -716,27 +721,64 @@ impl App {
         } else {
             [start, end]
         };
+        if self.create_chop(Chop { source, start, end }) {
+            self.range = None;
+        }
+    }
+
+    /// Creates `chop` as one undoable edit on the Pad the assignment rule gives, selects
+    /// that Pad, so the next Chop lands on the next empty Pad, and plays it. When all 64
+    /// Pads hold Chops, the Project stays unchanged, a message says why, and this returns
+    /// `false`.
+    fn create_chop(&mut self, chop: Chop) -> bool {
         let (selected, bank) = (self.pad_area.selected(), self.pad_area.bank());
         let pad = self.project.project().pad_for_new_chop(selected, bank);
-        let chop = Chop { source, start, end };
         match self.project.apply(Edit::CreateChop {
             chop,
             selected,
             bank,
         }) {
             Ok(()) => {
-                self.range = None;
                 self.chop_message = None;
                 if let Some(pad) = pad {
                     self.pad_area.select(pad);
                 }
                 self.play_project_chops();
+                true
             }
             Err(err) => {
                 let message = format!("The Chop can't be made: {err}.");
                 tracing::warn!("{message}");
                 self.chop_message = Some(message);
+                false
             }
+        }
+    }
+
+    /// T or Tap Chop while the shown Source plays (M1-AC-09): ends the open Chop at the
+    /// playhead and starts the next there; the first tap only starts one. Taps snap like
+    /// manual boundaries.
+    fn tap(&mut self) {
+        let Some(source) = self
+            .shown_source
+            .filter(|_| self.transport == Transport::Playing)
+        else {
+            return;
+        };
+        self.end_tapped_chop(self.playhead);
+        self.tap = Some((source, self.snap(source, self.playhead)));
+    }
+
+    /// Ends the open Chop of Tap Chopping at `end`, snapped, as a Chop of its own: one
+    /// undoable edit. A Chop that would not end after it starts, as after the playhead was
+    /// moved back, is not made.
+    fn end_tapped_chop(&mut self, end: SourceFrames) {
+        let Some((source, start)) = self.tap.take() else {
+            return;
+        };
+        let end = self.snap(source, end);
+        if start < end {
+            self.create_chop(Chop { source, start, end });
         }
     }
 
@@ -880,6 +922,7 @@ impl App {
             self.transport = Transport::Stopped;
             self.playhead = SourceFrames(0);
             self.range = None;
+            self.tap = None;
         }
         self.shown_source = Some(id);
     }
@@ -941,6 +984,8 @@ impl App {
             SourcePlayback::Stopped(position) => {
                 self.playhead = self.source_frame(position);
                 self.transport = Transport::Stopped;
+                // Stopping, or playing to the Source's end, ends the last tapped Chop.
+                self.end_tapped_chop(self.playhead);
             }
         }
         if self.transport != Transport::Stopped {
@@ -948,8 +993,8 @@ impl App {
         }
     }
 
-    /// The toolbar: the wordmark, the view switch and, in the Chop View, the transport
-    /// and the playhead's time.
+    /// The toolbar: the wordmark, the view switch and, in the Chop View, the transport,
+    /// the playhead's time, Tap Chop and Snap.
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         let kit = s4mpler_ui::active_kit(ui.ctx());
         let tokens = s4mpler_ui::tokens();
@@ -987,6 +1032,11 @@ impl App {
                 if snap.clicked() {
                     self.snap = !self.snap;
                 }
+                let playing = self.transport == Transport::Playing;
+                let tap = Button::new("TAP CHOP").shortcut("T").enabled(playing);
+                if ui.add(tap).clicked() {
+                    self.tap();
+                }
                 // As wide as its text, so it sits at the right of the toolbar.
                 let shown = tokens
                     .text
@@ -995,7 +1045,6 @@ impl App {
                 let width = ui.fonts_mut(|fonts| fonts.layout_job(shown)).size().x;
                 let size = egui::vec2(width + 2.0 * tokens.space.s2, tokens.size.control_h);
                 ui.add_sized(size, Readout::new("Playhead", time).suffix(length));
-                let playing = self.transport == Transport::Playing;
                 let button = if playing {
                     Button::icon("Stop", Glyph::Stop)
                 } else {
@@ -1131,6 +1180,13 @@ impl eframe::App for App {
             self.make_chop();
         }
         self.follow_playback(&ctx);
+        // After following playback, so the tap lands where the Source has played to.
+        if self.view == View::Chop
+            && !typing
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::T))
+        {
+            self.tap();
+        }
 
         let mut commands = if typing {
             Vec::new()
