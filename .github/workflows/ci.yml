@@ -37,3 +37,21 @@ jobs:
           name: snapshots
           path: crates/*/tests/snapshots/
           if-no-files-found: ignore
+
+  # PROTOTYPE (M0-06, #7): the Signalsmith Stretch spike. Builds cold, without
+  # a cache, so its log gives honest build timings. Delete this job with
+  # spikes/s4mpler-stretch when the real stretch crate lands (M5).
+  stretch-spike:
+    runs-on: macos-latest
+    steps:
+      - name: Require Apple Silicon
+        run: test "$(uname -m)" = arm64
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Show the C++ compiler
+        run: c++ --version
+      - name: Build the spike cold through cc
+        run: time cargo build --release --locked --manifest-path spikes/s4mpler-stretch/Cargo.toml
+      - name: Stretch 4 bars from 120 to 100 BPM
+        run: time spikes/s4mpler-stretch/target/release/s4mpler-stretch
