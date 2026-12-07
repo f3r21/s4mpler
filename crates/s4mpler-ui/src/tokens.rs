@@ -30,6 +30,8 @@ pub const PAD_WAVEFORM_HEIGHT: f32 = 40.0;
 pub const PAD_DROP_DASH: f32 = 4.0;
 /// Gap of a Pad's dashed drop-target border.
 pub const PAD_DROP_GAP: f32 = 3.0;
+/// Width and height of the triangle on a Select field (`design/components/Select.md`).
+pub const SELECT_GLYPH: f32 = 8.0;
 /// Width of the Sources list on the left of the Chop View
 /// (`design/screens/m1/chop-view.png`).
 pub const SOURCE_LIST_WIDTH: f32 = 280.0;
