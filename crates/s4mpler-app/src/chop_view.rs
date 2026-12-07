@@ -55,22 +55,23 @@ pub(crate) struct ChopViewState<'a> {
     pub playing: bool,
 }
 
-/// The Chops of `source` in Source order, as the waveform views mark them, with the
-/// Chop of `selected` marked selected.
-fn chops_of(project: &Project, source: &Source, selected: PadId) -> Vec<ChopMark> {
-    let mut chops: Vec<ChopMark> = PadId::all()
+/// The Chops of `source` in Source order, with their Pads, as the waveform views mark
+/// them, with the Chop of `selected` marked selected.
+fn chops_of(project: &Project, source: &Source, selected: PadId) -> Vec<(PadId, ChopMark)> {
+    let mut chops: Vec<(PadId, ChopMark)> = PadId::all()
         .filter_map(|pad| {
             let chop = project.pad(pad).chop?;
-            (chop.source == source.id).then(|| ChopMark {
+            let mark = ChopMark {
                 pad: pad_name(pad),
                 position: position(usize::from(pad.number() - 1)),
                 start: chop.start.0,
                 end: chop.end.0,
                 selected: pad == selected,
-            })
+            };
+            (chop.source == source.id).then_some((pad, mark))
         })
         .collect();
-    chops.sort_by_key(|chop| (chop.start, chop.end));
+    chops.sort_by_key(|(_, chop)| (chop.start, chop.end));
     chops
 }
 
@@ -126,7 +127,10 @@ pub(crate) fn show(
             let rate = source.sample_rate;
             let length = source.length.0;
             let waveform = shown.waveform.as_ref().map(|w| w as &dyn Waveform);
-            let chops = chops_of(state.project, source, selected);
+            let (pads, chops): (Vec<PadId>, Vec<ChopMark>) =
+                chops_of(state.project, source, selected)
+                    .into_iter()
+                    .unzip();
             let playhead = state.playhead.0;
 
             let count = match chops.len() {
@@ -149,7 +153,7 @@ pub(crate) fn show(
             if let Some(index) =
                 ChopStrip::new(&entries, waveform, "No Chops of this Source").show(ui)
             {
-                input.select = pad_of(&entries[index].chop);
+                input.select = Some(pads[index]);
             }
             ui.add_space(tokens.space.s4);
 
@@ -204,9 +208,4 @@ pub(crate) fn show(
         input.commands = pad_area.show(ui, PadSize::Compact);
     });
     input
-}
-
-/// The Pad a Chop Strip entry stands for.
-fn pad_of(chop: &ChopMark) -> Option<PadId> {
-    PadId::all().find(|&pad| pad_name(pad) == chop.pad)
 }
