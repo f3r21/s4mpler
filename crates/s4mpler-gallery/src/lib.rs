@@ -167,7 +167,8 @@ impl ButtonStory {
 }
 
 /// The made-up Source of the waveform stories: 4 s at 48 kHz of a decaying, beating tone
-/// struck every second, computed per column rather than from samples.
+/// struck every second, computed per column rather than from samples; at sample zoom, a
+/// 300 Hz sine within that envelope.
 struct StorySource;
 
 /// The story Source's frames per second.
@@ -187,6 +188,13 @@ impl Waveform for StorySource {
             let level = 0.9 * (-3.0 * since_hit).exp() * beat;
             *column = [-level, level * 0.9];
         }
+    }
+
+    fn sample(&self, frame: u64) -> f32 {
+        let seconds = frame as f64 / f64::from(STORY_RATE);
+        let since_hit = seconds.fract() as f32;
+        let level = 0.9 * (-3.0 * since_hit).exp();
+        level * (std::f64::consts::TAU * 300.0 * seconds).sin() as f32
     }
 }
 
@@ -240,12 +248,27 @@ fn story_zoom(selected: bool, selection: Option<[u64; 2]>) -> ZoomState {
         .collect();
     let rate = u64::from(STORY_RATE);
     ZoomState {
+        length: StorySource.length(),
         start: rate,
         end: rate * 28 / 10,
         sample_rate: STORY_RATE,
         chops,
         selection,
         playhead: Some(rate * 19 / 10),
+    }
+}
+
+/// The Zoom at sample zoom: 48 frames around the start of the selected story Chop.
+fn story_zoom_samples() -> ZoomState {
+    let start = story_chops()
+        .into_iter()
+        .find(|chop| chop.selected)
+        .map_or(0, |chop| chop.start);
+    ZoomState {
+        start: start - 24,
+        end: start + 24,
+        playhead: None,
+        ..story_zoom(true, None)
     }
 }
 
@@ -269,8 +292,8 @@ fn story_range() -> [u64; 2] {
 }
 
 /// One story per Button state of `design/components/Button.md` that shows without a
-/// pointer or focus: rest, latched, danger, disabled, and the transport's glyph with its
-/// key, at rest and playing.
+/// pointer or focus: rest, latched, danger, disabled, the transport's glyph with its
+/// key, at rest and playing, and the Zoom's glyph alone.
 fn button_stories() -> Vec<Story> {
     let story = |name, input| Story {
         name,
@@ -314,6 +337,15 @@ fn button_stories() -> Vec<Story> {
                 label: "Stop".to_owned(),
                 glyph: Some(Glyph::Stop),
                 live: true,
+                ..transport.clone()
+            },
+        ),
+        story(
+            "button_glyph_zoom",
+            ButtonStory {
+                label: "Zoom in".to_owned(),
+                glyph: Some(Glyph::Plus),
+                shortcut: None,
                 ..transport
             },
         ),
@@ -545,6 +577,11 @@ pub fn stories() -> Vec<Story> {
                 name: "zoom_range_selected",
                 component: "Zoom",
                 input: StoryInput::Zoom(story_zoom(true, Some(story_range()))),
+            },
+            Story {
+                name: "zoom_samples",
+                component: "Zoom",
+                input: StoryInput::Zoom(story_zoom_samples()),
             },
             Story {
                 name: "chop_strip",
@@ -787,6 +824,8 @@ impl Story {
                     ui.radio_value(&mut story.glyph, None, "No glyph");
                     ui.radio_value(&mut story.glyph, Some(Glyph::Play), "Play");
                     ui.radio_value(&mut story.glyph, Some(Glyph::Stop), "Stop");
+                    ui.radio_value(&mut story.glyph, Some(Glyph::Minus), "Minus");
+                    ui.radio_value(&mut story.glyph, Some(Glyph::Plus), "Plus");
                 });
                 ui.checkbox(&mut story.latched, "Latched");
                 ui.checkbox(&mut story.danger, "Danger");
@@ -799,6 +838,13 @@ impl Story {
                 edit_playhead(ui, &mut state.playhead);
             }
             StoryInput::Zoom(state) => {
+                ui.horizontal(|ui| {
+                    ui.label("Shows frames");
+                    ui.add(egui::DragValue::new(&mut state.start).range(0..=state.end - 1));
+                    ui.add(
+                        egui::DragValue::new(&mut state.end).range(state.start + 1..=state.length),
+                    );
+                });
                 edit_chops(ui, &mut state.chops);
                 edit_selection(ui, &mut state.selection);
                 edit_playhead(ui, &mut state.playhead);

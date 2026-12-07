@@ -24,7 +24,8 @@ use s4mpler_project::{
     Bank, Chop, Edit, OpenProject, PadId, PadSettings, Project, SourceFrames, SourceId,
 };
 use s4mpler_ui::{
-    Button, Choice, Glyph, KeyCap, PadSize, Readout, Segmented, SourceItem, SourceItemState,
+    Button, Choice, ChopEdge, EdgeDrag, Glyph, KeyCap, PadSize, Readout, Segmented, SourceItem,
+    SourceItemState,
 };
 
 use audio::{AudioOutput, OutputChoices, PadCommand, SourcePlayback};
@@ -57,6 +58,9 @@ pub type SourceAudio = HashMap<SourceId, StereoBuffer>;
 /// Opens the dialog that picks the files to import and returns them; none when the
 /// user cancels.
 pub type PickSources = Box<dyn FnMut() -> Vec<PathBuf>>;
+
+/// How far a boundary moves to snap to a zero crossing (M1-AC-08).
+const SNAP_DISTANCE: Duration = Duration::from_millis(5);
 
 /// How often the window redraws while the Source plays, so the playhead moves.
 const PLAYHEAD_REFRESH: Duration = Duration::from_millis(16);
@@ -113,6 +117,10 @@ enum Transport {
     Stopping,
 }
 
+/// What the Zoom was framed on: the shown Source and the selected Pad, if it holds a
+/// Chop of that Source.
+type FramedOn = (SourceId, Option<PadId>);
+
 /// The running app.
 pub struct App {
     host: cpal::Host,
@@ -153,6 +161,14 @@ pub struct App {
     range: Option<[SourceFrames; 2]>,
     /// The Chop each Pad's audio in the engine was cut for; a Pad without one is absent.
     engine_chops: BTreeMap<PadId, Chop>,
+    /// The frames the Zoom shows, and what it was framed on: the shown Source and the
+    /// selected Pad if it holds a Chop of it. Another of either frames it anew.
+    zoom: Option<(FramedOn, [u64; 2])>,
+    /// Snap to zero crossing, in the Chop View's toolbar (M1-AC-08).
+    snap: bool,
+    /// The selected Chop as it shows while one of its edges is dragged; it becomes one
+    /// edit when the drag ends.
+    dragged_chop: Option<(PadId, Chop)>,
     /// Why the last Chop could not be made.
     chop_message: Option<String>,
     transport: Transport,
@@ -257,6 +273,9 @@ impl App {
         Ok(Self {
             range: None,
             engine_chops: chops_of(&project),
+            zoom: None,
+            snap: true,
+            dragged_chop: None,
             chop_message: None,
             host,
             pads,
@@ -608,9 +627,81 @@ impl App {
         }
     }
 
-    /// Return or Make Chop in the Chop View: turns the selected range of the shown Source
-    /// into a Chop on the Pad the assignment rule gives, and selects that Pad. When all
-    /// 64 Pads hold Chops, the Project stays unchanged and a message says why.
+    /// `frame` of `source` moved to the nearest zero crossing within 5 ms while Snap is
+    /// on (M1-AC-08); where it is when Snap is off or there is no crossing that near.
+    fn snap(&self, source: SourceId, frame: SourceFrames) -> SourceFrames {
+        let Some(loaded) = self.loaded.get(&source).filter(|_| self.snap) else {
+            return frame;
+        };
+        let within = SNAP_DISTANCE.as_secs_f64() * f64::from(loaded.audio.sample_rate());
+        loaded
+            .audio
+            .nearest_zero_crossing(frame.0, within.round() as u64)
+            .map_or(frame, SourceFrames)
+    }
+
+    /// The frames the Zoom shows: as last zoomed or scrolled, or framed anew on the
+    /// selected Chop when the shown Source or the selected Pad changed.
+    fn zoom_view(&mut self) -> Option<[u64; 2]> {
+        let id = self.shown_source?;
+        let project = self.project.project();
+        let length = project.source(id)?.length;
+        let pad = self.pad_area.selected();
+        let chop = project.pad(pad).chop.filter(|chop| chop.source == id);
+        let framed_on = (id, chop.map(|_| pad));
+        match self.zoom {
+            Some((on, view)) if on == framed_on => Some(view),
+            _ => {
+                let view = chop_view::framing(chop, length);
+                self.zoom = Some((framed_on, view));
+                Some(view)
+            }
+        }
+    }
+
+    /// Moves the selected Chop's edge with its tab: snapped, kept inside the Source and
+    /// on its side of the other edge, shown while dragged, and one edit when dropped.
+    fn drag_edge(&mut self, drag: EdgeDrag) {
+        let pad = self.pad_area.selected();
+        let project = self.project.project();
+        let Some(chop) = project.pad(pad).chop else {
+            return;
+        };
+        let Some(length) = project.source(chop.source).map(|source| source.length.0) else {
+            return;
+        };
+        let frame = self.snap(chop.source, SourceFrames(drag.frame)).0;
+        let moved = match drag.edge {
+            ChopEdge::Start => Chop {
+                start: SourceFrames(frame.min(chop.end.0 - 1)),
+                ..chop
+            },
+            ChopEdge::End => Chop {
+                end: SourceFrames(frame.clamp(chop.start.0 + 1, length)),
+                ..chop
+            },
+        };
+        if !drag.done {
+            self.dragged_chop = Some((pad, moved));
+            return;
+        }
+        self.dragged_chop = None;
+        if moved != chop {
+            self.project
+                .apply(Edit::SetChopBoundaries {
+                    pad,
+                    start: moved.start,
+                    end: moved.end,
+                })
+                .expect("the moved edges lie inside the Source, start before end");
+            self.play_project_chops();
+        }
+    }
+
+    /// Return or Make Chop in the Chop View: turns the selected range of the shown Source,
+    /// its edges snapped, into a Chop on the Pad the assignment rule gives, and selects
+    /// that Pad. When all 64 Pads hold Chops, the Project stays unchanged and a message
+    /// says why.
     fn make_chop(&mut self) {
         let (Some(source), Some([start, end])) = (self.shown_source, self.range) else {
             return;
@@ -618,6 +709,13 @@ impl App {
         if start >= end {
             return;
         }
+        let snapped = [self.snap(source, start), self.snap(source, end)];
+        // Two edges that snap onto one crossing keep where they were placed.
+        let [start, end] = if snapped[0] < snapped[1] {
+            snapped
+        } else {
+            [start, end]
+        };
         let (selected, bank) = (self.pad_area.selected(), self.pad_area.bank());
         let pad = self.project.project().pad_for_new_chop(selected, bank);
         let chop = Chop { source, start, end };
@@ -880,6 +978,15 @@ impl App {
             );
             let time = import::format_time(self.playhead.0, source.sample_rate);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let snap = ui
+                    .add(Button::new("SNAP").latched(self.snap))
+                    .on_hover_text(
+                        "Snap to zero crossing · moves edges to the nearest zero crossing \
+                         within 5 ms",
+                    );
+                if snap.clicked() {
+                    self.snap = !self.snap;
+                }
                 // As wide as its text, so it sits at the right of the toolbar.
                 let shown = tokens
                     .text
@@ -1076,6 +1183,7 @@ impl eframe::App for App {
                     });
                 }
                 View::Chop => {
+                    let zoom_view = self.zoom_view();
                     let shown = self.shown_source.and_then(|id| {
                         let source = self.project.project().source(id)?;
                         let waveform = self.loaded.get(&id).and_then(|loaded| {
@@ -1092,6 +1200,8 @@ impl eframe::App for App {
                         playhead: self.playhead,
                         playing: self.transport == Transport::Playing,
                         range: self.range,
+                        zoom: zoom_view.unwrap_or_default(),
+                        dragged: self.dragged_chop,
                     };
                     let input = chop_view::show(ui, &state, &mut self.pad_area);
                     commands.extend(input.commands);
@@ -1110,6 +1220,14 @@ impl eframe::App for App {
                     }
                     if input.make_chop {
                         self.make_chop();
+                        ui.ctx().request_repaint();
+                    }
+                    if let (Some(view), Some((on, _))) = (input.zoom, self.zoom) {
+                        self.zoom = Some((on, view));
+                        ui.ctx().request_repaint();
+                    }
+                    if let Some(drag) = input.edge {
+                        self.drag_edge(drag);
                         ui.ctx().request_repaint();
                     }
                     if let Some(playhead) = input.playhead {

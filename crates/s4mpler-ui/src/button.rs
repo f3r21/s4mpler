@@ -19,6 +19,10 @@ pub enum Glyph {
     Play,
     /// A square.
     Stop,
+    /// A bar across: zoom out.
+    Minus,
+    /// A cross of two bars: zoom in.
+    Plus,
 }
 
 /// A rectangular, capitalised command button (`design/components/Button.md`). Click
@@ -138,6 +142,15 @@ fn paint_glyph(ui: &Ui, rect: Rect, glyph: Glyph, color: Color32, radius: f32) {
         Glyph::Stop => {
             ui.painter()
                 .rect_filled(rect.shrink(rect.width() / 8.0), corner(radius), color);
+        }
+        Glyph::Minus | Glyph::Plus => {
+            let bar = tokens().size.stroke_strong;
+            let across = Rect::from_center_size(rect.center(), vec2(rect.width(), bar));
+            ui.painter().rect_filled(across, corner(radius), color);
+            if glyph == Glyph::Plus {
+                let up = Rect::from_center_size(rect.center(), vec2(bar, rect.height()));
+                ui.painter().rect_filled(up, corner(radius), color);
+            }
         }
     }
 }

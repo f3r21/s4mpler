@@ -4,10 +4,11 @@
 
 use eframe::egui;
 use s4mpler_media::PeakPyramid;
-use s4mpler_project::{Bank, PadId, Project, Source, SourceFrames};
+use s4mpler_project::{Bank, Chop, PadId, Project, Source, SourceFrames};
 use s4mpler_ui::{
-    Button, Choice, ChopMark, ChopStrip, ChopStripEntry, Overview, OverviewState, PadSize, PadTone,
-    Readout, Segmented, Waveform, ZOOM_MIN_HEIGHT, Zoom, ZoomState, active_kit, tokens,
+    Button, Choice, ChopMark, ChopStrip, ChopStripEntry, EdgeDrag, Glyph, Overview, OverviewState,
+    PadSize, PadTone, Readout, Segmented, Waveform, ZOOM_MIN_HEIGHT, Zoom, ZoomState, active_kit,
+    tokens, zoomed,
 };
 
 use crate::audio::PadCommand;
@@ -35,6 +36,10 @@ impl Waveform for SourceWaveform<'_> {
     fn peaks(&self, start: f64, end: f64, columns: &mut [[f32; 2]]) {
         self.peaks.peaks(self.audio, start, end, columns);
     }
+
+    fn sample(&self, frame: u64) -> f32 {
+        self.audio.mixed(frame).unwrap_or(0.0)
+    }
 }
 
 /// What the user did in the Chop View this frame.
@@ -48,6 +53,10 @@ pub(crate) struct ChopViewInput {
     pub range: Option<[SourceFrames; 2]>,
     /// Make Chop was clicked.
     pub make_chop: bool,
+    /// The frames the Zoom shows from the next frame on.
+    pub zoom: Option<[u64; 2]>,
+    /// The selected Chop's edge while its tab is dragged in the Zoom.
+    pub edge: Option<EdgeDrag>,
     /// A Pad holding a Chop was dropped on another Pad, or Move to Pad… chose another
     /// Pad for the selected Chop: the first onto the second.
     pub moved: Option<(PadId, PadId)>,
@@ -65,14 +74,27 @@ pub(crate) struct ChopViewState<'a> {
     pub playing: bool,
     /// The selected range of the shown Source, first frame first, if any.
     pub range: Option<[SourceFrames; 2]>,
+    /// The frames of the shown Source the Zoom shows.
+    pub zoom: [u64; 2],
+    /// A Chop as it shows while one of its edges is dragged, before it is edited.
+    pub dragged: Option<(PadId, Chop)>,
 }
 
 /// The Chops of `source` in Source order, with their Pads, as the waveform views mark
-/// them, with the Chop of `selected` marked selected.
-fn chops_of(project: &Project, source: &Source, selected: PadId) -> Vec<(PadId, ChopMark)> {
+/// them, with the Chop of `selected` marked selected and the `dragged` one where its
+/// edge is being dragged.
+fn chops_of(
+    project: &Project,
+    source: &Source,
+    selected: PadId,
+    dragged: Option<(PadId, Chop)>,
+) -> Vec<(PadId, ChopMark)> {
     let mut chops: Vec<(PadId, ChopMark)> = PadId::all()
         .filter_map(|pad| {
-            let chop = project.pad(pad).chop?;
+            let chop = match dragged {
+                Some((dragged, chop)) if dragged == pad => chop,
+                _ => project.pad(pad).chop?,
+            };
             let mark = ChopMark {
                 pad: pad_name(pad),
                 position: position(usize::from(pad.number() - 1)),
@@ -87,19 +109,27 @@ fn chops_of(project: &Project, source: &Source, selected: PadId) -> Vec<(PadId, 
     chops
 }
 
-/// The frames the Zoom shows: the selected Chop with one Chop-length of margin on each
-/// side, within the Source; the whole Source when no Chop of it is selected.
-fn zoom_range(chops: &[ChopMark], length: u64) -> [u64; 2] {
-    chops
-        .iter()
-        .find(|chop| chop.selected)
-        .map_or([0, length], |chop| {
-            let margin = chop.end - chop.start;
-            [
-                chop.start.saturating_sub(margin),
-                (chop.end + margin).min(length),
-            ]
-        })
+/// The frames the Zoom shows until it is zoomed or scrolled: the selected `chop` with
+/// one Chop-length of margin on each side, within the Source's `length`; the whole
+/// Source when no Chop of it is selected.
+pub(crate) fn framing(chop: Option<Chop>, length: SourceFrames) -> [u64; 2] {
+    chop.map_or([0, length.0], |chop| {
+        let margin = chop.end.0 - chop.start.0;
+        [
+            chop.start.0.saturating_sub(margin),
+            (chop.end.0 + margin).min(length.0),
+        ]
+    })
+}
+
+/// Zoom length: how long the frames the Zoom shows last, as the readout beside −/+
+/// shows it, to a hundredth of a millisecond at sample zoom.
+fn format_zoom_length(seconds: f64) -> String {
+    if seconds < 0.01 {
+        format!("{:.2} ms", seconds * 1000.0)
+    } else {
+        format_length(seconds)
+    }
 }
 
 /// A section label in capitals on the left and `right` on the right, above a panel.
@@ -164,7 +194,7 @@ pub(crate) fn show(
             let length = source.length.0;
             let waveform = shown.waveform.as_ref().map(|w| w as &dyn Waveform);
             let (pads, chops): (Vec<PadId>, Vec<ChopMark>) =
-                chops_of(state.project, source, selected)
+                chops_of(state.project, source, selected, state.dragged)
                     .into_iter()
                     .unzip();
             let playhead = state.playhead.0;
@@ -207,7 +237,7 @@ pub(crate) fn show(
                 label,
                 tokens.text.value_sm.job(&span, kit.colors.text_4),
             );
-            let zoom = zoom_range(&chops, length);
+            let zoom = state.zoom;
             let overview = OverviewState {
                 length,
                 chops: chops.clone(),
@@ -222,6 +252,7 @@ pub(crate) fn show(
             if let Some(dragged) = response.dragged_range {
                 input.range = Some(dragged.map(SourceFrames));
             }
+            input.zoom = response.view;
             ui.add_space(tokens.space.s3);
 
             let mut label = tokens.text.label.job("ZOOM", kit.colors.text_4);
@@ -237,6 +268,25 @@ pub(crate) fn show(
             ui.horizontal(|ui| {
                 ui.label(label);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let seconds = (zoom[1] - zoom[0]) as f64 / f64::from(rate.max(1));
+                    let shown = format_zoom_length(seconds);
+                    let width = ui
+                        .fonts_mut(|fonts| {
+                            fonts.layout_job(tokens.text.value.job(&shown, kit.colors.text))
+                        })
+                        .size()
+                        .x;
+                    let size = egui::vec2(width + 2.0 * tokens.space.s2, tokens.size.control_h);
+                    ui.add_sized(size, Readout::new("Zoom length", shown));
+                    let middle = (zoom[0] + zoom[1]) as f64 / 2.0;
+                    for (name, glyph, factor) in [
+                        ("Zoom in", Glyph::Plus, 0.5),
+                        ("Zoom out", Glyph::Minus, 2.0),
+                    ] {
+                        if ui.add(Button::icon(name, glyph)).clicked() {
+                            input.zoom = Some(zoomed(zoom, factor, middle, length));
+                        }
+                    }
                     let make_chop = Button::new("MAKE CHOP")
                         .shortcut("Return")
                         .enabled(range.is_some_and(|[start, end]| start < end));
@@ -245,6 +295,7 @@ pub(crate) fn show(
             });
             ui.add_space(tokens.space.s2);
             let zoom = ZoomState {
+                length,
                 start: zoom[0],
                 end: zoom[1],
                 sample_rate: rate,
@@ -260,6 +311,8 @@ pub(crate) fn show(
             if let Some(dragged) = response.dragged_range {
                 input.range = Some(dragged.map(SourceFrames));
             }
+            input.zoom = response.view.or(input.zoom);
+            input.edge = response.edge;
         }
     }
     input
