@@ -4,12 +4,15 @@
 #   scripts/claude-review-verdict.sh <result-file> <body-file>
 # <result-file> is the JSON result of `claude -p --output-format json` (missing or
 # empty if Claude Code did not run); its `structured_output` holds the findings.
-# REVIEW_ISSUES, if set, lists the issues the review was given as its spec; the log
-# shows them next to the turns and the permission denials of the run.
+# REVIEW_ISSUES, if set, lists the issues the review was given as its spec, and
+# REVIEW_NOT_FETCHED those that could not be fetched and why; the log shows them next
+# to the turns and the permission denials of the run.
+# SPEC_OUTCOME `failure` means the spec could not be fetched, so the review did not
+# run; SPEC_ERROR says why and RUN_URL links the run.
 # Exit 0: pass (no blocking finding, or the API credit is exhausted);
 # exit 1: blocking findings; exit 2: the review did not run.
 # In GitHub Actions it also sets the step output `outcome`: ok, blocking,
-# credit_error or failed.
+# credit_error, spec_failed or failed.
 set -euo pipefail
 
 outcome() {
@@ -19,11 +22,24 @@ outcome() {
 result="${1:?usage: $0 <result-file> <body-file>}"
 body="${2:?usage: $0 <result-file> <body-file>}"
 
+if [ "${SPEC_OUTCOME:-}" = failure ]; then
+  why="${SPEC_ERROR:-The fetch step failed; see its log.}"
+  printf '## Claude review\n\nThe Claude review did not run: the spec could not be fetched. %s\n\nRun: %s\n' \
+    "$why" "${RUN_URL:-the claude-review workflow log}" >"$body"
+  outcome spec_failed
+  echo "::error::The Claude review did not run (outcome spec_failed): the spec could not be fetched. $why"
+  exit 2
+fi
+
 output=""
 if [ -s "$result" ]; then
   echo "Claude Code ended with:"
-  jq -c --arg issues "${REVIEW_ISSUES:-}" '{subtype, is_error, num_turns,
-          issues: ($issues | if . == "" then "none (no spec available)" else . end),
+  jq -c --arg issues "${REVIEW_ISSUES:-}" --arg not_fetched "${REVIEW_NOT_FETCHED:-}" \
+    '{subtype, is_error, num_turns,
+          issues: (if $issues != "" then $issues
+                   elif $not_fetched != "" then "none"
+                   else "none (no spec available)" end),
+          not_fetched: (if $not_fetched == "" then "none" else $not_fetched end),
           permission_denials: (.permission_denials // [] | length),
           denied: [.permission_denials[]? | .tool_input.command // .tool_name],
           total_cost_usd, api_error_status,
