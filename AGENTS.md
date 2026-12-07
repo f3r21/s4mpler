@@ -38,6 +38,8 @@ Skills live in `.agents/skills/` (Claude Code reads them through the `.claude/sk
 
 Issues and specs live in GitHub Issues of `f3r21/s4mpler`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
+Claude Code's sandbox lets gh reach its login only when the whole Bash call is gh (see docs/agents/tooling.md): run it as a plain command, without &&, pipes, $(...), cd or redirects, and use --jq instead of piping to jq.
+
 ### Triage labels
 
 The five default labels: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
