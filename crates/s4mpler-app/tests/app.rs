@@ -2,6 +2,8 @@
 
 mod support;
 
+use std::collections::BTreeSet;
+
 use egui_kittest::kittest::Queryable as _;
 use s4mpler_engine::{SampleRate, test_sound};
 use support::{BUFFER_FRAMES, SimulatedDevice, start_app, start_app_rendered, wav::read_golden};
@@ -206,4 +208,53 @@ fn m0_ac_08_window_matches_the_approved_snapshot() {
     let mut harness = start_app_rendered(&device);
 
     harness.snapshot("m0_ac_08_main_window");
+}
+
+/// The opaque pixels of the window's last frame that have a colour of the Instrument Kit,
+/// as `(x, y, rgb)`, at most five. The colours are read from the Kit file's text.
+fn instrument_pixels(
+    harness: &mut egui_kittest::Harness<'_, s4mpler_app::App>,
+) -> Vec<(u32, u32, [u8; 3])> {
+    const INSTRUMENT: &str = include_str!("../../../design/kits/instrument/kit.json");
+    let instrument: BTreeSet<[u8; 3]> = INSTRUMENT
+        .match_indices('#')
+        .filter_map(|(at, _)| {
+            let hex = INSTRUMENT.get(at + 1..at + 7)?;
+            let channel = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+            Some([channel(0)?, channel(2)?, channel(4)?])
+        })
+        .collect();
+    let image = harness.render().expect("the window renders");
+    image
+        .enumerate_pixels()
+        .filter_map(|(x, y, pixel)| {
+            let [r, g, b, a] = pixel.0;
+            (a == u8::MAX && instrument.contains(&[r, g, b])).then_some((x, y, [r, g, b]))
+        })
+        .take(5)
+        .collect()
+}
+
+/// #26: the main window paints only through `s4mpler-ui` and the active Kit. With the
+/// test Kit `kit-swap` made active at runtime, the next frame holds no colour of the
+/// Instrument Kit, so no colour comes from anywhere else.
+#[test]
+fn m1_ac_33_main_window_uses_a_new_kit_from_the_next_frame() {
+    const KIT_SWAP: &str = include_str!("../../s4mpler-gallery/tests/kits/kit-swap/kit.json");
+    let device = SimulatedDevice::new();
+    let mut harness = start_app_rendered(&device);
+    assert!(
+        !instrument_pixels(&mut harness).is_empty(),
+        "the window starts with the Instrument Kit"
+    );
+
+    let kit_swap = s4mpler_ui::Kit::from_json(KIT_SWAP).expect("kit-swap is a valid Kit");
+    s4mpler_ui::set_kit(&harness.ctx, kit_swap);
+    harness.step();
+
+    let found = instrument_pixels(&mut harness);
+    assert!(
+        found.is_empty(),
+        "Instrument colours in the first frame after the swap, as (x, y, rgb): {found:?}"
+    );
 }

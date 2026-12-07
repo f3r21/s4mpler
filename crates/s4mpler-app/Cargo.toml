@@ -13,6 +13,7 @@ cpal = "0.18.2"
 eframe = { version = "0.38.0", default-features = false, features = ["wgpu", "accesskit"] }
 rtrb = "0.4.1"
 s4mpler-engine.workspace = true
+s4mpler-ui.workspace = true
 tracing = "0.1.44"
 
 [dev-dependencies]

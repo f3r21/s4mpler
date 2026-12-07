@@ -1,9 +1,9 @@
 //! The s4mpler app: the main window, the Pad keys and the audio output.
 
 mod audio;
-mod fonts;
 
 use eframe::egui;
+use s4mpler_ui::{Pad, PadPosition, PadState};
 
 use s4mpler_engine::{Bank, PadId, Pads};
 
@@ -21,9 +21,10 @@ pub struct App {
 }
 
 impl App {
-    /// Loads the fonts and starts playing on `host`'s default output device.
+    /// Installs the look (fonts and the Instrument Kit) and starts playing on `host`'s
+    /// default output device.
     pub fn new(cc: &eframe::CreationContext<'_>, host: &cpal::Host) -> anyhow::Result<Self> {
-        fonts::install(&cc.egui_ctx);
+        s4mpler_ui::install(&cc.egui_ctx);
         let mut pads = Pads::new();
         pads[PAD_A1].chop = Some(s4mpler_engine::test_sound());
         let audio = AudioOutput::open(host, &pads)?;
@@ -37,14 +38,20 @@ impl eframe::App for App {
         for command in ui.input(pad_commands) {
             self.audio.send(command);
         }
-        egui::CentralPanel::default().show(ui, |ui| {
-            // M0 placeholder (spec #1): the app name and one Pad shape, in egui's own style.
-            // The designed window, through s4mpler-ui and the Kit, comes in M1.
-            ui.label("S4MPLER");
-            let side = ui.spacing().interact_size.y * 3.0;
-            let pad = ui.add(egui::Button::new("A1").min_size(egui::vec2(side, side)));
-            pad.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, "Pad A1, key 1")
+        let kit = s4mpler_ui::active_kit(ui.ctx());
+        let tokens = s4mpler_ui::tokens();
+        let frame = egui::Frame::new()
+            .fill(kit.colors.ground)
+            .inner_margin(tokens.space.s4);
+        egui::CentralPanel::default().frame(frame).show(ui, |ui| {
+            // M0 placeholder (spec #1): the wordmark and Pad A1, which plays the test sound.
+            // The Chop View and the Play View replace it in M1.
+            ui.label(tokens.text.label_strong.job("S4MPLER", kit.colors.text));
+            // One column of the 4 x 4 Pad grid.
+            let column = (ui.available_width() - 3.0 * tokens.space.s2) / 4.0;
+            let pad = PadState::empty("A1", "1", PadPosition::new(1).expect("1 is a Pad position"));
+            ui.allocate_ui(egui::vec2(column, tokens.size.pad_h), |ui| {
+                ui.add(Pad::new(&pad));
             });
         });
     }
