@@ -1,10 +1,16 @@
 //! Seam 4 of ADR-0010: the real app, driven by egui_kittest, playing into a simulated device.
+//!
+//! Engine processing runs under `assert_no_alloc` in tests (ADR-0005): with the
+//! allocator below, a heap allocation or deallocation inside it aborts the test binary.
 
 pub mod simulated_device;
 
 use egui_kittest::{Harness, HarnessBuilder};
 use s4mpler_app::App;
 pub use simulated_device::{BUFFER_FRAMES, SimulatedDevice};
+
+#[global_allocator]
+static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 /// The app as it starts, on `device`. Its renderer starts only if the test takes a snapshot.
 pub fn start_app(device: &SimulatedDevice) -> Harness<'static, App> {

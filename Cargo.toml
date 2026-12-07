@@ -11,5 +11,6 @@ repository = "https://github.com/f3r21/s4mpler"
 publish = false
 
 [workspace.dependencies]
+assert_no_alloc = "1.1.2"
 hound = "3.5.1"
 s4mpler-engine = { version = "0.1.0", path = "crates/s4mpler-engine" }
