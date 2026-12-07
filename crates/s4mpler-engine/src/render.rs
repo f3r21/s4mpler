@@ -52,8 +52,7 @@ pub fn render_offline(
         let buffer_start = (index * settings.buffer_size) as u64;
         // Events are sorted, so each one falls at or after `done` in this buffer.
         let mut done = 0;
-        while let Some(event) = events.next_if(|e| e.at().0 < buffer_start + buffer.len() as u64)
-        {
+        while let Some(event) = events.next_if(|e| e.at().0 < buffer_start + buffer.len() as u64) {
             let offset = (event.at().0 - buffer_start) as usize;
             engine.process(&mut buffer[done..offset]);
             done = offset;

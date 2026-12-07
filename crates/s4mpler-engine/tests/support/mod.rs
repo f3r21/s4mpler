@@ -59,7 +59,10 @@ pub fn assert_matches_golden(name: &str, actual: &StereoBuffer, tolerance: f32) 
         .zip(&expected)
         .map(|(a, e)| (a - e).abs())
         .enumerate()
-        .fold((0, 0.0_f32), |max, (i, d)| if d > max.1 { (i, d) } else { max });
+        .fold(
+            (0, 0.0_f32),
+            |max, (i, d)| if d > max.1 { (i, d) } else { max },
+        );
     assert!(
         difference <= tolerance,
         "{name}: sample {index} differs by {difference} (tolerance {tolerance})"

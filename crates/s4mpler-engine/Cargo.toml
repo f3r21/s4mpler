@@ -11,4 +11,4 @@ publish.workspace = true
 thiserror = "2.0.21"
 
 [dev-dependencies]
-hound = "3.5.1"
+hound.workspace = true

@@ -3,3 +3,7 @@
 .scratch/
 .claude/settings.local.json
 CLAUDE.local.md
+# egui_kittest writes these next to a snapshot when it differs
+**/tests/snapshots/**/*.new.png
+**/tests/snapshots/**/*.diff.png
+**/tests/snapshots/**/*.old.png

@@ -9,3 +9,7 @@ rust-version = "1.100.1"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/f3r21/s4mpler"
 publish = false
+
+[workspace.dependencies]
+hound = "3.5.1"
+s4mpler-engine = { version = "0.1.0", path = "crates/s4mpler-engine" }

@@ -8,4 +8,19 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+anyhow = "1.0.105"
+cpal = "0.18.2"
 eframe = { version = "0.38.0", default-features = false, features = ["wgpu", "accesskit"] }
+hound.workspace = true
+rtrb = "0.4.1"
+s4mpler-engine.workspace = true
+tracing = "0.1.44"
+
+[build-dependencies]
+hound.workspace = true
+s4mpler-engine.workspace = true
+
+[dev-dependencies]
+# The custom host lets tests play into a simulated output device (ADR-0010 seam 4).
+cpal = { version = "0.18.2", features = ["custom"] }
+egui_kittest = { version = "0.38.0", features = ["wgpu", "snapshot", "eframe"] }
