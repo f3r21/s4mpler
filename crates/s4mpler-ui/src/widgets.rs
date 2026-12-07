@@ -3,13 +3,15 @@
 use std::sync::Arc;
 
 use egui::{
-    Align2, CornerRadius, Galley, Rect, Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
-    Widget, WidgetInfo, pos2, vec2,
+    Align2, Color32, CornerRadius, Galley, Painter, Rect, Response, Role, Sense, Shape, Stroke,
+    StrokeKind, Ui, Vec2, Widget, WidgetInfo, pos2, vec2,
 };
 
 use crate::active_kit;
 use crate::kit::{Kit, PadPosition, PadTone};
-use crate::tokens::{PAD_BAR_HEIGHT, PAD_DROP_DASH, PAD_DROP_GAP, Tokens, tokens};
+use crate::tokens::{
+    PAD_BAR_HEIGHT, PAD_DROP_DASH, PAD_DROP_GAP, PAD_H_LARGE, PAD_WAVEFORM_HEIGHT, Tokens, tokens,
+};
 
 /// Corner radius `points`, which the tokens keep to small whole numbers.
 #[expect(
@@ -90,6 +92,9 @@ pub struct PadState {
     pub position: PadPosition,
     /// The Chop's length and active modes, e.g. `3.17 s`; `None` when the Pad is empty.
     pub chop: Option<String>,
+    /// The Chop's waveform, drawn by the large size: the lowest and highest sample of
+    /// each column, from −1 to 1, left to right. Empty when there is none to draw.
+    pub waveform: Arc<[[f32; 2]]>,
     /// The Pad is the selected one.
     pub selected: bool,
     /// A Voice of the Pad is sounding.
@@ -109,6 +114,7 @@ impl PadState {
             key: key.to_owned(),
             position,
             chop: None,
+            waveform: Arc::new([]),
             selected: false,
             sounding: false,
             source_missing: false,
@@ -130,17 +136,46 @@ impl PadState {
     }
 }
 
-/// One of the 16 playable positions of a Bank (`design/components/Pad.md`), in the
-/// compact size of the Chop View. It fills the available width; click selects and plays.
+/// The two sizes of a Pad (`design/components/Pad.md`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PadSize {
+    /// The Chop View's Pad, `pad-h` tall.
+    #[default]
+    Compact,
+    /// The Play View's Pad, which adds the Chop's waveform.
+    Large,
+}
+
+/// One of the 16 playable positions of a Bank (`design/components/Pad.md`). It fills
+/// the available width; click selects and plays.
 pub struct Pad<'a> {
     state: &'a PadState,
+    size: PadSize,
 }
 
 impl<'a> Pad<'a> {
-    /// A Pad showing `state`.
+    /// A compact Pad showing `state`.
     #[must_use]
     pub fn new(state: &'a PadState) -> Self {
-        Self { state }
+        Self {
+            state,
+            size: PadSize::Compact,
+        }
+    }
+
+    /// The Pad in `size`.
+    #[must_use]
+    pub fn size(self, size: PadSize) -> Self {
+        Self { size, ..self }
+    }
+
+    /// A Pad's height in `size`.
+    #[must_use]
+    pub fn height(size: PadSize) -> f32 {
+        match size {
+            PadSize::Compact => tokens().size.pad_h,
+            PadSize::Large => PAD_H_LARGE,
+        }
     }
 
     fn paint(&self, ui: &Ui, rect: Rect, kit: &Kit, tokens: &Tokens) {
@@ -150,12 +185,22 @@ impl<'a> Pad<'a> {
         let text = &tokens.text;
         let painter = ui.painter();
         let radius = corner(tokens.radius.r1);
-        let pad_color = kit.pad_color(state.position, PadTone::Bright);
+        // M1-AC-28: the Chop's colour (bar, waveform) takes the bright tone only on the
+        // selected Pad. The name stays bright: text needs 4.5:1, the dim tones reach 3.6:1.
+        let chop_tone = if state.selected {
+            PadTone::Bright
+        } else {
+            PadTone::Dim
+        };
         let filled = state.chop.is_some();
         let (name_color, bar_color, detail_color) = if state.source_missing {
             (colors.danger, colors.danger, colors.danger)
         } else if filled {
-            (pad_color, pad_color, colors.text)
+            (
+                kit.pad_color(state.position, PadTone::Bright),
+                kit.pad_color(state.position, chop_tone),
+                colors.text,
+            )
         } else {
             (colors.text_4, colors.line, colors.text_4)
         };
@@ -222,14 +267,7 @@ impl<'a> Pad<'a> {
         };
         painter.rect_filled(led, corner(tokens.radius.r0), led_color);
 
-        // The bar in the Pad colour.
-        let bar = Rect::from_min_size(
-            pos2(inner.left(), row.bottom() + tokens.space.s1),
-            vec2(inner.width(), PAD_BAR_HEIGHT),
-        );
-        painter.rect_filled(bar, corner(tokens.radius.r0), bar_color);
-
-        // Bottom: what a drop will do, or the Chop, or "Empty".
+        // What a drop will do, or the Chop, or "Empty".
         let detail = match (state.drop, &state.chop) {
             (Some(PadDrop::Move), _) => text.body.job("Drop: move", colors.text_3),
             (Some(PadDrop::Swap), _) => text.body.job("Drop: swap", colors.text_3),
@@ -237,13 +275,73 @@ impl<'a> Pad<'a> {
             (None, None) => text.body.job("Empty", detail_color),
         };
         let detail = ui.fonts_mut(|f| f.layout_job(detail));
-        painter.galley(
-            Align2::LEFT_BOTTOM
-                .anchor_size(inner.left_bottom(), detail.size())
-                .min,
-            detail,
-            colors.text,
-        );
+        let below_row = row.bottom() + tokens.space.s1;
+        let bar_at = |top: f32| {
+            Rect::from_min_size(pos2(inner.left(), top), vec2(inner.width(), PAD_BAR_HEIGHT))
+        };
+
+        match (self.size, filled) {
+            // Compact: the bar under the top row, the detail at the bottom.
+            (PadSize::Compact, _) => {
+                painter.rect_filled(bar_at(below_row), corner(tokens.radius.r0), bar_color);
+                painter.galley(
+                    Align2::LEFT_BOTTOM
+                        .anchor_size(inner.left_bottom(), detail.size())
+                        .min,
+                    detail,
+                    colors.text,
+                );
+            }
+            // Large with a Chop: the waveform under the top row, the detail under it.
+            (PadSize::Large, true) => {
+                let well = Rect::from_min_size(
+                    pos2(inner.left(), below_row),
+                    vec2(inner.width(), PAD_WAVEFORM_HEIGHT),
+                );
+                painter.rect_filled(well, corner(tokens.radius.r0), kit.display.background);
+                paint_waveform(painter, well, &state.waveform, bar_color, size.stroke);
+                let detail_at = pos2(inner.left(), well.bottom() + tokens.space.s2);
+                painter.galley(detail_at, detail, colors.text);
+            }
+            // Large and empty: the bar just above the detail at the bottom.
+            (PadSize::Large, false) => {
+                let detail_top = inner.bottom() - detail.size().y;
+                let bar = bar_at(detail_top - tokens.space.s1 - PAD_BAR_HEIGHT);
+                painter.rect_filled(bar, corner(tokens.radius.r0), bar_color);
+                painter.galley(pos2(inner.left(), detail_top), detail, colors.text);
+            }
+        }
+    }
+}
+
+/// Draws `waveform` across `well` in `color`: one vertical line per `stroke` of width,
+/// from the lowest to the highest sample of the column under it.
+fn paint_waveform(
+    painter: &Painter,
+    well: Rect,
+    waveform: &[[f32; 2]],
+    color: Color32,
+    stroke: f32,
+) {
+    let Some(last) = waveform.len().checked_sub(1) else {
+        return;
+    };
+    let half = well.height() / 2.0;
+    let middle = well.center().y;
+    let mut x = well.left() + stroke / 2.0;
+    while x < well.right() {
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss,
+            reason = "a column index from a non-negative fraction of a short slice"
+        )]
+        let column = ((x - well.left()) / well.width() * waveform.len() as f32) as usize;
+        let [low, high] = waveform[column.min(last)];
+        let top = middle - high.clamp(-1.0, 1.0) * half;
+        let bottom = (middle - low.clamp(-1.0, 1.0) * half).max(top + stroke);
+        painter.line_segment([pos2(x, top), pos2(x, bottom)], Stroke::new(stroke, color));
+        x += stroke;
     }
 }
 
@@ -251,7 +349,7 @@ impl Widget for Pad<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let kit = active_kit(ui.ctx());
         let tokens = tokens();
-        let size = vec2(ui.available_width(), tokens.size.pad_h);
+        let size = vec2(ui.available_width(), Self::height(self.size));
         let (rect, response) = ui.allocate_exact_size(size, Sense::click());
         if ui.is_rect_visible(rect) {
             self.paint(ui, rect, &kit, tokens);

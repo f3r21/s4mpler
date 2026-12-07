@@ -21,4 +21,5 @@ publish = false
 assert_no_alloc = "1.1.2"
 hound = "3.5.1"
 s4mpler-engine = { path = "crates/s4mpler-engine" }
+s4mpler-project = { path = "crates/s4mpler-project" }
 s4mpler-ui = { path = "crates/s4mpler-ui" }

@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use egui_kittest::{Harness, SnapshotResults};
-use s4mpler_gallery::{STORY_SIZE, Story, stories};
+use s4mpler_gallery::{Story, StoryInput, stories};
 use s4mpler_ui::Kit;
 
 const INSTRUMENT: &str = include_str!("../../../design/kits/instrument/kit.json");
@@ -13,7 +13,7 @@ const KIT_SWAP: &str = include_str!("kits/kit-swap/kit.json");
 fn render_story(story: &Story, kit: Kit) -> Harness<'static> {
     let story = story.clone();
     let mut harness = Harness::builder()
-        .with_size(STORY_SIZE)
+        .with_size(story.size())
         .wgpu()
         .with_context_setup(move |ctx| {
             s4mpler_ui::install(ctx);
@@ -69,6 +69,70 @@ fn every_story_matches_its_approved_snapshot() {
         results.add(harness.try_snapshot(story.name));
     }
     results.unwrap();
+}
+
+/// The colour of every vertex `story` paints with the Instrument Kit. It tessellates the
+/// frame without a GPU, so it runs where wgpu has no adapter.
+fn painted_colors(story: &Story) -> BTreeSet<[u8; 3]> {
+    let story = story.clone();
+    let mut harness = Harness::builder()
+        .with_size(story.size())
+        .with_context_setup(s4mpler_ui::install)
+        .build_ui(move |ui| story.show(ui));
+    harness.run();
+    let output = harness.output().clone();
+    harness
+        .ctx
+        .tessellate(output.shapes, output.pixels_per_point)
+        .into_iter()
+        .filter_map(|clipped| match clipped.primitive {
+            eframe::egui::epaint::Primitive::Mesh(mesh) => Some(mesh),
+            _ => None,
+        })
+        .flat_map(|mesh| mesh.vertices)
+        .filter(|vertex| vertex.color.a() == u8::MAX)
+        .map(|vertex| [vertex.color.r(), vertex.color.g(), vertex.color.b()])
+        .collect()
+}
+
+/// `pad-NN` and `pad-NN-dim` of the Instrument Kit for `position` (1 to 16), read from
+/// the Kit file's text rather than through the Kit loader.
+fn instrument_pad_tones(position: u8) -> ([u8; 3], [u8; 3]) {
+    let json: serde_json::Value = serde_json::from_str(INSTRUMENT).expect("valid JSON");
+    let tone = |tone: &str| {
+        let hex = json["padPalette"][tone][usize::from(position - 1)]
+            .as_str()
+            .expect("16 colours per tone");
+        let channel = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).expect("hex colour");
+        [channel(1), channel(3), channel(5)]
+    };
+    (tone("bright"), tone("dim"))
+}
+
+#[test]
+fn m1_ac_28_a_pads_chop_takes_the_bright_tone_only_when_selected() {
+    let mut checked = 0;
+    for story in stories() {
+        let StoryInput::Pad(state, _) = &story.input else {
+            continue;
+        };
+        if state.chop.is_none() || state.source_missing {
+            continue;
+        }
+        let (bright, dim) = instrument_pad_tones(state.position.number());
+        let painted = painted_colors(&story);
+        if state.selected {
+            assert!(painted.contains(&bright), "{}: paints pad-NN", story.name);
+            assert!(!painted.contains(&dim), "{}: paints no -dim", story.name);
+        } else {
+            assert!(painted.contains(&dim), "{}: paints pad-NN-dim", story.name);
+        }
+        checked += 1;
+    }
+    assert!(
+        checked >= 4,
+        "selected and unselected Pads with Chops are checked"
+    );
 }
 
 #[test]

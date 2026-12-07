@@ -1,82 +1,143 @@
-//! The s4mpler app: the main window, the Pad keys and the audio output.
+//! The s4mpler app: the main window, the Play View's Pad area, the Pad keys and the audio
+//! output.
 
 mod audio;
+mod pad_area;
+
+use std::collections::HashMap;
+use std::time::Duration;
 
 use eframe::egui;
-use s4mpler_ui::{Pad, PadPosition, PadState};
+use s4mpler_engine::{Pads, StereoBuffer};
+use s4mpler_project::{Bank, Chop, PadId, PadSettings, Project, SourceId};
 
-use s4mpler_engine::{Bank, PadId, Pads};
-
-use audio::{AudioOutput, PadCommand};
-
-/// The Pad that plays the test sound until Sources come (M1).
-const PAD_A1: PadId = PadId::new(Bank::A, 1).expect("1 is a Pad number");
+use audio::AudioOutput;
+use pad_area::PadArea;
 
 /// The app's name; the main window carries it as its title.
 pub const APP_NAME: &str = "s4mpler";
 
+/// The size the main window opens at: it fits a 1440 × 900 screen under the menu bar,
+/// and gives the Play View's large Pads room for a Chop's length and four modes.
+pub const WINDOW_SIZE: egui::Vec2 = egui::vec2(1440.0, 860.0);
+
+/// The decoded audio of a Project's Sources, each at its Source's own rate.
+pub type SourceAudio = HashMap<SourceId, StereoBuffer>;
+
 /// The running app.
 pub struct App {
     audio: AudioOutput,
+    pad_area: PadArea,
 }
 
 impl App {
-    /// Installs the look (fonts and the Instrument Kit) and starts playing on `host`'s
-    /// default output device.
+    /// Opens an empty Project with the test sound on Pad A1, which stays until Sources
+    /// can be imported (M1), and starts playing on `host`'s default output device.
     pub fn new(cc: &eframe::CreationContext<'_>, host: &cpal::Host) -> anyhow::Result<Self> {
+        let project = Project::new();
+        let mut pads = engine_pads(&project, &SourceAudio::new());
+        let a1 = PadId::new(Bank::A, 1).expect("1 is a Pad number");
+        pads[engine_pad(a1)].chop = Some(s4mpler_engine::test_sound());
+        Self::open(cc, host, &project, pads)
+    }
+
+    /// Opens `project`, whose Sources hold `sources`, and starts playing its Pads on
+    /// `host`'s default output device. A Chop whose Source has no audio in `sources`
+    /// stays silent.
+    pub fn with_project(
+        cc: &eframe::CreationContext<'_>,
+        host: &cpal::Host,
+        project: &Project,
+        sources: &SourceAudio,
+    ) -> anyhow::Result<Self> {
+        Self::open(cc, host, project, engine_pads(project, sources))
+    }
+
+    fn open(
+        cc: &eframe::CreationContext<'_>,
+        host: &cpal::Host,
+        project: &Project,
+        pads: Pads,
+    ) -> anyhow::Result<Self> {
         s4mpler_ui::install(&cc.egui_ctx);
-        let mut pads = Pads::new();
-        pads[PAD_A1].chop = Some(s4mpler_engine::test_sound());
+        let pad_area = PadArea::new(project, &pads);
         let audio = AudioOutput::open(host, &pads)?;
-        Ok(Self { audio })
+        Ok(Self { audio, pad_area })
     }
 }
 
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.audio.log_errors();
-        for command in ui.input(pad_commands) {
-            self.audio.send(command);
-        }
+        let mut commands = ui.input(|input| self.pad_area.handle_keys(input));
         let kit = s4mpler_ui::active_kit(ui.ctx());
         let tokens = s4mpler_ui::tokens();
         let frame = egui::Frame::new()
             .fill(kit.colors.ground)
             .inner_margin(tokens.space.s4);
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
-            // M0 placeholder (spec #1): the wordmark and Pad A1, which plays the test sound.
-            // The Chop View and the Play View replace it in M1.
             ui.label(tokens.text.label_strong.job("S4MPLER", kit.colors.text));
-            // One column of the 4 x 4 Pad grid.
-            let column = (ui.available_width() - 3.0 * tokens.space.s2) / 4.0;
-            let pad = PadState::empty("A1", "1", PadPosition::new(1).expect("1 is a Pad position"));
-            ui.allocate_ui(egui::vec2(column, tokens.size.pad_h), |ui| {
-                ui.add(Pad::new(&pad));
+            ui.add_space(tokens.space.s4);
+            // The Play View: the Pad area on the left half; the right half is kept for
+            // the Pad Settings panel (#39).
+            let width = (ui.available_width() - tokens.space.s6) / 2.0;
+            ui.allocate_ui(egui::vec2(width, ui.available_height()), |ui| {
+                commands.extend(self.pad_area.show(ui));
             });
         });
+        for command in commands {
+            self.audio.send(command);
+        }
     }
 }
 
-/// What the key of Pad A1 asked of the engine this frame, in order: a press, a stop
-/// when Shift is held, a release when the key goes up. Keys are matched by physical
-/// position when the platform reports it (`docs/specs/v1-overview.md`).
-fn pad_commands(input: &egui::InputState) -> Vec<PadCommand> {
-    input
-        .events
-        .iter()
-        .filter_map(|event| match event {
-            egui::Event::Key {
-                key,
-                physical_key,
-                pressed,
-                repeat: false,
-                modifiers,
-            } if physical_key.unwrap_or(*key) == egui::Key::Num1 => Some(match pressed {
-                true if modifiers.shift => PadCommand::Stop(PAD_A1),
-                true => PadCommand::Press(PAD_A1),
-                false => PadCommand::Release(PAD_A1),
-            }),
-            _ => None,
-        })
-        .collect()
+/// The engine's id of the Project's Pad `id`.
+pub(crate) fn engine_pad(id: PadId) -> s4mpler_engine::PadId {
+    let bank = match id.bank() {
+        Bank::A => s4mpler_engine::Bank::A,
+        Bank::B => s4mpler_engine::Bank::B,
+        Bank::C => s4mpler_engine::Bank::C,
+        Bank::D => s4mpler_engine::Bank::D,
+    };
+    s4mpler_engine::PadId::new(bank, id.number()).expect("both number Pads 1 to 16")
+}
+
+/// The 64 Pads of `project` as the engine plays them, with each Chop's audio cut from
+/// `sources` at its Source's rate.
+fn engine_pads(project: &Project, sources: &SourceAudio) -> Pads {
+    let mut pads = Pads::new();
+    for id in PadId::all() {
+        let pad = project.pad(id);
+        let engine = &mut pads[engine_pad(id)];
+        engine.chop = pad.chop.and_then(|chop| chop_audio(chop, sources));
+        engine.settings = engine_settings(&pad.settings);
+    }
+    pads
+}
+
+/// The audio of `chop`, or `None` if its Source has no audio in `sources` or is shorter
+/// than the Chop.
+fn chop_audio(chop: Chop, sources: &SourceAudio) -> Option<StereoBuffer> {
+    let source = sources.get(&chop.source)?;
+    let start = usize::try_from(chop.start.0).ok()?;
+    let end = usize::try_from(chop.end.0).ok()?;
+    let frames = source.frames().get(start..end)?;
+    Some(StereoBuffer::new(source.sample_rate(), frames.to_vec()))
+}
+
+/// The Pad Settings the engine plays so far.
+fn engine_settings(settings: &PadSettings) -> s4mpler_engine::PadSettings {
+    use s4mpler_project::{TriggerMode, VoiceMode};
+    s4mpler_engine::PadSettings {
+        trigger_mode: match settings.trigger_mode {
+            TriggerMode::OneShot => s4mpler_engine::TriggerMode::OneShot,
+            TriggerMode::Gate => s4mpler_engine::TriggerMode::Gate,
+        },
+        voice_mode: match settings.voice_mode {
+            VoiceMode::Mono => s4mpler_engine::VoiceMode::Mono,
+            VoiceMode::Poly => s4mpler_engine::VoiceMode::Poly,
+        },
+        choke_group: s4mpler_engine::ChokeGroup::new(settings.choke_group.get()),
+        release: Duration::from_secs_f32(settings.release.get()),
+    }
 }

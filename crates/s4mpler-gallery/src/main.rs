@@ -1,7 +1,7 @@
 //! The component gallery, native: pick a story on the left, edit its inputs on the right.
 
 use eframe::egui;
-use s4mpler_gallery::{STORY_SIZE, Story, stories};
+use s4mpler_gallery::{Story, stories};
 
 struct Gallery {
     stories: Vec<Story>,
@@ -24,7 +24,7 @@ impl eframe::App for Gallery {
             story.edit(ui);
         });
         egui::CentralPanel::default().show(ui, |ui| {
-            ui.allocate_ui(STORY_SIZE, |ui| story.show(ui));
+            ui.allocate_ui(story.size(), |ui| story.show(ui));
         });
     }
 }
