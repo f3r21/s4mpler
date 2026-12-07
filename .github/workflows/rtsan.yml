@@ -36,4 +36,4 @@ jobs:
           RUSTFLAGS: -Zsanitizer=realtime --cfg s4mpler_rtsan
         run: >-
           cargo "+$NIGHTLY" test -Zbuild-std --target aarch64-apple-darwin --locked
-          --package s4mpler-engine --tests -- --nocapture
+          --package s4mpler-engine --tests --no-fail-fast -- --nocapture

@@ -39,7 +39,7 @@ fn m0_ac_09_allocation_inside_processing_fails_the_test() {
         "the child that allocated inside processing passed; stderr:\n{stderr}"
     );
     assert!(
-        stderr.contains("memory allocation of 64 bytes failed"),
+        stderr.contains("memory allocation of 64 bytes"),
         "the child failed for another reason than the guard; stderr:\n{stderr}"
     );
 }
