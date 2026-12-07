@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use s4mpler_engine::{SampleRate, StereoBuffer};
 use s4mpler_media::SourceAudio;
 use s4mpler_project::{ProjectFileError, Source};
 
@@ -128,12 +129,16 @@ impl MissingSource {
 }
 
 /// Reads and decodes the file of `source` in the Project `folder`, checking that it is
-/// the file that was imported.
+/// the file that was imported, with its copy at the engine `rate`.
 ///
 /// # Errors
 ///
 /// Why the Source can't be played.
-pub fn load_source(folder: &Path, source: &Source) -> Result<SourceAudio, MissingSource> {
+pub fn load_source(
+    folder: &Path,
+    source: &Source,
+    rate: SampleRate,
+) -> Result<(SourceAudio, StereoBuffer), MissingSource> {
     let path = folder.join(SOURCES_FOLDER).join(&source.file_name);
     let bytes = std::fs::read(&path).map_err(|err| {
         tracing::warn!("{} can't be read: {err}", path.display());
@@ -145,7 +150,7 @@ pub fn load_source(folder: &Path, source: &Source) -> Result<SourceAudio, Missin
     let extension = Path::new(&source.file_name)
         .extension()
         .and_then(|extension| extension.to_str());
-    SourceAudio::decode(bytes, extension).map_err(|err| {
+    SourceAudio::decode_playable(bytes, extension, rate).map_err(|err| {
         tracing::warn!("{} can't be decoded: {err:?}", path.display());
         MissingSource::Undecodable
     })

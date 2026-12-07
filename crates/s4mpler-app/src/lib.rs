@@ -25,7 +25,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eframe::egui;
-use s4mpler_engine::{Pads, SampleRate, StereoBuffer};
+use s4mpler_engine::{Pads, StereoBuffer};
 use s4mpler_media::{PeakPyramid, PendingPeaks};
 use s4mpler_project::{
     Bank, Chop, OpenProject, PadId, PadSettings, Project, SourceFrames, SourceId,
@@ -78,11 +78,11 @@ struct LoadedSource {
 }
 
 impl LoadedSource {
-    /// `audio`, with its copy at `rate` and its peaks being built in the background;
-    /// `ctx` redraws when they are ready.
-    fn new(audio: s4mpler_media::SourceAudio, rate: SampleRate, ctx: &egui::Context) -> Self {
+    /// `audio`, with `playback`, its copy at the engine rate, and its peaks being built
+    /// in the background; `ctx` redraws when they are ready.
+    fn new(audio: s4mpler_media::SourceAudio, playback: StereoBuffer, ctx: &egui::Context) -> Self {
         let audio = Arc::new(audio);
-        let playback = Arc::new(audio.playback_copy(rate));
+        let playback = Arc::new(playback);
         let ctx = ctx.clone();
         let pending =
             PeakPyramid::build_in_background(Arc::clone(&audio), move || ctx.request_repaint());
@@ -246,8 +246,9 @@ impl App {
         for source in app.project.project().sources() {
             if let Some(audio) = sources.get(&source.id) {
                 let audio = s4mpler_media::SourceAudio::from_stereo(audio);
+                let playback = audio.playback_copy(rate);
                 app.loaded
-                    .insert(source.id, LoadedSource::new(audio, rate, &cc.egui_ctx));
+                    .insert(source.id, LoadedSource::new(audio, playback, &cc.egui_ctx));
             }
         }
         app.shown_source = app

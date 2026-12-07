@@ -29,12 +29,14 @@ impl App {
         let rate = self.audio.sample_rate();
         let mut sources = SourceAudio::new();
         for source in project.sources() {
-            match project_files::load_source(&folder, source) {
-                Ok(audio) => {
+            match project_files::load_source(&folder, source, rate) {
+                Ok((audio, playback)) => {
                     let own_rate = SampleRate::from_hz(audio.sample_rate());
                     sources.insert(source.id, audio.playback_copy(own_rate));
-                    self.loaded
-                        .insert(source.id, LoadedSource::new(audio, rate, &self.egui_ctx));
+                    self.loaded.insert(
+                        source.id,
+                        LoadedSource::new(audio, playback, &self.egui_ctx),
+                    );
                 }
                 Err(missing) => {
                     let message = missing.message(source);
@@ -191,14 +193,15 @@ impl App {
         self.import_messages.clear();
         let rate = self.audio.sample_rate();
         for path in paths {
-            match import::import(path, self.project.project(), &self.project_folder) {
+            match import::import(path, self.project.project(), &self.project_folder, rate) {
                 Ok(imported) => {
                     let id = imported.source.id;
                     self.project
                         .apply(Edit::AddSource(imported.source))
                         .expect("an imported Source has a free id");
-                    self.loaded
-                        .insert(id, LoadedSource::new(imported.audio, rate, &self.egui_ctx));
+                    let loaded =
+                        LoadedSource::new(imported.audio, imported.playback, &self.egui_ctx);
+                    self.loaded.insert(id, loaded);
                     self.show_source(id);
                 }
                 Err(message) => {

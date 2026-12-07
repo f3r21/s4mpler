@@ -4,14 +4,15 @@
 //!
 //! No UI and no Project types live here (see `docs/specs/v1-overview.md`).
 
+mod convert;
 mod peaks;
 
 use std::time::Duration;
 
-use rubato::audioadapter_buffers::direct::InterleavedSlice;
-use rubato::{Fft, FixedSync, Resampler as _};
 use s4mpler_engine::{SampleRate, StereoBuffer};
 use sha2::{Digest as _, Sha256};
+
+use convert::{Conversion, Converter, Job};
 use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
@@ -23,9 +24,6 @@ pub use peaks::{BUCKET_FRAMES, PeakPyramid, PendingPeaks};
 
 /// The longest Source s4mpler takes (`docs/specs/v1-overview.md`, Limits).
 pub const MAX_SOURCE_DURATION: Duration = Duration::from_secs(15 * 60);
-
-/// Frames per chunk of the sample-rate converter.
-const RESAMPLER_CHUNK_FRAMES: usize = 1024;
 
 /// Why a file can't become a Source.
 #[derive(Debug, thiserror::Error)]
@@ -67,6 +65,32 @@ impl SourceAudio {
     /// [`DecodeError`] when the file lasts longer than [`MAX_SOURCE_DURATION`], has more
     /// than two channels, is DRM-protected, or can't be decoded.
     pub fn decode(bytes: Vec<u8>, extension: Option<&str>) -> Result<Self, DecodeError> {
+        Self::decode_into(bytes, extension, None).map(|(audio, _)| audio)
+    }
+
+    /// Decodes `bytes` as [`SourceAudio::decode`] does, and returns with the audio its
+    /// [`SourceAudio::playback_copy`] at `rate`, converted while the file decodes.
+    ///
+    /// # Errors
+    ///
+    /// As [`SourceAudio::decode`].
+    pub fn decode_playable(
+        bytes: Vec<u8>,
+        extension: Option<&str>,
+        rate: SampleRate,
+    ) -> Result<(Self, StereoBuffer), DecodeError> {
+        let (audio, playback) = Self::decode_into(bytes, extension, Some(rate))?;
+        let playback = playback.expect("a playback copy was asked for");
+        Ok((audio, playback))
+    }
+
+    /// Decodes `bytes`, converting the audio to `rate`, if given, segment by segment as
+    /// soon as each is decoded.
+    fn decode_into(
+        bytes: Vec<u8>,
+        extension: Option<&str>,
+        rate: Option<SampleRate>,
+    ) -> Result<(Self, Option<StereoBuffer>), DecodeError> {
         if is_drm_protected(&bytes) {
             return Err(DecodeError::DrmProtected);
         }
@@ -111,6 +135,12 @@ impl SourceAudio {
         let mut samples = Vec::new();
         let mut channels = None;
         let mut packet_samples = Vec::new();
+        let conversion = rate
+            .map(|rate| Conversion::new(sample_rate, rate.hz()))
+            .filter(|conversion| !conversion.is_identity());
+        let mut converter = None;
+        // Segments handed to the converter so far.
+        let mut handed_in = 0;
         while let Some(packet) = format.next_packet().map_err(undecodable)? {
             if packet.track_id != track_id {
                 continue;
@@ -125,14 +155,38 @@ impl SourceAudio {
             }
             decoded.copy_to_vec_interleaved(&mut packet_samples);
             samples.extend_from_slice(&packet_samples);
-            check_length((samples.len() / count) as u64, sample_rate)?;
+            let frames = samples.len() / count;
+            check_length(frames as u64, sample_rate)?;
+            if let Some(conversion) = conversion {
+                let converter = converter.get_or_insert_with(|| Converter::new(conversion, count));
+                // Every segment whose margin after it is decoded can convert now.
+                let conversion = converter.conversion();
+                while let Some(segment) = conversion.segments(usize::MAX).nth(handed_in) {
+                    let needed = conversion.needed(segment, usize::MAX);
+                    if needed.1 > frames {
+                        break;
+                    }
+                    hand_in(converter, &samples, count, segment, needed, false);
+                    handed_in += 1;
+                }
+            }
         }
         let channels = channels.ok_or_else(|| DecodeError::Undecodable("no audio".to_owned()))?;
-        Ok(Self {
+        let audio = Self {
             sample_rate,
             channels,
             samples,
-        })
+        };
+        let playback = match (rate, conversion) {
+            (None, _) => None,
+            (Some(rate), None) => Some(audio.playback_copy(rate)),
+            (Some(rate), Some(conversion)) => {
+                let converter =
+                    converter.unwrap_or_else(|| Converter::new(conversion, audio.channels));
+                Some(audio.finish_conversion(converter, handed_in, rate))
+            }
+        };
+        Ok((audio, playback))
     }
 
     /// Stereo audio already decoded: `frames` at `sample_rate`.
@@ -168,30 +222,45 @@ impl SourceAudio {
     /// off the audio thread, again whenever the device rate changes.
     #[must_use]
     pub fn playback_copy(&self, rate: SampleRate) -> StereoBuffer {
-        // Converting is most of an import's time (NFR-4): one thread per channel.
-        let converted: Vec<Vec<f32>> = std::thread::scope(|scope| {
-            let threads: Vec<_> = (0..self.channels)
-                .map(|channel| scope.spawn(move || self.channel_at(channel, rate.hz())))
-                .collect();
-            threads
-                .into_iter()
-                .map(|thread| {
-                    thread
-                        .join()
-                        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
-                })
-                .collect()
-        });
-        let frames = match converted.as_slice() {
-            [mono] => mono.iter().map(|&mono| [mono, mono]).collect(),
-            [left, right] => left
-                .iter()
-                .zip(right)
-                .map(|(&left, &right)| [left, right])
-                .collect(),
-            _ => unreachable!("a SourceAudio has one or two channels"),
-        };
-        StereoBuffer::new(rate, frames)
+        let conversion = Conversion::new(self.sample_rate, rate.hz());
+        let frames = self.frames() as usize;
+        if frames == 0 {
+            return StereoBuffer::new(rate, Vec::new());
+        }
+        if conversion.is_identity() {
+            return self
+                .stereo_range(0, self.frames())
+                .expect("the whole Source is a range of it");
+        }
+        // Converting is most of an import's time (NFR-4): segments of every channel
+        // convert in parallel.
+        self.finish_conversion(Converter::new(conversion, self.channels), 0, rate)
+    }
+
+    /// Hands every segment from segment `handed_in` on to `converter`, which has the ones
+    /// before, and returns the audio as stereo at `rate`.
+    fn finish_conversion(
+        &self,
+        converter: Converter,
+        handed_in: usize,
+        rate: SampleRate,
+    ) -> StereoBuffer {
+        let frames = self.frames() as usize;
+        let conversion = converter.conversion();
+        let segments: Vec<_> = conversion.segments(frames).collect();
+        for (index, &segment) in segments.iter().enumerate().skip(handed_in) {
+            let needed = conversion.needed(segment, frames);
+            let last = index + 1 == segments.len();
+            hand_in(
+                &converter,
+                &self.samples,
+                self.channels,
+                segment,
+                needed,
+                last,
+            );
+        }
+        StereoBuffer::new(rate, converter.finish(conversion.output_len(frames)))
     }
 
     /// The frames from `start` up to `end`, stereo at the Source's own rate, a mono
@@ -245,39 +314,43 @@ impl SourceAudio {
             earlier.or_else(|| Some(frame + distance).filter(|&b| is_crossing(b)))
         })
     }
+}
 
-    /// The samples of `channel` at `rate`.
-    fn channel_at(&self, channel: usize, rate: u32) -> Vec<f32> {
-        let samples: Vec<f32> = self
-            .samples
-            .iter()
-            .skip(channel)
-            .step_by(self.channels)
-            .copied()
-            .collect();
-        let frames = samples.len();
-        if rate == self.sample_rate || frames == 0 {
-            return samples;
-        }
-        let mut resampler = Fft::<f32>::new(
-            self.sample_rate as usize,
-            rate as usize,
-            RESAMPLER_CHUNK_FRAMES,
-            1,
-            FixedSync::Input,
-        )
-        .expect("rubato takes any two non-zero rates");
-        let input =
-            InterleavedSlice::new(&samples, 1, frames).expect("the samples hold whole frames");
-        let mut converted = resampler
-            .process_all(&input, frames, None)
-            .expect("the output buffer is sized by rubato itself")
-            .take_data();
-        // rubato rounds the length up; keep the length closest to the same duration.
-        let (from, to) = (u64::from(self.sample_rate), u64::from(rate));
-        let length = (frames as u64 * to + from / 2) / from;
-        converted.truncate(length as usize);
-        converted
+/// The samples of `channel` of interleaved `samples` of `channels` channels, from frame
+/// `start` up to `end`.
+fn channel_of(
+    samples: &[f32],
+    channels: usize,
+    channel: usize,
+    start: usize,
+    end: usize,
+) -> Vec<f32> {
+    samples[start * channels..end * channels]
+        .iter()
+        .skip(channel)
+        .step_by(channels)
+        .copied()
+        .collect()
+}
+
+/// Hands `segment` of every channel of interleaved `samples` to `converter`, with the
+/// frames `needed` around it.
+fn hand_in(
+    converter: &Converter,
+    samples: &[f32],
+    channels: usize,
+    segment: (usize, usize),
+    needed: (usize, usize),
+    last: bool,
+) {
+    for channel in 0..channels {
+        converter.push(Job {
+            channel,
+            segment,
+            needed,
+            input: channel_of(samples, channels, channel, needed.0, needed.1),
+            last,
+        });
     }
 }
 
