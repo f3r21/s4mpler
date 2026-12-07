@@ -13,7 +13,7 @@ pub mod wav;
 use std::path::{Path, PathBuf};
 
 use egui_kittest::{Harness, HarnessBuilder};
-use s4mpler_app::App;
+use s4mpler_app::{App, ProjectDialogs};
 pub use simulated_device::{BUFFER_FRAMES, SimulatedDevice};
 
 #[global_allocator]
@@ -42,6 +42,25 @@ pub fn start_app_in(
     let mut harness = Harness::builder().build_eframe(move |cc| {
         App::new(cc, &host, project_folder, Box::new(move || picked.clone()))
             .expect("the app opens the simulated device")
+    });
+    harness.run();
+    harness
+}
+
+/// The app as [`start_app_in`] starts it, with `dialogs` answering New, Open, Save and
+/// Save As.
+pub fn start_app_with_dialogs(
+    device: &SimulatedDevice,
+    project_folder: &Path,
+    picked: Vec<PathBuf>,
+    dialogs: ProjectDialogs,
+) -> Harness<'static, App> {
+    let host = device.host();
+    let project_folder = project_folder.to_owned();
+    let mut harness = Harness::builder().build_eframe(move |cc| {
+        App::new(cc, &host, project_folder, Box::new(move || picked.clone()))
+            .expect("the app opens the simulated device")
+            .with_project_dialogs(dialogs)
     });
     harness.run();
     harness
