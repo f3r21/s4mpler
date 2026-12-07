@@ -5,27 +5,35 @@
 //! [`active_kit`] every frame, so [`set_kit`] changes the whole look from the next frame.
 
 mod choice;
+mod fader;
 mod fonts;
 mod kit;
+mod led_toggle;
+mod readout;
 mod source_item;
 mod style;
 mod tokens;
+mod unit;
 mod widgets;
 
 use std::sync::{Arc, LazyLock};
 
 pub use choice::{Choice, Segmented, Select};
+pub use fader::Fader;
 pub use kit::{
     CapMaterial, CapProfile, Caps, Display, DisplayStyle, Glow, Kit, KitColors, KitError,
     LightShape, Lights, PadMaterial, PadOverride, PadPalette, PadPosition, PadSet, PadTone, Pulse,
     Shell, Texture, TextureMode, Travel,
 };
+pub use led_toggle::LedToggle;
+pub use readout::{Readout, ReadoutAlign};
 pub use source_item::{SourceItem, SourceItemState};
 pub use tokens::{
-    PAD_BAR_HEIGHT, PAD_DROP_DASH, PAD_DROP_GAP, PAD_H_LARGE, PAD_WAVEFORM_HEIGHT, Radius,
-    SELECT_GLYPH, SOURCE_LIST_WIDTH, Sizes, Spacing, Tokens, TypeStyle, TypeStyles, Typeface,
-    tokens,
+    FADER_LABEL_WIDTH, FADER_READOUT_WIDTH, FADER_THUMB_HEIGHT, FADER_TICK_HEIGHT, PAD_BAR_HEIGHT,
+    PAD_DROP_DASH, PAD_DROP_GAP, PAD_H_LARGE, PAD_WAVEFORM_HEIGHT, Radius, SELECT_GLYPH,
+    SOURCE_LIST_WIDTH, Sizes, Spacing, Tokens, TypeStyle, TypeStyles, Typeface, tokens,
 };
+pub use unit::Unit;
 pub use widgets::{KeyCap, Pad, PadDrop, PadSize, PadState};
 
 /// Where the active Kit lives in the egui context's memory.

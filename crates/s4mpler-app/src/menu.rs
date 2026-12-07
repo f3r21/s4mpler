@@ -17,6 +17,10 @@ const NEW: &str = "new";
 const OPEN: &str = "open";
 const SAVE: &str = "save";
 const SAVE_AS: &str = "save-as";
+/// The id of Edit > Undo.
+const UNDO: &str = "undo";
+/// The id of Edit > Redo.
+const REDO: &str = "redo";
 
 /// What a menu item asks of the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +37,10 @@ pub enum MenuCommand {
     Save,
     /// Save the Project into a folder the user picks (⇧⌘S).
     SaveAs,
+    /// Undo the last Project edit (⌘Z).
+    Undo,
+    /// Redo the last Project edit undone (⇧⌘Z).
+    Redo,
 }
 
 impl MenuCommand {
@@ -45,6 +53,8 @@ impl MenuCommand {
             OPEN => Some(Self::Open),
             SAVE => Some(Self::Save),
             SAVE_AS => Some(Self::SaveAs),
+            UNDO => Some(Self::Undo),
+            REDO => Some(Self::Redo),
             _ => None,
         }
     }
@@ -100,7 +110,15 @@ pub fn install_menu_bar() -> anyhow::Result<Menu> {
             &item(IMPORT, "Import…", Modifiers::META, Code::KeyI),
         ],
     )?;
-    let menu = Menu::with_items(&[&app, &file])?;
+    let edit = Submenu::with_items(
+        "Edit",
+        true,
+        &[
+            &item(UNDO, "Undo", Modifiers::META, Code::KeyZ),
+            &item(REDO, "Redo", Modifiers::META | Modifiers::SHIFT, Code::KeyZ),
+        ],
+    )?;
+    let menu = Menu::with_items(&[&app, &file, &edit])?;
     menu.init_for_nsapp();
     Ok(menu)
 }

@@ -62,16 +62,16 @@ impl<T> Choice<T> {
 }
 
 /// Fill, border and label colours of a `Button` part in its current state.
-struct ButtonLook {
+pub(crate) struct ButtonLook {
     fill: Color32,
     border: Color32,
-    legend: Color32,
+    pub(crate) legend: Color32,
 }
 
 impl ButtonLook {
     /// The look of a button with `response`: disabled, latched, pressed, hovered or at
     /// rest, in that order of precedence.
-    fn of(kit: &Kit, response: &Response, enabled: bool, latched: bool) -> Self {
+    pub(crate) fn of(kit: &Kit, response: &Response, enabled: bool, latched: bool) -> Self {
         let caps = &kit.caps;
         let colors = &kit.colors;
         let rest = Self {
@@ -105,7 +105,7 @@ impl ButtonLook {
         }
     }
 
-    fn paint(&self, ui: &Ui, rect: Rect, tokens: &Tokens) {
+    pub(crate) fn paint(&self, ui: &Ui, rect: Rect, tokens: &Tokens) {
         ui.painter().rect(
             rect,
             corner(tokens.radius.r1),
@@ -117,7 +117,7 @@ impl ButtonLook {
 }
 
 /// The 2 px focus ring, 2 px outside `rect`, when `response` has keyboard focus.
-fn paint_focus(ui: &Ui, rect: Rect, response: &Response, kit: &Kit, tokens: &Tokens) {
+pub(crate) fn paint_focus(ui: &Ui, rect: Rect, response: &Response, kit: &Kit, tokens: &Tokens) {
     if response.has_focus() {
         let width = tokens.size.stroke_strong;
         ui.painter().rect_stroke(
