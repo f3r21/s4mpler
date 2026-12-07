@@ -41,3 +41,5 @@ Details and known limits: `docs/agents/tooling.md`.
 ## Licence
 
 Licensed under either of MIT (`LICENSE-MIT`) or Apache-2.0 (`LICENSE-APACHE`), at your option. Dependencies are limited to the permissive licences of ADR-0008, checked by `cargo deny check`; the bundled B612 fonts in `design/fonts/` are under the SIL Open Font License 1.1. Vendored material keeps its own licence: `.agents/skills/LICENSE-mattpocock-skills` and `docs/vendor/rust-guidelines/LICENSE` (both MIT).
+
+Spec-fetch probe placeholder.
