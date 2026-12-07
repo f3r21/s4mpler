@@ -9,7 +9,7 @@ use s4mpler_ui::{
     Button, CHOP_STRIP_HEIGHT, Choice, ChopMark, ChopStrip, ChopStripEntry, Fader, Glyph, KeyCap,
     KeyLegend, LedToggle, OVERVIEW_HEIGHT, Overview, OverviewState, Pad, PadDrop, PadPosition,
     PadSize, PadState, PadTone, Readout, SOURCE_LIST_WIDTH, Segmented, Select, SourceItem,
-    SourceItemState, Unit, Waveform, ZOOM_HEIGHT, Zoom, ZoomState, active_kit, tokens,
+    SourceItemState, Unit, WaveFrame, Waveform, ZOOM_HEIGHT, Zoom, ZoomState, active_kit, tokens,
 };
 
 /// The height of a KeyLegend story: one row of keys.
@@ -180,8 +180,8 @@ struct StorySource;
 const STORY_RATE: u32 = 48_000;
 
 impl Waveform for StorySource {
-    fn length(&self) -> u64 {
-        4 * u64::from(STORY_RATE)
+    fn length(&self) -> WaveFrame {
+        WaveFrame(4 * u64::from(STORY_RATE))
     }
 
     fn peaks(&self, start: f64, end: f64, columns: &mut [[f32; 2]]) {
@@ -195,7 +195,7 @@ impl Waveform for StorySource {
         }
     }
 
-    fn sample(&self, frame: u64) -> f32 {
+    fn sample(&self, WaveFrame(frame): WaveFrame) -> f32 {
         let seconds = frame as f64 / f64::from(STORY_RATE);
         let since_hit = seconds.fract() as f32;
         let level = 0.9 * (-3.0 * since_hit).exp();
@@ -205,7 +205,7 @@ impl Waveform for StorySource {
 
 /// A Chop of the story Source from `start` to `end` seconds, on Pad A`number`.
 fn story_chop(number: u8, start: f64, end: f64, selected: bool) -> ChopMark {
-    let frames = |seconds: f64| (seconds * f64::from(STORY_RATE)) as u64;
+    let frames = |seconds: f64| WaveFrame((seconds * f64::from(STORY_RATE)) as u64);
     ChopMark {
         pad: format!("A{number}"),
         position: PadPosition::new(number).expect("story Pads are positions 1 to 16"),
@@ -233,9 +233,9 @@ fn strip_entries(playhead: Option<f64>) -> Vec<ChopStripEntry> {
         .map(|chop| ChopStripEntry {
             length: format!(
                 "{:.0} ms",
-                (chop.end - chop.start) as f64 * 1000.0 / f64::from(STORY_RATE)
+                (chop.end.0 - chop.start.0) as f64 * 1000.0 / f64::from(STORY_RATE)
             ),
-            playhead: playhead.map(|seconds| (seconds * f64::from(STORY_RATE)) as u64),
+            playhead: playhead.map(|seconds| WaveFrame((seconds * f64::from(STORY_RATE)) as u64)),
             chop,
         })
         .collect()
@@ -243,7 +243,7 @@ fn strip_entries(playhead: Option<f64>) -> Vec<ChopStripEntry> {
 
 /// The Zoom on the selected story Chop, with a Chop-length of margin on each side, and
 /// `selection` selected.
-fn story_zoom(selected: bool, selection: Option<[u64; 2]>) -> ZoomState {
+fn story_zoom(selected: bool, selection: Option<[WaveFrame; 2]>) -> ZoomState {
     let chops: Vec<ChopMark> = story_chops()
         .into_iter()
         .map(|chop| ChopMark {
@@ -254,12 +254,12 @@ fn story_zoom(selected: bool, selection: Option<[u64; 2]>) -> ZoomState {
     let rate = u64::from(STORY_RATE);
     ZoomState {
         length: StorySource.length(),
-        start: rate,
-        end: rate * 28 / 10,
+        start: WaveFrame(rate),
+        end: WaveFrame(rate * 28 / 10),
         sample_rate: STORY_RATE,
         chops,
         selection,
-        playhead: Some(rate * 19 / 10),
+        playhead: Some(WaveFrame(rate * 19 / 10)),
     }
 }
 
@@ -268,32 +268,32 @@ fn story_zoom_samples() -> ZoomState {
     let start = story_chops()
         .into_iter()
         .find(|chop| chop.selected)
-        .map_or(0, |chop| chop.start);
+        .map_or(0, |chop| chop.start.0);
     ZoomState {
-        start: start - 24,
-        end: start + 24,
+        start: WaveFrame(start - 24),
+        end: WaveFrame(start + 24),
         playhead: None,
         ..story_zoom(true, None)
     }
 }
 
 /// The Overview of the story Source with the Zoom framed and `selection` selected.
-fn story_overview(selection: Option<[u64; 2]>) -> OverviewState {
+fn story_overview(selection: Option<[WaveFrame; 2]>) -> OverviewState {
     let rate = u64::from(STORY_RATE);
     OverviewState {
         length: StorySource.length(),
         chops: story_chops(),
-        zoom: Some([rate, rate * 28 / 10]),
+        zoom: Some([WaveFrame(rate), WaveFrame(rate * 28 / 10)]),
         selection,
-        playhead: Some(rate * 19 / 10),
+        playhead: Some(WaveFrame(rate * 19 / 10)),
     }
 }
 
 /// A range selected across the story Source, from 2.3 s to 2.6 s: past the selected
 /// Chop's end, between Chops.
-fn story_range() -> [u64; 2] {
+fn story_range() -> [WaveFrame; 2] {
     let rate = u64::from(STORY_RATE);
-    [rate * 23 / 10, rate * 26 / 10]
+    [WaveFrame(rate * 23 / 10), WaveFrame(rate * 26 / 10)]
 }
 
 /// One story per Button state of `design/components/Button.md` that shows without a
@@ -880,10 +880,9 @@ impl Story {
             StoryInput::Zoom(state) => {
                 ui.horizontal(|ui| {
                     ui.label("Shows frames");
-                    ui.add(egui::DragValue::new(&mut state.start).range(0..=state.end - 1));
-                    ui.add(
-                        egui::DragValue::new(&mut state.end).range(state.start + 1..=state.length),
-                    );
+                    let (start, end) = (&mut state.start.0, &mut state.end.0);
+                    ui.add(egui::DragValue::new(start).range(0..=*end - 1));
+                    ui.add(egui::DragValue::new(end).range(*start + 1..=state.length.0));
                 });
                 edit_chops(ui, &mut state.chops);
                 edit_selection(ui, &mut state.selection);
@@ -946,18 +945,20 @@ fn edit_chops(ui: &mut egui::Ui, chops: &mut [ChopMark]) {
     }
 }
 
-fn edit_playhead(ui: &mut egui::Ui, playhead: &mut Option<u64>) {
-    let mut frame = playhead.unwrap_or(0);
-    ui.add(egui::Slider::new(&mut frame, 0..=StorySource.length()).text("Playhead"));
-    *playhead = Some(frame);
+fn edit_playhead(ui: &mut egui::Ui, playhead: &mut Option<WaveFrame>) {
+    let mut frame = playhead.unwrap_or_default().0;
+    ui.add(egui::Slider::new(&mut frame, 0..=StorySource.length().0).text("Playhead"));
+    *playhead = Some(WaveFrame(frame));
 }
 
-fn edit_selection(ui: &mut egui::Ui, selection: &mut Option<[u64; 2]>) {
+fn edit_selection(ui: &mut egui::Ui, selection: &mut Option<[WaveFrame; 2]>) {
     let mut selected = selection.is_some();
     ui.checkbox(&mut selected, "Range selected");
-    let [mut start, mut end] = selection.unwrap_or_else(story_range);
-    ui.add(egui::Slider::new(&mut start, 0..=StorySource.length()).text("Range start"));
-    ui.add(egui::Slider::new(&mut end, 0..=StorySource.length()).text("Range end"));
+    let [mut start, mut end] = selection.unwrap_or_else(story_range).map(|frame| frame.0);
+    let length = StorySource.length().0;
+    ui.add(egui::Slider::new(&mut start, 0..=length).text("Range start"));
+    ui.add(egui::Slider::new(&mut end, 0..=length).text("Range end"));
+    let [start, end] = [WaveFrame(start), WaveFrame(end)];
     *selection = selected.then_some([start.min(end), start.max(end)]);
 }
 

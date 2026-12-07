@@ -120,7 +120,7 @@ impl App {
 
     /// The frames the Zoom shows: as last zoomed or scrolled, or framed anew on the
     /// selected Chop when the shown Source or the selected Pad changed.
-    pub(crate) fn zoom_view(&mut self) -> Option<[u64; 2]> {
+    pub(crate) fn zoom_view(&mut self) -> Option<[SourceFrames; 2]> {
         let id = self.shown_source?;
         let project = self.project.project();
         let length = project.source(id)?.length;
@@ -148,7 +148,7 @@ impl App {
         let Some(length) = project.source(chop.source).map(|source| source.length.0) else {
             return;
         };
-        let frame = self.snap(chop.source, SourceFrames(drag.frame)).0;
+        let frame = self.snap(chop.source, SourceFrames(drag.frame.0)).0;
         let moved = match drag.edge {
             ChopEdge::Start => Chop {
                 start: SourceFrames(frame.min(chop.end.0 - 1)),

@@ -7,8 +7,8 @@ use s4mpler_media::PeakPyramid;
 use s4mpler_project::{Bank, Chop, PadId, Project, Source, SourceFrames};
 use s4mpler_ui::{
     Button, Choice, ChopMark, ChopStrip, ChopStripEntry, EdgeDrag, Glyph, Overview, OverviewState,
-    PadSize, PadTone, Readout, Segmented, Waveform, ZOOM_MIN_HEIGHT, Zoom, ZoomState, active_kit,
-    tokens, zoomed,
+    PadSize, PadTone, Readout, Segmented, WaveFrame, Waveform, ZOOM_MIN_HEIGHT, Zoom, ZoomState,
+    active_kit, tokens, zoomed,
 };
 
 use crate::audio::PadCommand;
@@ -29,15 +29,15 @@ pub(crate) struct SourceWaveform<'a> {
 }
 
 impl Waveform for SourceWaveform<'_> {
-    fn length(&self) -> u64 {
-        self.audio.frames()
+    fn length(&self) -> WaveFrame {
+        WaveFrame(self.audio.frames())
     }
 
     fn peaks(&self, start: f64, end: f64, columns: &mut [[f32; 2]]) {
         self.peaks.peaks(self.audio, start, end, columns);
     }
 
-    fn sample(&self, frame: u64) -> f32 {
+    fn sample(&self, WaveFrame(frame): WaveFrame) -> f32 {
         self.audio.mixed(frame).unwrap_or(0.0)
     }
 }
@@ -54,7 +54,7 @@ pub(crate) struct ChopViewInput {
     /// Make Chop was clicked.
     pub make_chop: bool,
     /// The frames the Zoom shows from the next frame on.
-    pub zoom: Option<[u64; 2]>,
+    pub zoom: Option<[SourceFrames; 2]>,
     /// The selected Chop's edge while its tab is dragged in the Zoom.
     pub edge: Option<EdgeDrag>,
     /// A Pad holding a Chop was dropped on another Pad, or Move to Pad… chose another
@@ -75,7 +75,7 @@ pub(crate) struct ChopViewState<'a> {
     /// The selected range of the shown Source, first frame first, if any.
     pub range: Option<[SourceFrames; 2]>,
     /// The frames of the shown Source the Zoom shows.
-    pub zoom: [u64; 2],
+    pub zoom: [SourceFrames; 2],
     /// A Chop as it shows while one of its edges is dragged, before it is edited.
     pub dragged: Option<(PadId, Chop)>,
 }
@@ -98,8 +98,8 @@ fn chops_of(
             let mark = ChopMark {
                 pad: pad_name(pad),
                 position: position(usize::from(pad.number() - 1)),
-                start: chop.start.0,
-                end: chop.end.0,
+                start: wave(chop.start),
+                end: wave(chop.end),
                 selected: pad == selected,
             };
             (chop.source == source.id).then_some((pad, mark))
@@ -112,14 +112,24 @@ fn chops_of(
 /// The frames the Zoom shows until it is zoomed or scrolled: the selected `chop` with
 /// one Chop-length of margin on each side, within the Source's `length`; the whole
 /// Source when no Chop of it is selected.
-pub(crate) fn framing(chop: Option<Chop>, length: SourceFrames) -> [u64; 2] {
-    chop.map_or([0, length.0], |chop| {
+pub(crate) fn framing(chop: Option<Chop>, length: SourceFrames) -> [SourceFrames; 2] {
+    chop.map_or([SourceFrames(0), length], |chop| {
         let margin = chop.end.0 - chop.start.0;
         [
-            chop.start.0.saturating_sub(margin),
-            (chop.end.0 + margin).min(length.0),
+            SourceFrames(chop.start.0.saturating_sub(margin)),
+            SourceFrames((chop.end.0 + margin).min(length.0)),
         ]
     })
+}
+
+/// Frame `frame` of the shown Source as the waveform views place it.
+fn wave(SourceFrames(frame): SourceFrames) -> WaveFrame {
+    WaveFrame(frame)
+}
+
+/// The frame of the shown Source a waveform view's `frame` is.
+fn source_frame(WaveFrame(frame): WaveFrame) -> SourceFrames {
+    SourceFrames(frame)
 }
 
 /// Zoom length: how long the frames the Zoom shows last, as the readout beside −/+
@@ -191,14 +201,14 @@ pub(crate) fn show(
         Some(shown) => {
             let source = shown.source;
             let rate = source.sample_rate;
-            let length = source.length.0;
+            let length = wave(source.length);
             let waveform = shown.waveform.as_ref().map(|w| w as &dyn Waveform);
             let (pads, chops): (Vec<PadId>, Vec<ChopMark>) =
                 chops_of(state.project, source, selected, state.dragged)
                     .into_iter()
                     .unzip();
-            let playhead = state.playhead.0;
-            let range = state.range.map(|[start, end]| [start.0, end.0]);
+            let playhead = wave(state.playhead);
+            let range = state.range.map(|range| range.map(wave));
 
             let count = match chops.len() {
                 1 => "1 CHOP".to_owned(),
@@ -212,7 +222,7 @@ pub(crate) fn show(
             let entries: Vec<ChopStripEntry> = chops
                 .iter()
                 .map(|chop| ChopStripEntry {
-                    length: format_length((chop.end - chop.start) as f64 / f64::from(rate)),
+                    length: format_length((chop.end.0 - chop.start.0) as f64 / f64::from(rate)),
                     playhead: state.playing.then_some(playhead),
                     chop: chop.clone(),
                 })
@@ -231,13 +241,13 @@ pub(crate) fn show(
                 tokens.text.body.format(kit.colors.text),
             );
             // Times read in B612 Mono, as everywhere else in the view.
-            let span = format!("{} — {}", format_time(0, rate), format_time(length, rate));
+            let span = format!("{} — {}", format_time(0, rate), format_time(length.0, rate));
             heading(
                 ui,
                 label,
                 tokens.text.value_sm.job(&span, kit.colors.text_4),
             );
-            let zoom = state.zoom;
+            let zoom = state.zoom.map(wave);
             let overview = OverviewState {
                 length,
                 chops: chops.clone(),
@@ -247,12 +257,12 @@ pub(crate) fn show(
             };
             let response = Overview::new(&overview, waveform).show(ui);
             if let Some(frame) = response.clicked_frame {
-                input.playhead = Some(SourceFrames(frame));
+                input.playhead = Some(source_frame(frame));
             }
             if let Some(dragged) = response.dragged_range {
-                input.range = Some(dragged.map(SourceFrames));
+                input.range = Some(dragged.map(source_frame));
             }
-            input.zoom = response.view;
+            input.zoom = response.view.map(|view| view.map(source_frame));
             ui.add_space(tokens.space.s3);
 
             let mut label = tokens.text.label.job("ZOOM", kit.colors.text_4);
@@ -268,7 +278,7 @@ pub(crate) fn show(
             ui.horizontal(|ui| {
                 ui.label(label);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let seconds = (zoom[1] - zoom[0]) as f64 / f64::from(rate.max(1));
+                    let seconds = (zoom[1].0 - zoom[0].0) as f64 / f64::from(rate.max(1));
                     let shown = format_zoom_length(seconds);
                     let width = ui
                         .fonts_mut(|fonts| {
@@ -278,13 +288,14 @@ pub(crate) fn show(
                         .x;
                     let size = egui::vec2(width + 2.0 * tokens.space.s2, tokens.size.control_h);
                     ui.add_sized(size, Readout::new("Zoom length", shown));
-                    let middle = (zoom[0] + zoom[1]) as f64 / 2.0;
+                    let middle = (zoom[0].0 + zoom[1].0) as f64 / 2.0;
                     for (name, glyph, factor) in [
                         ("Zoom in", Glyph::Plus, 0.5),
                         ("Zoom out", Glyph::Minus, 2.0),
                     ] {
                         if ui.add(Button::icon(name, glyph)).clicked() {
-                            input.zoom = Some(zoomed(zoom, factor, middle, length));
+                            let view = zoomed(zoom, factor, middle, length);
+                            input.zoom = Some(view.map(source_frame));
                         }
                     }
                     let make_chop = Button::new("MAKE CHOP")
@@ -306,12 +317,15 @@ pub(crate) fn show(
             let height = ui.available_height().max(ZOOM_MIN_HEIGHT);
             let response = Zoom::new(&zoom, waveform).height(height).show(ui);
             if let Some(frame) = response.clicked_frame {
-                input.playhead = Some(SourceFrames(frame));
+                input.playhead = Some(source_frame(frame));
             }
             if let Some(dragged) = response.dragged_range {
-                input.range = Some(dragged.map(SourceFrames));
+                input.range = Some(dragged.map(source_frame));
             }
-            input.zoom = response.view.or(input.zoom);
+            input.zoom = response
+                .view
+                .map(|view| view.map(source_frame))
+                .or(input.zoom);
             input.edge = response.edge;
         }
     }

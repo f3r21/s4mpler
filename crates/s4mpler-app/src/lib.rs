@@ -174,7 +174,7 @@ pub struct App {
     engine_settings: BTreeMap<PadId, PadSettings>,
     /// The frames the Zoom shows, and what it was framed on: the shown Source and the
     /// selected Pad if it holds a Chop of it. Another of either frames it anew.
-    zoom: Option<(FramedOn, [u64; 2])>,
+    zoom: Option<(FramedOn, [SourceFrames; 2])>,
     /// Snap to zero crossing, in the Chop View's toolbar (M1-AC-08).
     snap: bool,
     /// The selected Chop as it shows while one of its edges is dragged; it becomes one

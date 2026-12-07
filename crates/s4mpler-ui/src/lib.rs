@@ -42,7 +42,7 @@ pub use tokens::{
 pub use unit::Unit;
 pub use waveform::{
     ChopEdge, ChopMark, ChopStrip, ChopStripEntry, EdgeDrag, Overview, OverviewState, ViewResponse,
-    Waveform, ZOOM_MIN_FRAMES, Zoom, ZoomState, scrolled, zoomed,
+    WaveFrame, Waveform, ZOOM_MIN_FRAMES, Zoom, ZoomState, scrolled, zoomed,
 };
 pub use widgets::{KeyCap, KeyLegend, Pad, PadDrop, PadSize, PadState};
 

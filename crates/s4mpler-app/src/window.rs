@@ -2,7 +2,7 @@
 //! views, and what their input does.
 
 use eframe::egui;
-use s4mpler_project::{PadId, SourceId};
+use s4mpler_project::{PadId, SourceFrames, SourceId};
 use s4mpler_ui::PadSize;
 
 use crate::chop_view::{self, ChopViewState, ShownSource, SourceWaveform};
@@ -167,7 +167,7 @@ impl eframe::App for App {
                         playhead: self.playhead,
                         playing: self.transport == Transport::Playing,
                         range: self.range,
-                        zoom: zoom_view.unwrap_or_default(),
+                        zoom: zoom_view.unwrap_or([SourceFrames(0); 2]),
                         dragged: self.dragged_chop,
                     };
                     let input = chop_view::show(ui, &state, &mut self.pad_area);
