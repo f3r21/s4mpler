@@ -49,7 +49,8 @@ pub enum Edit {
     /// Removes the Chop of `pad`; its Pad Settings stay.
     DeleteChop { pad: PadId },
     /// Swaps the Chops and Pad Settings of two Pads. Onto an empty Pad, this moves the
-    /// Chop and its Pad Settings there and leaves `from` empty.
+    /// Chop and its Pad Settings there and leaves `from` empty with default Pad
+    /// Settings.
     MovePad { from: PadId, to: PadId },
     /// Replaces the Pad Settings of `pad`.
     SetPadSettings { pad: PadId, settings: PadSettings },
@@ -179,7 +180,13 @@ impl Project {
                 Ok(self.change_pads(&[*pad], |pads| pads[0].chop = None))
             }
             Edit::MovePad { from, to } => {
-                let (from_pad, to_pad) = (self.pad(*from).clone(), self.pad(*to).clone());
+                let from_pad = self.pad(*from).clone();
+                // Onto an empty Pad this is a move: `from` is left empty, with default
+                // Pad Settings (M1-AC-31), not with the settings `to` had.
+                let to_pad = match self.pad(*to) {
+                    Pad { chop: None, .. } => Pad::default(),
+                    pad => pad.clone(),
+                };
                 Ok(self.change_pads(&[*from, *to], |pads| {
                     pads[0] = to_pad;
                     pads[1] = from_pad;
