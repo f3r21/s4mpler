@@ -8,3 +8,5 @@ CLAUDE.local.md
 **/tests/snapshots/**/*.new.png
 **/tests/snapshots/**/*.diff.png
 **/tests/snapshots/**/*.old.png
+# Worktrees that /implement-spec creates for its agents
+.claude/worktrees/
