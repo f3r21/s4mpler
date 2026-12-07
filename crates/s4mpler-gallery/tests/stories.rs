@@ -2,8 +2,10 @@
 
 use std::collections::BTreeSet;
 
+use eframe::egui;
+use egui_kittest::kittest::Queryable as _;
 use egui_kittest::{Harness, SnapshotResults};
-use s4mpler_gallery::{Story, StoryInput, stories};
+use s4mpler_gallery::{Interaction, Story, StoryInput, stories};
 use s4mpler_ui::Kit;
 
 const INSTRUMENT: &str = include_str!("../../../design/kits/instrument/kit.json");
@@ -11,16 +13,37 @@ const KIT_SWAP: &str = include_str!("kits/kit-swap/kit.json");
 
 /// `story` as the gallery shows it, with `kit` made active before the first frame.
 fn render_story(story: &Story, kit: Kit) -> Harness<'static> {
+    let interaction = story.interaction();
     let story = story.clone();
     let mut harness = Harness::builder()
         .with_size(story.size())
         .wgpu()
+        .with_render_cursor(false)
         .with_context_setup(move |ctx| {
             s4mpler_ui::install(ctx);
             s4mpler_ui::set_kit(ctx, kit);
         })
         .build_ui(move |ui| story.show(ui));
     harness.run();
+    if let Some((interaction, target)) = interaction {
+        let node = harness.get_by_label(&target);
+        let centre = node.rect().center();
+        match interaction {
+            Interaction::None => {}
+            Interaction::Hover => node.hover(),
+            Interaction::Press => {
+                node.hover();
+                harness.event(egui::Event::PointerButton {
+                    pos: centre,
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            Interaction::Focus => node.focus(),
+        }
+        harness.run();
+    }
     harness
 }
 

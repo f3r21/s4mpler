@@ -310,7 +310,7 @@ impl<T: Clone + PartialEq> Widget for Select<'_, T> {
         }
 
         if ui.is_rect_visible(rect) {
-            let look = ButtonLook::of(&kit, &response, true, false);
+            let look = ButtonLook::of(&kit, &response, ui.is_enabled(), false);
             look.paint(ui, rect, tokens);
             let inner = rect.shrink2(vec2(tokens.space.s2, 0.0));
             let glyph = Align2::RIGHT_CENTER

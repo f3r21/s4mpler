@@ -106,9 +106,11 @@ pub fn start_app_with_test_sound(device: &SimulatedDevice) -> Harness<'static, A
 /// for image snapshots.
 pub fn start_app_rendered(device: &SimulatedDevice) -> Harness<'static, App> {
     let host = device.host();
-    start_app_with(Harness::builder().wgpu(), move |cc| {
-        App::new(cc, host, None, never_written_folder(), Box::new(Vec::new))
-    })
+    // No synthetic cursor: a snapshot shows the window, not where the test last clicked.
+    start_app_with(
+        Harness::builder().wgpu().with_render_cursor(false),
+        move |cc| App::new(cc, host, None, never_written_folder(), Box::new(Vec::new)),
+    )
 }
 
 /// The app as it starts, on `device`, with its Project in `project_folder`; the file
@@ -180,17 +182,21 @@ pub fn start_app_with_project_rendered(
     sources: SourceAudio,
 ) -> Harness<'static, App> {
     let host = device.host();
-    start_app_with(Harness::builder().wgpu(), move |cc| {
-        App::with_project(
-            cc,
-            host,
-            None,
-            project,
-            &sources,
-            never_written_folder(),
-            Box::new(Vec::new),
-        )
-    })
+    // No synthetic cursor: a snapshot shows the window, not where the test last clicked.
+    start_app_with(
+        Harness::builder().wgpu().with_render_cursor(false),
+        move |cc| {
+            App::with_project(
+                cc,
+                host,
+                None,
+                project,
+                &sources,
+                never_written_folder(),
+                Box::new(Vec::new),
+            )
+        },
+    )
 }
 
 /// A Project folder for tests that import nothing: the app writes into its Project

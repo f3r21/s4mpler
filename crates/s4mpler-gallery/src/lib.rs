@@ -67,6 +67,8 @@ pub enum StoryInput {
         choices: Vec<Choice<String>>,
         /// The value of the option that is on.
         value: String,
+        /// What the pointer or the keyboard does to the option that is on.
+        interaction: Interaction,
     },
     /// A Select, its options, the chosen one, and whether its list is open.
     Select {
@@ -76,6 +78,10 @@ pub enum StoryInput {
         value: String,
         /// The list of options is open.
         open: bool,
+        /// The field can be clicked.
+        enabled: bool,
+        /// What the pointer or the keyboard does to the field.
+        interaction: Interaction,
     },
     /// A row of the Sources list.
     SourceItem(SourceItemState),
@@ -117,6 +123,21 @@ pub enum StoryInput {
     },
 }
 
+/// What the snapshot test does to a story's widget before its picture: the states
+/// that need the pointer or keyboard focus. In the gallery app, the user does it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Interaction {
+    /// Nothing: the widget at rest.
+    #[default]
+    None,
+    /// The pointer is over the widget.
+    Hover,
+    /// The primary button is held down on the widget.
+    Press,
+    /// The widget has keyboard focus.
+    Focus,
+}
+
 /// The inputs of a Button story.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ButtonStory {
@@ -136,6 +157,8 @@ pub struct ButtonStory {
     pub enabled: bool,
     /// What it controls is happening now.
     pub live: bool,
+    /// What the pointer or the keyboard does to it.
+    pub interaction: Interaction,
 }
 
 impl ButtonStory {
@@ -149,6 +172,7 @@ impl ButtonStory {
             danger: false,
             enabled: true,
             live: false,
+            interaction: Interaction::None,
         }
     }
 
@@ -336,6 +360,27 @@ fn button_stories() -> Vec<Story> {
             },
         ),
         story("button_glyph", transport.clone()),
+        story(
+            "button_hover",
+            ButtonStory {
+                interaction: Interaction::Hover,
+                ..ButtonStory::labelled("TAP CHOP")
+            },
+        ),
+        story(
+            "button_pressed",
+            ButtonStory {
+                interaction: Interaction::Press,
+                ..ButtonStory::labelled("TAP CHOP")
+            },
+        ),
+        story(
+            "button_focused",
+            ButtonStory {
+                interaction: Interaction::Focus,
+                ..ButtonStory::labelled("TAP CHOP")
+            },
+        ),
         story(
             "button_glyph_live",
             ButtonStory {
@@ -553,8 +598,24 @@ pub fn stories() -> Vec<Story> {
                     .collect(),
                 "256",
             ),
+            Story {
+                name: "segmented_focused",
+                input: StoryInput::Segmented {
+                    choices: vec![
+                        Choice::new("one-shot".to_owned(), "ONE-SHOT"),
+                        Choice::new("gate".to_owned(), "GATE"),
+                    ],
+                    value: "one-shot".to_owned(),
+                    interaction: Interaction::Focus,
+                },
+                component: "Segmented",
+            },
             select("select", false),
             select("select_open", true),
+            select_with("select_hover", false, true, Interaction::Hover),
+            select_with("select_pressed", false, true, Interaction::Press),
+            select_with("select_disabled", false, false, Interaction::None),
+            select_with("select_focused", false, true, Interaction::Focus),
             fader("fader_rest", FaderSetting::Volume, -3.0, false),
             fader("fader_at_default", FaderSetting::Volume, 0.0, false),
             fader(
@@ -688,6 +749,7 @@ fn segmented(name: &'static str, choices: Vec<Choice<String>>, value: &str) -> S
         input: StoryInput::Segmented {
             choices,
             value: value.to_owned(),
+            interaction: Interaction::None,
         },
     }
 }
@@ -702,6 +764,11 @@ fn buffer_sizes() -> Vec<Choice<String>> {
 
 /// A Select of output devices, the second one chosen; the third can't be chosen.
 fn select(name: &'static str, open: bool) -> Story {
+    select_with(name, open, true, Interaction::None)
+}
+
+/// [`select`], `enabled` or not, with `interaction` done to its field.
+fn select_with(name: &'static str, open: bool, enabled: bool, interaction: Interaction) -> Story {
     let device = |name: &str| Choice::new(name.to_owned(), name);
     Story {
         name,
@@ -714,11 +781,33 @@ fn select(name: &'static str, open: bool) -> Story {
             ],
             value: "Studio Display Speakers".to_owned(),
             open,
+            enabled,
+            interaction,
         },
     }
 }
 
 impl Story {
+    /// What the snapshot test does before the picture, and the accessible name of the
+    /// widget it does it to; `None` for a widget at rest.
+    #[must_use]
+    pub fn interaction(&self) -> Option<(Interaction, String)> {
+        let (interaction, target) = match &self.input {
+            StoryInput::Button(story) => (story.interaction, story.label.clone()),
+            StoryInput::Segmented {
+                choices,
+                value,
+                interaction,
+            } => {
+                let on = choices.iter().find(|choice| choice.value == *value)?;
+                (*interaction, on.label.clone())
+            }
+            StoryInput::Select { interaction, .. } => (*interaction, self.name.to_owned()),
+            _ => return None,
+        };
+        (interaction != Interaction::None).then_some((interaction, target))
+    }
+
     /// The room the story is drawn in.
     #[must_use]
     pub fn size(&self) -> egui::Vec2 {
@@ -741,6 +830,9 @@ impl Story {
     pub fn show(&self, ui: &mut egui::Ui) {
         let kit = active_kit(ui.ctx());
         let padding = tokens().space.s4;
+        // The whole canvas is the Shell, not only the frame around the widget.
+        ui.painter()
+            .rect_filled(ui.max_rect(), 0.0, kit.colors.ground);
         egui::Frame::new()
             .fill(kit.colors.ground)
             .inner_margin(padding)
@@ -758,7 +850,7 @@ impl Story {
                         .collect();
                     ui.add(KeyLegend::new(&keys));
                 }
-                StoryInput::Segmented { choices, value } => {
+                StoryInput::Segmented { choices, value, .. } => {
                     let mut value = value.clone();
                     ui.add(Segmented::new(self.name, &mut value, choices));
                 }
@@ -766,9 +858,12 @@ impl Story {
                     choices,
                     value,
                     open,
+                    enabled,
+                    ..
                 } => {
                     let mut value = value.clone();
-                    let response = ui.add(Select::new(self.name, &mut value, choices));
+                    let select = Select::new(self.name, &mut value, choices);
+                    let response = ui.add_enabled(*enabled, select);
                     if *open {
                         egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&response));
                     }
@@ -839,14 +934,17 @@ impl Story {
                     });
                 }
             }
-            StoryInput::Segmented { choices, value } => edit_choices(ui, choices, value),
+            StoryInput::Segmented { choices, value, .. } => edit_choices(ui, choices, value),
             StoryInput::Select {
                 choices,
                 value,
                 open,
+                enabled,
+                ..
             } => {
                 edit_choices(ui, choices, value);
                 ui.checkbox(open, "Open");
+                ui.checkbox(enabled, "Enabled");
             }
             StoryInput::SourceItem(state) => {
                 ui.label("Name");
