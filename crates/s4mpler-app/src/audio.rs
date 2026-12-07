@@ -5,7 +5,7 @@ use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
 use s4mpler_engine::{Engine, SampleRate, StereoBuffer};
 
 /// The rate the app prefers; the test sound is at this rate.
-const PREFERRED_SAMPLE_RATE: u32 = 48_000;
+const PREFERRED_SAMPLE_RATE: SampleRate = SampleRate::from_hz(48_000);
 /// Frames per buffer the app prefers, the default of NFR-1.
 const PREFERRED_BUFFER_FRAMES: u32 = 128;
 const CHANNELS: u16 = 2;
@@ -86,8 +86,8 @@ fn stream_config(device: &cpal::Device) -> anyhow::Result<cpal::StreamConfig> {
         })
         .collect();
     let find = |rate| ranges.iter().find(|range| range.contains_rate(rate));
-    let (sample_rate, range) = match find(PREFERRED_SAMPLE_RATE) {
-        Some(range) => (PREFERRED_SAMPLE_RATE, range),
+    let (sample_rate, range) = match find(PREFERRED_SAMPLE_RATE.hz()) {
+        Some(range) => (PREFERRED_SAMPLE_RATE.hz(), range),
         None => {
             let rate = device
                 .default_output_config()

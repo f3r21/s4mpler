@@ -2,7 +2,7 @@
 
 use crate::{SampleRate, StereoBuffer};
 
-const SAMPLE_RATE: u32 = 48_000;
+const SAMPLE_RATE: SampleRate = SampleRate::from_hz(48_000);
 /// 250 ms.
 const LENGTH: usize = 12_000;
 const SINE_HZ: f64 = 440.0;
@@ -18,7 +18,7 @@ pub fn test_sound() -> StereoBuffer {
     let mut noise = XorShift32(0x5EED_1234);
     let frames = (0..LENGTH)
         .map(|n| {
-            let t = n as f64 / f64::from(SAMPLE_RATE);
+            let t = n as f64 / f64::from(SAMPLE_RATE.hz());
             let sine = SINE_GAIN
                 * (-t / SINE_DECAY_SECONDS).exp()
                 * (std::f64::consts::TAU * SINE_HZ * t).sin();
@@ -31,7 +31,7 @@ pub fn test_sound() -> StereoBuffer {
             [sample, sample]
         })
         .collect();
-    StereoBuffer::new(SampleRate::from_hz(SAMPLE_RATE), frames)
+    StereoBuffer::new(SAMPLE_RATE, frames)
 }
 
 /// Marsaglia's xorshift32: deterministic noise without a dependency.
