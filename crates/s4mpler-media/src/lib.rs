@@ -13,12 +13,13 @@ use s4mpler_engine::{SampleRate, StereoBuffer};
 use sha2::{Digest as _, Sha256};
 
 use convert::{Conversion, Converter, Job};
-use symphonia::core::codecs::audio::AudioDecoderOptions;
+use symphonia::core::codecs::audio::{AudioCodecParameters, AudioDecoderOptions};
 use symphonia::core::errors::Error as SymphoniaError;
 use symphonia::core::formats::probe::Hint;
 use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
+use symphonia::core::packet::Packet;
 
 pub use peaks::{BUCKET_FRAMES, PeakPyramid, PendingPeaks};
 
@@ -65,32 +66,6 @@ impl SourceAudio {
     /// [`DecodeError`] when the file lasts longer than [`MAX_SOURCE_DURATION`], has more
     /// than two channels, is DRM-protected, or can't be decoded.
     pub fn decode(bytes: Vec<u8>, extension: Option<&str>) -> Result<Self, DecodeError> {
-        Self::decode_into(bytes, extension, None).map(|(audio, _)| audio)
-    }
-
-    /// Decodes `bytes` as [`SourceAudio::decode`] does, and returns with the audio its
-    /// [`SourceAudio::playback_copy`] at `rate`, converted while the file decodes.
-    ///
-    /// # Errors
-    ///
-    /// As [`SourceAudio::decode`].
-    pub fn decode_playable(
-        bytes: Vec<u8>,
-        extension: Option<&str>,
-        rate: SampleRate,
-    ) -> Result<(Self, StereoBuffer), DecodeError> {
-        let (audio, playback) = Self::decode_into(bytes, extension, Some(rate))?;
-        let playback = playback.expect("a playback copy was asked for");
-        Ok((audio, playback))
-    }
-
-    /// Decodes `bytes`, converting the audio to `rate`, if given, segment by segment as
-    /// soon as each is decoded.
-    fn decode_into(
-        bytes: Vec<u8>,
-        extension: Option<&str>,
-        rate: Option<SampleRate>,
-    ) -> Result<(Self, Option<StereoBuffer>), DecodeError> {
         if is_drm_protected(&bytes) {
             return Err(DecodeError::DrmProtected);
         }
@@ -128,64 +103,48 @@ impl SourceAudio {
         if let Some(frames) = track.num_frames {
             check_length(frames, sample_rate)?;
         }
-        let mut decoder = symphonia::default::get_codecs()
-            .make_audio_decoder(&params, &AudioDecoderOptions::default())
-            .map_err(undecodable)?;
-
-        let mut samples = Vec::new();
-        let mut channels = None;
-        let mut packet_samples = Vec::new();
-        let conversion = rate
-            .map(|rate| Conversion::new(sample_rate, rate.hz()))
-            .filter(|conversion| !conversion.is_identity());
-        let mut converter = None;
-        // Segments handed to the converter so far.
-        let mut handed_in = 0;
+        let time_base = track.time_base;
+        // Demuxing is quick; decoding is most of an import (NFR-4), so the packets are
+        // gathered first and decoded in parallel.
+        let mut packets = Vec::new();
+        let mut duration: u64 = 0;
         while let Some(packet) = format.next_packet().map_err(undecodable)? {
             if packet.track_id != track_id {
                 continue;
             }
-            let decoded = decoder.decode(&packet).map_err(undecodable)?;
-            let count = decoded.spec().channels().count();
-            check_channels(count)?;
-            if *channels.get_or_insert(count) != count {
-                return Err(DecodeError::Undecodable(
-                    "the channel count changes".to_owned(),
-                ));
+            duration = duration.saturating_add(packet.dur.get());
+            if let Some(time_base) = time_base {
+                // Refused before decoding, rather than after decoding hours of audio.
+                let frames = u128::from(duration)
+                    * u128::from(time_base.numer.get())
+                    * u128::from(sample_rate)
+                    / u128::from(time_base.denom.get());
+                check_length(u64::try_from(frames).unwrap_or(u64::MAX), sample_rate)?;
             }
-            decoded.copy_to_vec_interleaved(&mut packet_samples);
-            samples.extend_from_slice(&packet_samples);
-            let frames = samples.len() / count;
-            check_length(frames as u64, sample_rate)?;
-            if let Some(conversion) = conversion {
-                let converter = converter.get_or_insert_with(|| Converter::new(conversion, count));
-                // Every segment whose margin after it is decoded can convert now.
-                let conversion = converter.conversion();
-                while let Some(segment) = conversion.segments(usize::MAX).nth(handed_in) {
-                    let needed = conversion.needed(segment, usize::MAX);
-                    if needed.1 > frames {
-                        break;
-                    }
-                    hand_in(converter, &samples, count, segment, needed, false);
-                    handed_in += 1;
-                }
-            }
+            packets.push(packet);
         }
-        let channels = channels.ok_or_else(|| DecodeError::Undecodable("no audio".to_owned()))?;
-        let audio = Self {
+        let (channels, samples) = decode_packets(&params, &packets)?;
+        check_length((samples.len() / channels) as u64, sample_rate)?;
+        Ok(Self {
             sample_rate,
             channels,
             samples,
-        };
-        let playback = match (rate, conversion) {
-            (None, _) => None,
-            (Some(rate), None) => Some(audio.playback_copy(rate)),
-            (Some(rate), Some(conversion)) => {
-                let converter =
-                    converter.unwrap_or_else(|| Converter::new(conversion, audio.channels));
-                Some(audio.finish_conversion(converter, handed_in, rate))
-            }
-        };
+        })
+    }
+
+    /// Decodes `bytes` as [`SourceAudio::decode`] does, and returns with the audio its
+    /// [`SourceAudio::playback_copy`] at `rate`.
+    ///
+    /// # Errors
+    ///
+    /// As [`SourceAudio::decode`].
+    pub fn decode_playable(
+        bytes: Vec<u8>,
+        extension: Option<&str>,
+        rate: SampleRate,
+    ) -> Result<(Self, StereoBuffer), DecodeError> {
+        let audio = Self::decode(bytes, extension)?;
+        let playback = audio.playback_copy(rate);
         Ok((audio, playback))
     }
 
@@ -234,21 +193,9 @@ impl SourceAudio {
         }
         // Converting is most of an import's time (NFR-4): segments of every channel
         // convert in parallel.
-        self.finish_conversion(Converter::new(conversion, self.channels), 0, rate)
-    }
-
-    /// Hands every segment from segment `handed_in` on to `converter`, which has the ones
-    /// before, and returns the audio as stereo at `rate`.
-    fn finish_conversion(
-        &self,
-        converter: Converter,
-        handed_in: usize,
-        rate: SampleRate,
-    ) -> StereoBuffer {
-        let frames = self.frames() as usize;
-        let conversion = converter.conversion();
+        let converter = Converter::new(conversion, self.channels);
         let segments: Vec<_> = conversion.segments(frames).collect();
-        for (index, &segment) in segments.iter().enumerate().skip(handed_in) {
+        for (index, &segment) in segments.iter().enumerate() {
             let needed = conversion.needed(segment, frames);
             let last = index + 1 == segments.len();
             hand_in(
@@ -352,6 +299,101 @@ fn hand_in(
             last,
         });
     }
+}
+
+/// The fewest packets one thread decodes: fewer go to one thread, which saves starting
+/// decoders for short files.
+const MIN_CHUNK_PACKETS: usize = 256;
+
+/// The packets before its own that a thread decoding a later chunk decodes and throws
+/// away. A decoder's state reaches back one or two packets (an MP3's bit reservoir and
+/// filter bank, the overlap of an MDCT), so after these its output is the same as a
+/// decoder that started at the first packet.
+const WARM_UP_PACKETS: usize = 8;
+
+/// A chunk's channel count, `None` when it decoded nothing, and interleaved samples.
+type DecodedChunk = (Option<usize>, Vec<f32>);
+
+/// Decodes `packets` of a codec with `params`, split into consecutive chunks that decode
+/// in parallel, and returns the channel count and the interleaved samples.
+fn decode_packets(
+    params: &AudioCodecParameters,
+    packets: &[Packet],
+) -> Result<(usize, Vec<f32>), DecodeError> {
+    let threads = std::thread::available_parallelism()
+        .map_or(1, std::num::NonZero::get)
+        .min(packets.len() / MIN_CHUNK_PACKETS)
+        .max(1);
+    let chunk = packets.len().div_ceil(threads).max(1);
+    let decoded: Vec<Result<DecodedChunk, DecodeError>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..packets.len())
+            .step_by(chunk)
+            .map(|start| {
+                let end = (start + chunk).min(packets.len());
+                scope.spawn(move || decode_chunk(params, packets, start, end))
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("a decoding thread doesn't panic"))
+            .collect()
+    });
+    let mut channels = None;
+    let mut parts = Vec::with_capacity(decoded.len());
+    for part in decoded {
+        let (count, samples) = part?;
+        if let Some(count) = count
+            && *channels.get_or_insert(count) != count
+        {
+            return Err(DecodeError::Undecodable(
+                "the channel count changes".to_owned(),
+            ));
+        }
+        parts.push(samples);
+    }
+    let channels = channels.ok_or_else(|| DecodeError::Undecodable("no audio".to_owned()))?;
+    Ok((channels, parts.concat()))
+}
+
+/// Decodes `packets[start..end]` with a decoder of its own, which first decodes and
+/// throws away up to [`WARM_UP_PACKETS`] packets before `start`. Returns the channel
+/// count, `None` when the chunk decoded nothing, and the interleaved samples.
+fn decode_chunk(
+    params: &AudioCodecParameters,
+    packets: &[Packet],
+    start: usize,
+    end: usize,
+) -> Result<DecodedChunk, DecodeError> {
+    let undecodable = |err: SymphoniaError| DecodeError::Undecodable(err.to_string());
+    let mut decoder = symphonia::default::get_codecs()
+        .make_audio_decoder(params, &AudioDecoderOptions::default())
+        .map_err(undecodable)?;
+    let warm_up = start.saturating_sub(WARM_UP_PACKETS);
+    let mut channels = None;
+    let mut samples = Vec::new();
+    let mut packet_samples = Vec::new();
+    for (index, packet) in packets[warm_up..end].iter().enumerate() {
+        let warming_up = warm_up + index < start;
+        let decoded = match decoder.decode(packet) {
+            Ok(decoded) => decoded,
+            // The first packets of a warm-up may lack the data before them.
+            Err(_) if warming_up => continue,
+            Err(err) => return Err(undecodable(err)),
+        };
+        if warming_up {
+            continue;
+        }
+        let count = decoded.spec().channels().count();
+        check_channels(count)?;
+        if *channels.get_or_insert(count) != count {
+            return Err(DecodeError::Undecodable(
+                "the channel count changes".to_owned(),
+            ));
+        }
+        decoded.copy_to_vec_interleaved(&mut packet_samples);
+        samples.extend_from_slice(&packet_samples);
+    }
+    Ok((channels, samples))
 }
 
 /// Refuses more than two channels.

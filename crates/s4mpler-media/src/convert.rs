@@ -1,5 +1,4 @@
-//! Sample-rate conversion through rubato, cut into segments that convert in parallel,
-//! and can start while the rest of a file is still being decoded.
+//! Sample-rate conversion through rubato, cut into segments that convert in parallel.
 //!
 //! rubato's FFT resampler is linear and repeats itself every `from / gcd` input frames
 //! (`to / gcd` output frames), so a segment that starts on that period, converted with a
@@ -149,21 +148,19 @@ pub(crate) struct Job {
 /// Threads that convert segments as they are handed in, in any order, and a thread that
 /// writes each into the stereo frames at the new rate as it is done.
 pub(crate) struct Converter {
-    conversion: Conversion,
     jobs: Option<mpsc::Sender<Job>>,
     workers: Vec<JoinHandle<()>>,
     collector: JoinHandle<Vec<[f32; 2]>>,
 }
 
 impl Converter {
-    /// Threads for `conversion` of audio with `channels` channels (1 or 2): one fewer
-    /// converting than the machine runs at once, so decoding keeps one.
+    /// Threads for `conversion` of audio with `channels` channels (1 or 2): as many
+    /// converting as the machine runs at once.
     pub(crate) fn new(conversion: Conversion, channels: usize) -> Self {
         let (jobs, queue) = mpsc::channel::<Job>();
         let (done, results) = mpsc::channel::<(usize, usize, Vec<f32>)>();
         let queue = Arc::new(Mutex::new(queue));
-        let count = std::thread::available_parallelism()
-            .map_or(1, |threads| usize::from(threads).saturating_sub(1).max(1));
+        let count = std::thread::available_parallelism().map_or(1, usize::from);
         let workers = (0..count)
             .map(|_| {
                 let queue = Arc::clone(&queue);
@@ -211,7 +208,6 @@ impl Converter {
             frames
         });
         Self {
-            conversion,
             jobs: Some(jobs),
             workers,
             collector,
@@ -240,10 +236,5 @@ impl Converter {
             .unwrap_or_else(|panic| std::panic::resume_unwind(panic));
         converted.resize(frames, [0.0, 0.0]);
         converted
-    }
-
-    /// The conversion the threads do.
-    pub(crate) fn conversion(&self) -> Conversion {
-        self.conversion
     }
 }
