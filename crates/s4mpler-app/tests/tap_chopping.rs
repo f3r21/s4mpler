@@ -147,13 +147,20 @@ fn plays_from(played: &[[f32; 2]], start: u64) -> bool {
 
 /// Taps T at 40, 100 and 133 buffers into the Source and stops it at 180.
 fn tap_three_times(harness: &mut Harness<'static, App>, device: &SimulatedDevice) {
+    tap_three_times_late(harness, device, 0);
+}
+
+/// Taps T `late` frames of time after the 40th, 100th and 133rd buffer of the Source,
+/// before the device asks for the next, and stops it at 180.
+fn tap_three_times_late(harness: &mut Harness<'static, App>, device: &SimulatedDevice, late: u64) {
     press(harness, Key::Space);
-    play_buffers(device, 40);
-    press(harness, Key::T);
-    play_buffers(device, 60);
-    press(harness, Key::T);
-    play_buffers(device, 33);
-    press(harness, Key::T);
+    for buffers in [40, 60, 33] {
+        play_buffers(device, buffers);
+        // The UI sees where the Source is before the key, as it would between frames.
+        harness.run();
+        device.let_time_pass(late);
+        press(harness, Key::T);
+    }
     play_buffers(device, 47);
     stop(harness, device);
 }
@@ -187,7 +194,7 @@ fn m1_ac_09_n_taps_and_a_stop_make_n_chops_on_consecutive_pads() {
 }
 
 #[test]
-fn chops_made_by_tapping_play_from_their_pads_right_away() {
+fn m1_ac_09_chops_made_by_tapping_play_from_their_pads_right_away() {
     let device = SimulatedDevice::new();
     let mut harness = chop_view(&device);
 
@@ -208,7 +215,7 @@ fn chops_made_by_tapping_play_from_their_pads_right_away() {
 }
 
 #[test]
-fn with_snap_off_taps_stay_where_they_were_pressed() {
+fn m1_ac_09_with_snap_off_taps_stay_where_they_were_pressed() {
     let device = SimulatedDevice::new();
     let mut harness = chop_view(&device);
     harness.get_by_role_and_label(Role::Button, "SNAP").click();
@@ -220,8 +227,32 @@ fn with_snap_off_taps_stay_where_they_were_pressed() {
     assert_eq!(chop_on(&harness, 4), Some([after(133), after(180)]));
 }
 
+/// A tap lands where the playhead is when T is pressed, by the device's clock, not
+/// where the last buffer left it: pressed 100 frames (about 2 ms) into a buffer, it
+/// cuts 100 frames further on.
 #[test]
-fn each_chop_made_by_tapping_is_one_undoable_command() {
+fn m1_ac_09_a_tap_cuts_at_the_playhead_when_t_is_pressed() {
+    let device = SimulatedDevice::new();
+    let mut harness = chop_view(&device);
+    harness.get_by_role_and_label(Role::Button, "SNAP").click();
+    harness.run();
+
+    tap_three_times_late(&mut harness, &device, 100);
+
+    assert_eq!(
+        chop_on(&harness, 1),
+        Some([after(40) + 100, after(100) + 100])
+    );
+    assert_eq!(
+        chop_on(&harness, 3),
+        Some([after(100) + 100, after(133) + 100])
+    );
+    // The stop ends the last Chop where the Source stopped: at the next buffer.
+    assert_eq!(chop_on(&harness, 4), Some([after(133) + 100, after(180)]));
+}
+
+#[test]
+fn m1_ac_21_each_chop_made_by_tapping_is_one_undoable_command() {
     let device = SimulatedDevice::new();
     let mut harness = chop_view(&device);
     tap_three_times(&mut harness, &device);
@@ -245,7 +276,7 @@ fn each_chop_made_by_tapping_is_one_undoable_command() {
 }
 
 #[test]
-fn t_makes_no_chop_while_the_source_is_stopped() {
+fn m1_ac_09_t_makes_no_chop_while_the_source_is_stopped() {
     let device = SimulatedDevice::new();
     let mut harness = chop_view(&device);
     let before = harness.state().project().clone();

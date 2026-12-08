@@ -7,10 +7,13 @@ use std::sync::Arc;
 use eframe::egui;
 use s4mpler_ui::{
     Button, CHOP_STRIP_HEIGHT, Choice, ChopMark, ChopStrip, ChopStripEntry, Fader, Glyph, KeyCap,
-    LedToggle, OVERVIEW_HEIGHT, Overview, OverviewState, Pad, PadDrop, PadPosition, PadSize,
-    PadState, PadTone, Readout, SOURCE_LIST_WIDTH, Segmented, Select, SourceItem, SourceItemState,
-    Unit, Waveform, ZOOM_HEIGHT, Zoom, ZoomState, active_kit, tokens,
+    KeyLegend, LedToggle, OVERVIEW_HEIGHT, Overview, OverviewState, Pad, PadDrop, PadPosition,
+    PadSize, PadState, PadTone, Readout, SOURCE_LIST_WIDTH, Segmented, Select, SourceItem,
+    SourceItemState, Unit, WaveFrame, Waveform, ZOOM_HEIGHT, Zoom, ZoomState, active_kit, tokens,
 };
+
+/// The height of a KeyLegend story: one row of keys.
+const KEY_LEGEND_STORY_HEIGHT: f32 = 48.0;
 
 /// Room a Pad or KeyCap story is drawn in: one compact Pad of the Chop View's 4 × 4 grid,
 /// plus padding. A gallery canvas, not a design value.
@@ -56,12 +59,16 @@ pub enum StoryInput {
     Pad(PadState, PadSize),
     /// A KeyCap and its key.
     KeyCap(String),
+    /// A KeyLegend and its keys: each a cap and what the key does.
+    KeyLegend(Vec<(String, String)>),
     /// A Segmented, its options and the one that is on.
     Segmented {
         /// The options.
         choices: Vec<Choice<String>>,
         /// The value of the option that is on.
         value: String,
+        /// What the pointer or the keyboard does to the option that is on.
+        interaction: Interaction,
     },
     /// A Select, its options, the chosen one, and whether its list is open.
     Select {
@@ -71,6 +78,10 @@ pub enum StoryInput {
         value: String,
         /// The list of options is open.
         open: bool,
+        /// The field can be clicked.
+        enabled: bool,
+        /// What the pointer or the keyboard does to the field.
+        interaction: Interaction,
     },
     /// A row of the Sources list.
     SourceItem(SourceItemState),
@@ -112,6 +123,21 @@ pub enum StoryInput {
     },
 }
 
+/// What the snapshot test does to a story's widget before its picture: the states
+/// that need the pointer or keyboard focus. In the gallery app, the user does it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Interaction {
+    /// Nothing: the widget at rest.
+    #[default]
+    None,
+    /// The pointer is over the widget.
+    Hover,
+    /// The primary button is held down on the widget.
+    Press,
+    /// The widget has keyboard focus.
+    Focus,
+}
+
 /// The inputs of a Button story.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ButtonStory {
@@ -131,6 +157,8 @@ pub struct ButtonStory {
     pub enabled: bool,
     /// What it controls is happening now.
     pub live: bool,
+    /// What the pointer or the keyboard does to it.
+    pub interaction: Interaction,
 }
 
 impl ButtonStory {
@@ -144,6 +172,7 @@ impl ButtonStory {
             danger: false,
             enabled: true,
             live: false,
+            interaction: Interaction::None,
         }
     }
 
@@ -175,8 +204,8 @@ struct StorySource;
 const STORY_RATE: u32 = 48_000;
 
 impl Waveform for StorySource {
-    fn length(&self) -> u64 {
-        4 * u64::from(STORY_RATE)
+    fn length(&self) -> WaveFrame {
+        WaveFrame(4 * u64::from(STORY_RATE))
     }
 
     fn peaks(&self, start: f64, end: f64, columns: &mut [[f32; 2]]) {
@@ -190,7 +219,7 @@ impl Waveform for StorySource {
         }
     }
 
-    fn sample(&self, frame: u64) -> f32 {
+    fn sample(&self, WaveFrame(frame): WaveFrame) -> f32 {
         let seconds = frame as f64 / f64::from(STORY_RATE);
         let since_hit = seconds.fract() as f32;
         let level = 0.9 * (-3.0 * since_hit).exp();
@@ -200,7 +229,7 @@ impl Waveform for StorySource {
 
 /// A Chop of the story Source from `start` to `end` seconds, on Pad A`number`.
 fn story_chop(number: u8, start: f64, end: f64, selected: bool) -> ChopMark {
-    let frames = |seconds: f64| (seconds * f64::from(STORY_RATE)) as u64;
+    let frames = |seconds: f64| WaveFrame((seconds * f64::from(STORY_RATE)) as u64);
     ChopMark {
         pad: format!("A{number}"),
         position: PadPosition::new(number).expect("story Pads are positions 1 to 16"),
@@ -228,9 +257,9 @@ fn strip_entries(playhead: Option<f64>) -> Vec<ChopStripEntry> {
         .map(|chop| ChopStripEntry {
             length: format!(
                 "{:.0} ms",
-                (chop.end - chop.start) as f64 * 1000.0 / f64::from(STORY_RATE)
+                (chop.end.0 - chop.start.0) as f64 * 1000.0 / f64::from(STORY_RATE)
             ),
-            playhead: playhead.map(|seconds| (seconds * f64::from(STORY_RATE)) as u64),
+            playhead: playhead.map(|seconds| WaveFrame((seconds * f64::from(STORY_RATE)) as u64)),
             chop,
         })
         .collect()
@@ -238,7 +267,7 @@ fn strip_entries(playhead: Option<f64>) -> Vec<ChopStripEntry> {
 
 /// The Zoom on the selected story Chop, with a Chop-length of margin on each side, and
 /// `selection` selected.
-fn story_zoom(selected: bool, selection: Option<[u64; 2]>) -> ZoomState {
+fn story_zoom(selected: bool, selection: Option<[WaveFrame; 2]>) -> ZoomState {
     let chops: Vec<ChopMark> = story_chops()
         .into_iter()
         .map(|chop| ChopMark {
@@ -249,12 +278,12 @@ fn story_zoom(selected: bool, selection: Option<[u64; 2]>) -> ZoomState {
     let rate = u64::from(STORY_RATE);
     ZoomState {
         length: StorySource.length(),
-        start: rate,
-        end: rate * 28 / 10,
+        start: WaveFrame(rate),
+        end: WaveFrame(rate * 28 / 10),
         sample_rate: STORY_RATE,
         chops,
         selection,
-        playhead: Some(rate * 19 / 10),
+        playhead: Some(WaveFrame(rate * 19 / 10)),
     }
 }
 
@@ -263,32 +292,32 @@ fn story_zoom_samples() -> ZoomState {
     let start = story_chops()
         .into_iter()
         .find(|chop| chop.selected)
-        .map_or(0, |chop| chop.start);
+        .map_or(0, |chop| chop.start.0);
     ZoomState {
-        start: start - 24,
-        end: start + 24,
+        start: WaveFrame(start - 24),
+        end: WaveFrame(start + 24),
         playhead: None,
         ..story_zoom(true, None)
     }
 }
 
 /// The Overview of the story Source with the Zoom framed and `selection` selected.
-fn story_overview(selection: Option<[u64; 2]>) -> OverviewState {
+fn story_overview(selection: Option<[WaveFrame; 2]>) -> OverviewState {
     let rate = u64::from(STORY_RATE);
     OverviewState {
         length: StorySource.length(),
         chops: story_chops(),
-        zoom: Some([rate, rate * 28 / 10]),
+        zoom: Some([WaveFrame(rate), WaveFrame(rate * 28 / 10)]),
         selection,
-        playhead: Some(rate * 19 / 10),
+        playhead: Some(WaveFrame(rate * 19 / 10)),
     }
 }
 
 /// A range selected across the story Source, from 2.3 s to 2.6 s: past the selected
 /// Chop's end, between Chops.
-fn story_range() -> [u64; 2] {
+fn story_range() -> [WaveFrame; 2] {
     let rate = u64::from(STORY_RATE);
-    [rate * 23 / 10, rate * 26 / 10]
+    [WaveFrame(rate * 23 / 10), WaveFrame(rate * 26 / 10)]
 }
 
 /// One story per Button state of `design/components/Button.md` that shows without a
@@ -331,6 +360,27 @@ fn button_stories() -> Vec<Story> {
             },
         ),
         story("button_glyph", transport.clone()),
+        story(
+            "button_hover",
+            ButtonStory {
+                interaction: Interaction::Hover,
+                ..ButtonStory::labelled("TAP CHOP")
+            },
+        ),
+        story(
+            "button_pressed",
+            ButtonStory {
+                interaction: Interaction::Press,
+                ..ButtonStory::labelled("TAP CHOP")
+            },
+        ),
+        story(
+            "button_focused",
+            ButtonStory {
+                interaction: Interaction::Focus,
+                ..ButtonStory::labelled("TAP CHOP")
+            },
+        ),
         story(
             "button_glyph_live",
             ButtonStory {
@@ -482,11 +532,30 @@ pub fn stories() -> Vec<Story> {
         .map(|(_, name, state)| pad(*name, state.clone(), PadSize::Large));
     compact
         .chain(large)
-        .chain([Story {
-            name: "keycap",
-            component: "KeyCap",
-            input: StoryInput::KeyCap("Q".to_owned()),
-        }])
+        .chain([
+            Story {
+                name: "keycap",
+                component: "KeyCap",
+                input: StoryInput::KeyCap("Q".to_owned()),
+            },
+            Story {
+                name: "key_legend",
+                component: "KeyLegend",
+                input: StoryInput::KeyLegend(
+                    [
+                        ("Space", "PLAY"),
+                        ("T", "TAP"),
+                        ("Return", "MAKE CHOP"),
+                        ("1–V", "PADS"),
+                        ("⇧ + key", "STOP PAD"),
+                        ("← →", "BANK"),
+                        ("Cmd+Z", "UNDO"),
+                    ]
+                    .map(|(cap, action)| (cap.to_owned(), action.to_owned()))
+                    .to_vec(),
+                ),
+            },
+        ])
         .chain([
             source_item(
                 "source_item_shown",
@@ -494,13 +563,13 @@ pub fn stories() -> Vec<Story> {
                     shown: true,
                     ..source(
                         "Strings and keys.aiff",
-                        "3:18.000 · 44.1 kHz · stereo · 6 Chops",
+                        "3:18 · 44.1 kHz · stereo · 6 Chops",
                     )
                 },
             ),
             source_item(
                 "source_item_other",
-                source("Drum take 07.flac", "1:05.000 · 48 kHz · stereo · 3 Chops"),
+                source("Drum take 07.flac", "1:05 · 48 kHz · stereo · 3 Chops"),
             ),
             source_item(
                 "source_item_missing",
@@ -529,8 +598,24 @@ pub fn stories() -> Vec<Story> {
                     .collect(),
                 "256",
             ),
+            Story {
+                name: "segmented_focused",
+                input: StoryInput::Segmented {
+                    choices: vec![
+                        Choice::new("one-shot".to_owned(), "ONE-SHOT"),
+                        Choice::new("gate".to_owned(), "GATE"),
+                    ],
+                    value: "one-shot".to_owned(),
+                    interaction: Interaction::Focus,
+                },
+                component: "Segmented",
+            },
             select("select", false),
             select("select_open", true),
+            select_with("select_hover", false, true, Interaction::Hover),
+            select_with("select_pressed", false, true, Interaction::Press),
+            select_with("select_disabled", false, false, Interaction::None),
+            select_with("select_focused", false, true, Interaction::Focus),
             fader("fader_rest", FaderSetting::Volume, -3.0, false),
             fader("fader_at_default", FaderSetting::Volume, 0.0, false),
             fader(
@@ -664,6 +749,7 @@ fn segmented(name: &'static str, choices: Vec<Choice<String>>, value: &str) -> S
         input: StoryInput::Segmented {
             choices,
             value: value.to_owned(),
+            interaction: Interaction::None,
         },
     }
 }
@@ -678,6 +764,11 @@ fn buffer_sizes() -> Vec<Choice<String>> {
 
 /// A Select of output devices, the second one chosen; the third can't be chosen.
 fn select(name: &'static str, open: bool) -> Story {
+    select_with(name, open, true, Interaction::None)
+}
+
+/// [`select`], `enabled` or not, with `interaction` done to its field.
+fn select_with(name: &'static str, open: bool, enabled: bool, interaction: Interaction) -> Story {
     let device = |name: &str| Choice::new(name.to_owned(), name);
     Story {
         name,
@@ -690,11 +781,33 @@ fn select(name: &'static str, open: bool) -> Story {
             ],
             value: "Studio Display Speakers".to_owned(),
             open,
+            enabled,
+            interaction,
         },
     }
 }
 
 impl Story {
+    /// What the snapshot test does before the picture, and the accessible name of the
+    /// widget it does it to; `None` for a widget at rest.
+    #[must_use]
+    pub fn interaction(&self) -> Option<(Interaction, String)> {
+        let (interaction, target) = match &self.input {
+            StoryInput::Button(story) => (story.interaction, story.label.clone()),
+            StoryInput::Segmented {
+                choices,
+                value,
+                interaction,
+            } => {
+                let on = choices.iter().find(|choice| choice.value == *value)?;
+                (*interaction, on.label.clone())
+            }
+            StoryInput::Select { interaction, .. } => (*interaction, self.name.to_owned()),
+            _ => return None,
+        };
+        (interaction != Interaction::None).then_some((interaction, target))
+    }
+
     /// The room the story is drawn in.
     #[must_use]
     pub fn size(&self) -> egui::Vec2 {
@@ -709,6 +822,7 @@ impl Story {
             StoryInput::ChopStrip(_) => egui::vec2(WAVE_STORY_WIDTH, CHOP_STRIP_HEIGHT + 32.0),
             StoryInput::Fader { .. } => FADER_STORY_SIZE,
             StoryInput::Readout { .. } | StoryInput::LedToggle { .. } => CONTROL_STORY_SIZE,
+            StoryInput::KeyLegend(_) => egui::vec2(WAVE_STORY_WIDTH, KEY_LEGEND_STORY_HEIGHT),
         }
     }
 
@@ -716,6 +830,9 @@ impl Story {
     pub fn show(&self, ui: &mut egui::Ui) {
         let kit = active_kit(ui.ctx());
         let padding = tokens().space.s4;
+        // The whole canvas is the Shell, not only the frame around the widget.
+        ui.painter()
+            .rect_filled(ui.max_rect(), 0.0, kit.colors.ground);
         egui::Frame::new()
             .fill(kit.colors.ground)
             .inner_margin(padding)
@@ -726,7 +843,14 @@ impl Story {
                 StoryInput::KeyCap(key) => {
                     ui.add(KeyCap::new(key));
                 }
-                StoryInput::Segmented { choices, value } => {
+                StoryInput::KeyLegend(keys) => {
+                    let keys: Vec<(&str, &str)> = keys
+                        .iter()
+                        .map(|(cap, action)| (cap.as_str(), action.as_str()))
+                        .collect();
+                    ui.add(KeyLegend::new(&keys));
+                }
+                StoryInput::Segmented { choices, value, .. } => {
                     let mut value = value.clone();
                     ui.add(Segmented::new(self.name, &mut value, choices));
                 }
@@ -734,9 +858,12 @@ impl Story {
                     choices,
                     value,
                     open,
+                    enabled,
+                    ..
                 } => {
                     let mut value = value.clone();
-                    let response = ui.add(Select::new(self.name, &mut value, choices));
+                    let select = Select::new(self.name, &mut value, choices);
+                    let response = ui.add_enabled(*enabled, select);
                     if *open {
                         egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&response));
                     }
@@ -799,14 +926,25 @@ impl Story {
                 ui.label("Key");
                 ui.text_edit_singleline(key);
             }
-            StoryInput::Segmented { choices, value } => edit_choices(ui, choices, value),
+            StoryInput::KeyLegend(keys) => {
+                for (cap, action) in keys {
+                    ui.horizontal(|ui| {
+                        ui.text_edit_singleline(cap);
+                        ui.text_edit_singleline(action);
+                    });
+                }
+            }
+            StoryInput::Segmented { choices, value, .. } => edit_choices(ui, choices, value),
             StoryInput::Select {
                 choices,
                 value,
                 open,
+                enabled,
+                ..
             } => {
                 edit_choices(ui, choices, value);
                 ui.checkbox(open, "Open");
+                ui.checkbox(enabled, "Enabled");
             }
             StoryInput::SourceItem(state) => {
                 ui.label("Name");
@@ -840,10 +978,9 @@ impl Story {
             StoryInput::Zoom(state) => {
                 ui.horizontal(|ui| {
                     ui.label("Shows frames");
-                    ui.add(egui::DragValue::new(&mut state.start).range(0..=state.end - 1));
-                    ui.add(
-                        egui::DragValue::new(&mut state.end).range(state.start + 1..=state.length),
-                    );
+                    let (start, end) = (&mut state.start.0, &mut state.end.0);
+                    ui.add(egui::DragValue::new(start).range(0..=*end - 1));
+                    ui.add(egui::DragValue::new(end).range(*start + 1..=state.length.0));
                 });
                 edit_chops(ui, &mut state.chops);
                 edit_selection(ui, &mut state.selection);
@@ -906,18 +1043,20 @@ fn edit_chops(ui: &mut egui::Ui, chops: &mut [ChopMark]) {
     }
 }
 
-fn edit_playhead(ui: &mut egui::Ui, playhead: &mut Option<u64>) {
-    let mut frame = playhead.unwrap_or(0);
-    ui.add(egui::Slider::new(&mut frame, 0..=StorySource.length()).text("Playhead"));
-    *playhead = Some(frame);
+fn edit_playhead(ui: &mut egui::Ui, playhead: &mut Option<WaveFrame>) {
+    let mut frame = playhead.unwrap_or_default().0;
+    ui.add(egui::Slider::new(&mut frame, 0..=StorySource.length().0).text("Playhead"));
+    *playhead = Some(WaveFrame(frame));
 }
 
-fn edit_selection(ui: &mut egui::Ui, selection: &mut Option<[u64; 2]>) {
+fn edit_selection(ui: &mut egui::Ui, selection: &mut Option<[WaveFrame; 2]>) {
     let mut selected = selection.is_some();
     ui.checkbox(&mut selected, "Range selected");
-    let [mut start, mut end] = selection.unwrap_or_else(story_range);
-    ui.add(egui::Slider::new(&mut start, 0..=StorySource.length()).text("Range start"));
-    ui.add(egui::Slider::new(&mut end, 0..=StorySource.length()).text("Range end"));
+    let [mut start, mut end] = selection.unwrap_or_else(story_range).map(|frame| frame.0);
+    let length = StorySource.length().0;
+    ui.add(egui::Slider::new(&mut start, 0..=length).text("Range start"));
+    ui.add(egui::Slider::new(&mut end, 0..=length).text("Range end"));
+    let [start, end] = [WaveFrame(start), WaveFrame(end)];
     *selection = selected.then_some([start.min(end), start.max(end)]);
 }
 

@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use eframe::egui::{self, Key, Rect, vec2};
-use s4mpler_engine::{Pads, StereoBuffer};
-use s4mpler_project::{Bank, PadId, PadSettings, Project, TriggerMode, VoiceMode};
+use s4mpler_media::{PeakPyramid, SourceAudio};
+use s4mpler_project::{Bank, Chop, PadId, PadSettings, Project, TriggerMode, VoiceMode};
 use s4mpler_ui::{KeyCap, Pad, PadDrop, PadPosition, PadSize, PadState, active_kit, tokens};
 
 use crate::audio::PadCommand;
-use crate::engine_pad;
+use crate::engine_mapping::engine_pad;
 
 /// The Pad keys in Pad order, matched by physical position, with the US QWERTY label
 /// their KeyCaps show.
@@ -40,19 +40,32 @@ const GRID_COLUMNS: usize = 4;
 const WAVEFORM_COLUMNS: usize = 256;
 
 /// What a Pad shows of its Chop.
+pub(crate) struct ChopLook {
+    /// The Chop's length in seconds.
+    pub seconds: f64,
+    /// The lowest and highest sample of each column of the Chop; none until its
+    /// Source's peaks are built.
+    pub waveform: Arc<[[f32; 2]]>,
+    /// The Chop's Source is missing, so the Chop can't play.
+    pub source_missing: bool,
+}
+
+/// What a Pad shows of its Chop, as text.
 #[derive(Clone, Default)]
 struct ChopView {
     /// The Chop's length, `250 ms` or `3.17 s`; `None` when the Pad has no Chop.
     length: Option<String>,
     waveform: Arc<[[f32; 2]]>,
+    source_missing: bool,
 }
 
 impl ChopView {
     /// What a Pad shows of `chop`, or of no Chop.
-    fn of(chop: Option<&StereoBuffer>) -> Self {
+    fn of(chop: Option<ChopLook>) -> Self {
         chop.map(|chop| Self {
-            length: Some(length(chop)),
-            waveform: waveform(chop),
+            length: Some(format_seconds(chop.seconds, 0, 2)),
+            waveform: chop.waveform,
+            source_missing: chop.source_missing,
         })
         .unwrap_or_default()
     }
@@ -80,12 +93,10 @@ pub(crate) struct PadArea {
 }
 
 impl PadArea {
-    /// The Pad area of `project`, whose Pads play `pads`, showing Bank A with Pad A1
-    /// selected.
-    pub(crate) fn new(pads: &Pads) -> Self {
-        let chops = PadId::all()
-            .map(|id| (id, ChopView::of(pads[engine_pad(id)].chop.as_ref())))
-            .collect();
+    /// The Pad area with every Pad empty, showing Bank A with Pad A1 selected; give the
+    /// Pads their Chops with [`PadArea::set_chop`].
+    pub(crate) fn new() -> Self {
+        let chops = PadId::all().map(|id| (id, ChopView::default())).collect();
         Self {
             chops,
             bank: Bank::A,
@@ -97,7 +108,7 @@ impl PadArea {
 
     /// Shows `chop` as the Chop of `pad`, after the Pad's Chop changed; `None` shows the
     /// Pad empty.
-    pub(crate) fn set_chop(&mut self, pad: PadId, chop: Option<&StereoBuffer>) {
+    pub(crate) fn set_chop(&mut self, pad: PadId, chop: Option<ChopLook>) {
         self.chops.insert(pad, ChopView::of(chop));
     }
 
@@ -174,10 +185,11 @@ impl PadArea {
                 continue;
             };
             let key = physical_key.unwrap_or(*key);
-            match key {
-                Key::ArrowLeft if *pressed && bank_keys => self.bank = step_bank(self.bank, -1),
-                Key::ArrowRight if *pressed && bank_keys => self.bank = step_bank(self.bank, 1),
-                _ => {}
+            if let Some(&(_, _, step)) = BANK_KEYS.iter().find(|(bank_key, ..)| *bank_key == key)
+                && *pressed
+                && bank_keys
+            {
+                self.bank = step_bank(self.bank, step);
             }
             if *pressed && (modifiers.command || modifiers.ctrl) {
                 continue;
@@ -221,8 +233,9 @@ impl PadArea {
             ui.spacing_mut().item_spacing.x = tokens.space.s2;
             ui.label(tokens.text.label.job("BANK", kit.colors.text_4));
             ui.label(tokens.text.value.job(bank_name(self.bank), kit.colors.text));
-            ui.add(KeyCap::new("←"));
-            ui.add(KeyCap::new("→"));
+            for (_, cap, _) in BANK_KEYS {
+                ui.add(KeyCap::new(cap));
+            }
         });
         ui.add_space(tokens.space.s2);
 
@@ -259,6 +272,7 @@ impl PadArea {
                     .as_deref()
                     .map(|length| summary(length, &project.pad(id).settings)),
                 waveform: Arc::clone(&chop.waveform),
+                source_missing: chop.source_missing,
                 selected: id == self.selected,
                 drop,
                 ..PadState::empty(&pad_name(id), key, position(index))
@@ -292,22 +306,17 @@ impl PadArea {
         {
             commands.push(PadCommand::Release(engine_pad(held)));
         }
-        if size == PadSize::Compact {
-            // The Chop View has no room for the key legend (`chop-view.png`).
-            return PadAreaInput { commands, moved };
-        }
-        ui.add_space(tokens.space.s3);
-
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = tokens.space.s2;
-            ui.add(KeyCap::new("1–V"));
-            ui.label(tokens.text.label.job("PLAY", kit.colors.text_4));
-            ui.add_space(tokens.space.s4);
-            ui.add(KeyCap::new("⇧ + key"));
-            ui.label(tokens.text.label.job("STOP PAD", kit.colors.text_4));
-        });
         PadAreaInput { commands, moved }
     }
+}
+
+/// The keys that switch Bank: each key, its cap and how many Banks it steps.
+pub(crate) const BANK_KEYS: [(Key, &str, isize); 2] =
+    [(Key::ArrowLeft, "←", -1), (Key::ArrowRight, "→", 1)];
+
+/// The cap that names all 16 Pad keys at once, from the first to the last: `1–V`.
+pub(crate) fn pad_keys_cap() -> String {
+    format!("{}–{}", PAD_KEYS[0].1, PAD_KEYS[PAD_KEYS.len() - 1].1)
 }
 
 /// Pad `index` (0 to 15) of `bank`.
@@ -343,12 +352,13 @@ pub(crate) fn pad_name(id: PadId) -> String {
     format!("{}{}", bank_name(id.bank()), id.number())
 }
 
-/// A Chop's length as Pads and the Chop Strip show it: `ms` under 1 s, then `s`.
-pub(crate) fn format_length(seconds: f64) -> String {
+/// A length of `seconds` as the views show one (`design/README.md`, Content): `ms` with
+/// `ms_decimals` under 1 s, then `s` with `s_decimals`.
+pub(crate) fn format_seconds(seconds: f64, ms_decimals: usize, s_decimals: usize) -> String {
     if seconds < 1.0 {
-        format!("{:.0} ms", seconds * 1000.0)
+        format!("{:.ms_decimals$} ms", seconds * 1000.0)
     } else {
-        format!("{seconds:.2} s")
+        format!("{seconds:.s_decimals$} s")
     }
 }
 
@@ -360,11 +370,6 @@ pub(crate) fn key_label(id: PadId) -> &'static str {
 /// The Pad position of `id`, which picks its colour.
 pub(crate) fn pad_position(id: PadId) -> PadPosition {
     position(usize::from(id.number() - 1))
-}
-
-/// The Chop's length as a Pad shows it: `ms` under 1 s, then `s`.
-fn length(chop: &StereoBuffer) -> String {
-    format_length(chop.frames().len() as f64 / f64::from(chop.sample_rate().hz()))
 }
 
 /// The Chop's `length` and the modes that differ from the defaults, as a Pad shows
@@ -390,19 +395,12 @@ fn summary(length: &str, settings: &PadSettings) -> String {
 }
 
 /// The lowest and highest sample of each of up to [`WAVEFORM_COLUMNS`] equal stretches
-/// of `chop`, both channels together.
-fn waveform(chop: &StereoBuffer) -> Arc<[[f32; 2]]> {
-    let frames = chop.frames();
-    let columns = WAVEFORM_COLUMNS.min(frames.len());
-    (0..columns)
-        .map(|column| {
-            let stretch =
-                &frames[column * frames.len() / columns..(column + 1) * frames.len() / columns];
-            stretch
-                .iter()
-                .fold([f32::MAX, f32::MIN], |[low, high], &[left, right]| {
-                    [low.min(left).min(right), high.max(left).max(right)]
-                })
-        })
-        .collect()
+/// of `chop`, both channels together, read from `peaks`, the peak pyramid of its Source
+/// `audio` (the UI reads no raw samples but at sample zoom).
+pub(crate) fn waveform(peaks: &PeakPyramid, audio: &SourceAudio, chop: Chop) -> Arc<[[f32; 2]]> {
+    let frames = chop.end.0.saturating_sub(chop.start.0);
+    let columns = WAVEFORM_COLUMNS.min(usize::try_from(frames).unwrap_or(WAVEFORM_COLUMNS));
+    let mut waveform = vec![[0.0; 2]; columns];
+    peaks.peaks(audio, chop.start.0 as f64, chop.end.0 as f64, &mut waveform);
+    waveform.into()
 }

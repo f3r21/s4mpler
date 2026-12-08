@@ -54,7 +54,7 @@ pub const OVERVIEW_MARKER_HEIGHT: f32 = 3.0;
 pub const ZOOM_HEIGHT: f32 = 250.0;
 /// The least height of the Zoom's ruler and well together, however little room a view
 /// leaves it.
-pub const ZOOM_MIN_HEIGHT: f32 = 120.0;
+pub const ZOOM_MIN_HEIGHT: f32 = 80.0;
 /// Width of a Chop edge's grab tab in the Zoom (`design/components/Zoom.md`).
 pub const ZOOM_TAB_WIDTH: f32 = 14.0;
 /// Height of a Chop edge's grab tab in the Zoom (`design/components/Zoom.md`).

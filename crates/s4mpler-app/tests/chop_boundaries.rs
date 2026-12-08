@@ -226,7 +226,7 @@ fn snap_is_on(harness: &Harness<'static, App>) -> bool {
 }
 
 #[test]
-fn with_snap_off_a_dragged_boundary_stays_where_it_is_dropped() {
+fn m1_ac_08_with_snap_off_a_dragged_boundary_stays_where_it_is_dropped() {
     let device = SimulatedDevice::new();
     let mut harness = chop_view(&device);
     assert!(snap_is_on(&harness), "Snap is on at first");
@@ -245,7 +245,7 @@ fn with_snap_off_a_dragged_boundary_stays_where_it_is_dropped() {
 }
 
 #[test]
-fn a_boundary_drag_is_one_undoable_command() {
+fn m1_ac_21_a_boundary_drag_is_one_undoable_command() {
     let device = SimulatedDevice::new();
     let mut harness = chop_view(&device);
     let before = chop(&harness);
@@ -263,7 +263,7 @@ fn a_boundary_drag_is_one_undoable_command() {
 }
 
 #[test]
-fn undoing_a_boundary_drag_plays_the_chop_as_it_was() {
+fn m1_ac_21_undoing_a_boundary_drag_plays_the_chop_as_it_was() {
     let device = SimulatedDevice::new();
     let mut harness = chop_view(&device);
     drag_tab(&mut harness, "Chop A1 start", FIRST_CROSSING);

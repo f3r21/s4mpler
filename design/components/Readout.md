@@ -8,4 +8,6 @@ A recessed box that shows one value with its unit in B612 Mono; double-click tur
 
 **Behaviour.** Double-click edits. Return confirms, Esc cancels, the value clamps to its range. Units may be typed or omitted (`3.5k`, `3500 Hz`); a time without a unit is in ms, a frequency without one in Hz. The text offered for editing keeps the unit where the shown unit changes with the value (`180 ms`, `3.5k`).
 
+**Width.** It fills the width it is given; `.fit()` makes it as wide as its text and suffix plus `space-2` on each side, for a toolbar (the transport time, the Zoom length).
+
 **egui.** `Readout::new(name, text)` and `Readout::editable(name, &mut value, unit, range)`; a `TextEdit` only while editing; AccessKit role `TextInput` (egui drops the name of a `Label`), named by the parameter, with the formatted value as its value and a SetValue action that takes typed text.

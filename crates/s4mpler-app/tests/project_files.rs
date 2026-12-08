@@ -10,7 +10,7 @@ use std::rc::Rc;
 
 use eframe::egui;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable as _;
+use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use s4mpler_app::{App, ProjectDialogs};
 use s4mpler_project::{
     Attack, Bank, Cents, Channels, ChokeGroup, Chop, ContentHash, Cutoff, Edit, Filter, FilterType,
@@ -230,7 +230,7 @@ fn m1_ac_23_a_project_opened_saved_as_and_reopened_is_equal() {
     }
     assert!(label_exists(
         &reopened,
-        "break.wav, 0:00.100 · 44.1 kHz · mono · 1 Chop"
+        "break.wav, 0:00 · 44.1 kHz · mono · 1 Chop"
     ));
     // 4 210 frames at 44.1 kHz, and 8 620: the Pads play the reopened Chops.
     assert!(label_exists(
@@ -302,7 +302,7 @@ fn m1_ac_23_command_n_starts_an_empty_project() {
     assert_eq!(harness.state().project(), &Project::new());
     assert!(!label_exists(
         &harness,
-        "break.wav, 0:00.100 · 44.1 kHz · mono · 1 Chop"
+        "break.wav, 0:00 · 44.1 kHz · mono · 1 Chop"
     ));
 }
 
@@ -445,7 +445,7 @@ fn m1_ac_24_opening_a_project_with_a_newer_recovery_copy_offers_to_restore_it() 
     );
     assert!(label_exists(
         &harness,
-        "snare.wav, 0:00.100 · 44.1 kHz · mono · 0 Chops"
+        "snare.wav, 0:00 · 44.1 kHz · mono · 0 Chops"
     ));
 
     // Saving makes project.json the newest state again: no more offer.
@@ -493,7 +493,7 @@ fn m1_ac_25_missing_and_changed_sources_are_marked_and_the_rest_stays_editable()
     assert_eq!(harness.state().project(), &saved, "the whole Project opens");
     assert!(label_exists(
         &harness,
-        "break.wav, 0:00.100 · 44.1 kHz · mono · 1 Chop"
+        "break.wav, 0:00 · 44.1 kHz · mono · 1 Chop"
     ));
     assert!(label_exists(&harness, "vox.wav, Missing from sources/"));
     assert!(label_exists(
@@ -508,6 +508,18 @@ fn m1_ac_25_missing_and_changed_sources_are_marked_and_the_rest_stays_editable()
         &harness,
         "pad.wav has changed since it was imported; its Chops can't play."
     ));
+    // The Pads of their Chops show the Source missing, not empty.
+    for pad in ["Pad A2, key 2, Chop ", "Pad A3, key 3, Chop "] {
+        let label = harness
+            .get_by_label_contains(pad)
+            .accesskit_node()
+            .label()
+            .unwrap_or_default();
+        assert!(
+            label.ends_with(", Source missing"),
+            "{pad}…: shows its Source missing, as {label:?}"
+        );
+    }
 
     press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
     press(&mut harness, egui::Modifiers::COMMAND, egui::Key::S);
@@ -520,6 +532,6 @@ fn m1_ac_25_missing_and_changed_sources_are_marked_and_the_rest_stays_editable()
     assert_eq!(reloaded.project(), harness.state().project());
     assert!(label_exists(
         &harness,
-        "snare.wav, 0:00.100 · 44.1 kHz · mono · 0 Chops"
+        "snare.wav, 0:00 · 44.1 kHz · mono · 0 Chops"
     ));
 }

@@ -54,8 +54,8 @@ struct Voice {
     gains: [f32; 2],
     /// Whether the Voice plays its Chop from the end.
     reverse: bool,
-    /// For a looping Voice, the frames over which the Chop's end crosses into its
-    /// start; `None` when the Voice plays the Chop once.
+    /// For a looping Voice, the output frames over which the end of each pass crosses
+    /// into the start of the next; `None` when the Voice plays the Chop once.
     loop_crossfade: Option<usize>,
     /// The Voice's own filter, if the Pad has one.
     filter: Option<StateVariableFilter>,
@@ -178,10 +178,12 @@ impl Voice {
         let Some(crossfade) = self.loop_crossfade.filter(|_| !chop.is_empty()) else {
             return (position < length).then(|| read(chop, self.reverse, position));
         };
-        // The first pass plays the whole Chop. Its last `crossfade` frames cross into
-        // the first `crossfade`, so every later pass starts `crossfade` frames in and
-        // lasts `period` frames.
-        let crossfade = crossfade.min(chop.len() / 2) as f64;
+        // Every pass plays the whole Chop, from its start to its end. The last 10 ms of
+        // output of a pass overlap the first 10 ms of the next: the two cross with equal
+        // power, so the next pass starts that much before this one ends, and passes
+        // start `period` Chop frames apart. In Chop frames the crossfade scales with
+        // the rate, so it lasts 10 ms of output at any tune.
+        let crossfade = (crossfade as f64 * self.rate).min(length / 2.0);
         let period = length - crossfade;
         let position = if position < crossfade {
             position

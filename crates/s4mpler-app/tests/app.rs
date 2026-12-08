@@ -15,7 +15,8 @@ use s4mpler_project::{
 };
 use support::{
     BUFFER_FRAMES, SimulatedDevice, start_app, start_app_on, start_app_rendered,
-    start_app_with_project, start_app_with_project_rendered, wav::read_golden,
+    start_app_with_project, start_app_with_project_rendered, start_app_with_test_sound,
+    start_app_with_test_sound_on, wav::read_golden,
 };
 
 /// Frames of each generated Chop: two buffers of the simulated device.
@@ -104,18 +105,33 @@ fn assert_silent(buffer: &[[f32; 2]], what: &str) {
 }
 
 #[test]
-fn m0_ac_04_window_shows_the_app_name_and_pad_a1_with_the_test_sound() {
+fn m0_ac_04_window_shows_the_app_name_and_pad_a1() {
     let device = SimulatedDevice::new();
     let harness = start_app(&device);
 
     harness.get_by_label("S4MPLER");
-    harness.get_by_label("Pad A1, key 1, Chop 250 ms");
+    harness.get_by_label("Pad A1, key 1");
+}
+
+/// No sound is loaded behind the Project's back: Pad A1 of a new Project holds no
+/// Chop, shows empty and plays nothing.
+#[test]
+fn m1_ac_11_pad_a1_of_a_new_project_is_empty_and_silent() {
+    let device = SimulatedDevice::new();
+    let mut harness = start_app(&device);
+    harness.get_by_label("Pad A1, key 1");
+
+    harness.key_press(Key::Num1);
+    harness.run();
+
+    assert_silent(&device.render_buffer(), "key 1 on the empty Pad A1");
+    assert_silent(&device.render_buffer(), "the buffer after");
 }
 
 #[test]
 fn m0_ac_07_key_1_starts_the_test_sound_in_the_next_buffer() {
     let device = SimulatedDevice::new();
-    let mut harness = start_app(&device);
+    let mut harness = start_app_with_test_sound(&device);
     let silence = device.render_buffer();
     assert!(
         silence.iter().flatten().all(|&sample| sample == 0.0),
@@ -161,7 +177,7 @@ fn m0_ac_07_scenario_key_1_plays_the_golden_test_sound() {
     let buffers = golden.len() / 2 / BUFFER_FRAMES;
 
     let device = SimulatedDevice::new();
-    let mut harness = start_app(&device);
+    let mut harness = start_app_with_test_sound(&device);
     harness.get_by_label("Pad A1, key 1, Chop 250 ms");
     for _ in 0..3 {
         let before = device.render_buffer();
@@ -198,7 +214,7 @@ fn m0_ac_07_scenario_key_1_plays_the_golden_test_sound() {
 #[test]
 fn m0_ac_05_key_1_plays_the_test_sound_on_a_44_1_khz_device_with_512_frame_buffers() {
     let device = SimulatedDevice::offering(44_100, 512..=4096);
-    let mut harness = start_app(&device);
+    let mut harness = start_app_with_test_sound(&device);
     let silence = device.render_buffer();
     assert_eq!(silence.len(), 512, "the app plays in the device's buffers");
     assert!(
@@ -211,21 +227,22 @@ fn m0_ac_05_key_1_plays_the_test_sound_on_a_44_1_khz_device_with_512_frame_buffe
     // 300 ms at 44.1 kHz: longer than the 250 ms test sound.
     let played: Vec<[f32; 2]> = (0..26).flat_map(|_| device.render_buffer()).collect();
 
-    let test_sound = test_sound();
-    let source = test_sound.frames();
-    assert_eq!(
-        played[0], source[0],
+    assert!(
+        played[..512].iter().flatten().any(|&sample| sample != 0.0),
         "the test sound starts in the first buffer after the key"
     );
-    // 100 ms in: frame 4410 at 44.1 kHz is frame 4800 of the 48 kHz test sound.
-    for channel in 0..2 {
-        let difference = (played[4410][channel] - source[4800][channel]).abs();
-        assert!(
-            difference <= 1e-6,
-            "100 ms in, channel {channel}: played {:?}, test sound {:?}",
-            played[4410],
-            source[4800]
-        );
+    // From 100 ms on the test sound is its decaying 440 Hz sine alone (spec #1: a
+    // decaying sine burst with a noise click): played at 44.1 kHz, it keeps its pitch
+    // and timing. Computed from the formula, not from the converted copy.
+    for (n, frame) in played.iter().enumerate().take(4_851).skip(4_410) {
+        let seconds = n as f64 / 44_100.0;
+        let sine = 0.5 * (-seconds / 0.05).exp() * (std::f64::consts::TAU * 440.0 * seconds).sin();
+        for (channel, &sample) in frame.iter().enumerate() {
+            assert!(
+                (f64::from(sample) - sine).abs() <= 1e-4,
+                "frame {n}, channel {channel}: played {frame:?}, the sine is {sine}"
+            );
+        }
     }
     let sounding = played
         .iter()
@@ -239,7 +256,7 @@ fn m0_ac_05_key_1_plays_the_test_sound_on_a_44_1_khz_device_with_512_frame_buffe
 #[test]
 fn m0_ac_05_key_1_plays_the_test_sound_on_a_mono_16_bit_integer_device() {
     let device = SimulatedDevice::offering_format(1, cpal::SampleFormat::I16);
-    let mut harness = start_app(&device);
+    let mut harness = start_app_with_test_sound(&device);
     let silence = device.render_samples::<i16>();
     assert_eq!(silence.len(), BUFFER_FRAMES, "one sample per frame");
     assert!(
@@ -273,7 +290,7 @@ fn m0_ac_05_key_1_plays_the_test_sound_on_a_mono_16_bit_integer_device() {
 #[test]
 fn m1_ac_30_shift_and_key_1_stops_the_test_sound() {
     let device = SimulatedDevice::new();
-    let mut harness = start_app(&device);
+    let mut harness = start_app_with_test_sound(&device);
     harness.key_press(eframe::egui::Key::Num1);
     harness.run();
     let playing = device.render_buffer();
@@ -295,6 +312,70 @@ fn m1_ac_30_shift_and_key_1_stops_the_test_sound() {
         after.iter().flatten().all(|&sample| sample == 0.0),
         "the test sound stays stopped"
     );
+}
+
+/// The spec's converted copy at the engine rate (rubato) feeds a Chop's playback: a
+/// 10 kHz sine Source at 44.1 kHz, chopped from 0.1 s, plays on the 48 kHz device as
+/// that sine sampled at 48 kHz. Linear interpolation would be off by up to 0.03 here.
+/// No acceptance criterion names the conversion; this checks the Implementation
+/// Decision of spec #22.
+#[test]
+fn a_chop_of_a_44_1_khz_source_plays_at_48_khz_as_the_band_limited_conversion() {
+    const SOURCE_RATE: u32 = 44_100;
+    const TONE_HZ: f64 = 10_000.0;
+    let tone = |seconds: f64| 0.5 * (std::f64::consts::TAU * TONE_HZ * seconds).sin();
+    let frames: Vec<[f32; 2]> = (0..SOURCE_RATE)
+        .map(|n| {
+            let sample = tone(f64::from(n) / f64::from(SOURCE_RATE)) as f32;
+            [sample, sample]
+        })
+        .collect();
+    let id = SourceId(0);
+    let mut project = OpenProject::new(Project::new());
+    project
+        .apply(Edit::AddSource(Source {
+            id,
+            file_name: "tone.wav".to_owned(),
+            content_hash: ContentHash("tone".to_owned()),
+            sample_rate: SOURCE_RATE,
+            channels: Channels::Stereo,
+            length: SourceFrames(u64::from(SOURCE_RATE)),
+        }))
+        .expect("the Source is new");
+    let a1 = pad(Bank::A, 1);
+    project
+        .apply(Edit::CreateChop {
+            chop: Chop {
+                source: id,
+                start: SourceFrames(4_410),
+                end: SourceFrames(26_460),
+            },
+            selected: a1,
+            bank: Bank::A,
+        })
+        .expect("A1 is empty");
+    let audio = StereoBuffer::new(SampleRate::from_hz(SOURCE_RATE), frames);
+    let device = SimulatedDevice::new();
+    let mut harness = start_app_with_project(
+        &device,
+        project.project().clone(),
+        SourceAudio::from([(id, audio)]),
+    );
+
+    harness.key_press(Key::Num1);
+    harness.run();
+    let played: Vec<[f32; 2]> = (0..10).flat_map(|_| device.render_buffer()).collect();
+
+    // The Chop starts at 0.1 s of the Source.
+    for (n, frame) in played.iter().enumerate() {
+        let expected = tone(0.1 + n as f64 / 48_000.0) as f32;
+        for sample in frame {
+            assert!(
+                (sample - expected).abs() <= 1e-3,
+                "frame {n}: played {sample}, the sine is {expected}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -595,7 +676,7 @@ fn m1_ac_29_command_comma_opens_settings_with_what_audio_plays_at() {
 #[test]
 fn m1_ac_29_changing_the_buffer_size_restarts_audio_with_it_and_keeps_the_pads() {
     let device = SimulatedDevice::named("Speakers", 48_000..=48_000, 64..=512);
-    let mut harness = start_app_on(device.host(), None);
+    let mut harness = start_app_with_test_sound_on(device.host(), None);
     assert_eq!(device.render_buffer().len(), 128, "the default buffer size");
 
     open_settings(&mut harness);
@@ -622,7 +703,7 @@ fn m1_ac_29_changing_the_buffer_size_restarts_audio_with_it_and_keeps_the_pads()
 fn m1_ac_29_changing_the_output_device_moves_audio_there_and_keeps_the_pads() {
     let speakers = SimulatedDevice::named("Speakers", 48_000..=48_000, 128..=128);
     let headphones = SimulatedDevice::named("Headphones", 44_100..=44_100, 128..=512);
-    let mut harness = start_app_on(
+    let mut harness = start_app_with_test_sound_on(
         SimulatedDevice::host_of(&[speakers.clone(), headphones.clone()]),
         None,
     );
@@ -653,7 +734,7 @@ fn m1_ac_29_changing_the_output_device_moves_audio_there_and_keeps_the_pads() {
 #[test]
 fn m1_ac_29_changing_the_sample_rate_reconverts_the_pads() {
     let device = SimulatedDevice::named("Speakers", 44_100..=48_000, 128..=128);
-    let mut harness = start_app_on(device.host(), None);
+    let mut harness = start_app_with_test_sound_on(device.host(), None);
 
     open_settings(&mut harness);
     choose(&mut harness, "44.1 kHz");
@@ -692,12 +773,51 @@ fn m1_ac_29_settings_offers_only_what_the_device_supports() {
     );
 }
 
+/// The status line names the output audio really plays at: on a device without the
+/// default 48 kHz and 128 frames, the rate and buffer size the device gave (#17).
+#[test]
+fn m1_ac_29_the_status_line_shows_the_output_audio_plays_at() {
+    let device = SimulatedDevice::named("Speakers", 44_100..=44_100, 512..=1024);
+    let harness = start_app_on(device.host(), None);
+
+    harness.get_by_label("Speakers · 44.1 kHz · 512");
+}
+
+/// The shortcut bar names the keys of the view it is in, as they work there.
+#[test]
+fn the_shortcut_bar_lists_the_keys_of_the_shown_view() {
+    let device = SimulatedDevice::new();
+    let mut harness = start_app(&device);
+    for key in ["1–V PLAY", "⇧ + key STOP PAD", "← → BANK", "Cmd+Z UNDO"] {
+        harness.get_by_label(key);
+    }
+    assert!(
+        harness.query_by_label("T TAP").is_none(),
+        "no Tap in the Play View"
+    );
+
+    harness.key_press(Key::Tab);
+    harness.run();
+
+    for key in [
+        "Space PLAY",
+        "T TAP",
+        "Return MAKE CHOP",
+        "1–V PADS",
+        "⇧ + key STOP PAD",
+        "← → BANK",
+        "Cmd+Z UNDO",
+    ] {
+        harness.get_by_label(key);
+    }
+}
+
 #[test]
 fn m1_ac_29_settings_are_stored_and_used_at_the_next_start() {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let path = folder.path().join("s4mpler").join("settings.json");
     let device = SimulatedDevice::named("Speakers", 44_100..=48_000, 64..=512);
-    let mut harness = start_app_on(device.host(), Some(path.clone()));
+    let mut harness = start_app_with_test_sound_on(device.host(), Some(path.clone()));
     open_settings(&mut harness);
     choose(&mut harness, "512");
     choose(&mut harness, "44.1 kHz");
@@ -705,7 +825,7 @@ fn m1_ac_29_settings_are_stored_and_used_at_the_next_start() {
     assert!(path.exists(), "the settings are stored");
 
     let device = SimulatedDevice::named("Speakers", 44_100..=48_000, 64..=512);
-    let mut harness = start_app_on(device.host(), Some(path));
+    let mut harness = start_app_with_test_sound_on(device.host(), Some(path));
 
     assert_eq!(device.streams_built(), 1, "audio opens once, as stored");
     assert_eq!(device.render_buffer().len(), 512, "the stored buffer size");
