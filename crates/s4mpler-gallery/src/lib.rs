@@ -12,8 +12,9 @@ use s4mpler_ui::{
     SourceItemState, Unit, WaveFrame, Waveform, ZOOM_HEIGHT, Zoom, ZoomState, active_kit, tokens,
 };
 
-/// The height of a KeyLegend story: one row of keys.
-const KEY_LEGEND_STORY_HEIGHT: f32 = 48.0;
+/// Room a KeyLegend story is drawn in: the Chop View's keys, the most a view lists, in
+/// one row, plus padding. A gallery canvas, not a design value.
+const KEY_LEGEND_STORY_SIZE: egui::Vec2 = egui::vec2(720.0, 48.0);
 
 /// Room a Pad or KeyCap story is drawn in: one compact Pad of the Chop View's 4 × 4 grid,
 /// plus padding. A gallery canvas, not a design value.
@@ -822,7 +823,7 @@ impl Story {
             StoryInput::ChopStrip(_) => egui::vec2(WAVE_STORY_WIDTH, CHOP_STRIP_HEIGHT + 32.0),
             StoryInput::Fader { .. } => FADER_STORY_SIZE,
             StoryInput::Readout { .. } | StoryInput::LedToggle { .. } => CONTROL_STORY_SIZE,
-            StoryInput::KeyLegend(_) => egui::vec2(WAVE_STORY_WIDTH, KEY_LEGEND_STORY_HEIGHT),
+            StoryInput::KeyLegend(_) => KEY_LEGEND_STORY_SIZE,
         }
     }
 

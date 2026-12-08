@@ -11,19 +11,37 @@ use s4mpler_ui::Kit;
 const INSTRUMENT: &str = include_str!("../../../design/kits/instrument/kit.json");
 const KIT_SWAP: &str = include_str!("kits/kit-swap/kit.json");
 
+/// The margin egui_kittest's `build_ui` leaves around the UI on every side.
+const HARNESS_MARGIN: f32 = 8.0;
+
+/// The size of the harness for `story`: its canvas, which the gallery gives it, and
+/// egui_kittest's margin around it.
+fn harness_size(story: &Story) -> egui::Vec2 {
+    story.size() + egui::Vec2::splat(2.0 * HARNESS_MARGIN)
+}
+
 /// `story` as the gallery shows it, with `kit` made active before the first frame.
 fn render_story(story: &Story, kit: Kit) -> Harness<'static> {
     let interaction = story.interaction();
     let story = story.clone();
     let mut harness = Harness::builder()
-        .with_size(story.size())
+        .with_size(harness_size(&story))
         .wgpu()
         .with_render_cursor(false)
         .with_context_setup(move |ctx| {
             s4mpler_ui::install(ctx);
             s4mpler_ui::set_kit(ctx, kit);
         })
-        .build_ui(move |ui| story.show(ui));
+        .build_ui(move |ui| {
+            // The Kit's ground under egui_kittest's margin too, as around the canvas
+            // in the gallery.
+            let screen = ui.ctx().content_rect();
+            let ground = s4mpler_ui::active_kit(ui.ctx()).colors.ground;
+            ui.painter()
+                .with_clip_rect(screen)
+                .rect_filled(screen, 0.0, ground);
+            story.show(ui);
+        });
     harness.run();
     if let Some((interaction, target)) = interaction {
         let node = harness.get_by_label(&target);
@@ -116,6 +134,81 @@ fn painted_colors(story: &Story) -> BTreeSet<[u8; 3]> {
         .filter(|vertex| vertex.color.a() == u8::MAX)
         .map(|vertex| [vertex.color.r(), vertex.color.g(), vertex.color.b()])
         .collect()
+}
+
+/// The Kit's ground covers every pixel of every story's picture, the margin
+/// egui_kittest leaves around it included: none is see-through (white in a viewer).
+#[test]
+fn every_story_is_opaque_to_its_edges() {
+    let mut see_through = Vec::new();
+    for story in stories() {
+        let mut harness = render_story(&story, Kit::instrument());
+        let image = harness.render().expect("the story renders");
+        let count = image.pixels().filter(|pixel| pixel.0[3] < u8::MAX).count();
+        if count > 0 {
+            see_through.push((story.name, count));
+        }
+    }
+    assert!(
+        see_through.is_empty(),
+        "stories with see-through pixels: {see_through:?}"
+    );
+}
+
+/// `story` laid out without a GPU, in the harness `render_story` uses.
+fn lay_out(story: &Story) -> Harness<'static> {
+    let s = story.clone();
+    let mut harness = Harness::builder()
+        .with_size(harness_size(story))
+        .with_context_setup(s4mpler_ui::install)
+        .build_ui(move |ui| s.show(ui));
+    harness.run();
+    harness
+}
+
+fn story_named(name: &str) -> Story {
+    stories()
+        .into_iter()
+        .find(|story| story.name == name)
+        .expect("the story exists")
+}
+
+/// The KeyLegend story shows every key of the Chop View's shortcut bar.
+#[test]
+fn the_key_legend_story_shows_every_key() {
+    let story = story_named("key_legend");
+    let harness = lay_out(&story);
+    let canvas =
+        egui::Rect::from_min_size(egui::pos2(HARNESS_MARGIN, HARNESS_MARGIN), story.size());
+    let StoryInput::KeyLegend(keys) = &story.input else {
+        panic!("key_legend is a KeyLegend story");
+    };
+    for (cap, action) in keys {
+        let label = format!("{cap} {action}");
+        let rect = harness.get_by_label(&label).rect();
+        assert!(
+            canvas.contains_rect(rect),
+            "{label} at {rect:?} lies inside the story's canvas {canvas:?}"
+        );
+    }
+}
+
+/// In the Sources list's width, the shown Source's name and details are not elided
+/// (`design/components/SourceItem.md`).
+#[test]
+fn the_shown_source_item_story_shows_its_details_whole() {
+    let mut harness = lay_out(&story_named("source_item_shown"));
+    harness.run();
+    let elided: Vec<String> = harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Text(text) if text.galley.elided => Some(text.galley.text().to_owned()),
+            _ => None,
+        })
+        .collect();
+    assert!(elided.is_empty(), "elided: {elided:?}");
 }
 
 /// A Pad's text ends in "…" rather than running past the Pad: every vertex of a Pad
