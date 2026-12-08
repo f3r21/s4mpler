@@ -761,6 +761,14 @@ fn the_whole_chop_view_with_all_16_pads_of_the_bank_fits_the_window() {
         );
     }
     let zoom = rect_of(&harness, "Zoom");
+    // The accessible Zoom is its well; the ruler sits on top of it.
+    let tokens = s4mpler_ui::tokens();
+    let ruler_height = tokens.text.value_sm.line_height + tokens.space.s1;
+    assert!(
+        zoom.height() + ruler_height >= s4mpler_ui::ZOOM_MIN_HEIGHT,
+        "the Zoom's ruler ({ruler_height}) and well ({zoom:?}) are at least {} tall",
+        s4mpler_ui::ZOOM_MIN_HEIGHT
+    );
     let top_of_pads = pads
         .iter()
         .map(|rect| rect.top())
