@@ -5,7 +5,7 @@
 mod support;
 
 use eframe::egui::accesskit::Role;
-use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, vec2};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use s4mpler_app::{App, SourceAudio};
@@ -575,4 +575,54 @@ fn m1_play_view_pad_settings_match_the_approved_snapshot() {
     harness.run();
 
     harness.snapshot("m1_play_view_pad_settings");
+}
+
+/// Every row of the Pad Settings panel, Sync included, and the panel's padding lie
+/// inside the window above the shortcut bar.
+#[test]
+fn the_whole_pad_settings_panel_fits_the_window_above_the_shortcut_bar() {
+    let (project, sources) = project_of(vec![sine(220.0, 24_000)]);
+    let device = SimulatedDevice::new();
+    let mut harness = start_app_with_project(&device, project, sources);
+    harness.get_by_label("Pad A1, key 1, Chop 500 ms").click();
+    harness.run();
+    let window = Rect::from_min_size(Pos2::ZERO, s4mpler_app::WINDOW_SIZE);
+    let space = s4mpler_ui::tokens().space;
+    // The bar's inner margin lies above its keys.
+    let bar_top = harness.get_by_label("Cmd+Z UNDO").rect().top() - space.s2;
+
+    let faders = [
+        "VOLUME",
+        "PAN",
+        "TUNE",
+        "FINE",
+        "ATTACK",
+        "RELEASE",
+        "CUTOFF",
+        "RESONANCE",
+    ]
+    .map(|name| (name, Role::Slider));
+    let options = [
+        ("HIGH-PASS", Role::RadioButton),
+        ("GATE", Role::RadioButton),
+        ("POLY", Role::RadioButton),
+        ("LOOP", Role::Button),
+        ("REVERSE", Role::Button),
+        ("8", Role::RadioButton),
+        ("SYNC TO BPM", Role::Button),
+    ];
+    for (name, role) in faders.into_iter().chain(options) {
+        let rect = harness.get_by_role_and_label(role, name).rect();
+        assert!(
+            window.contains_rect(rect),
+            "{name} at {rect:?} lies inside the window {window:?}"
+        );
+        // The panel's padding and border, then the space between panels, stay visible
+        // under its last row.
+        assert!(
+            rect.bottom() + 2.0 * space.s4 <= bar_top,
+            "{name} at {rect:?}, the panel's padding and the space under the panel end \
+             above the shortcut bar at {bar_top}"
+        );
+    }
 }

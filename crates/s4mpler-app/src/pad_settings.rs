@@ -260,12 +260,16 @@ fn header(
     });
 }
 
-/// A section's capitalised label with a divider under it.
+/// A section's capitalised label with a divider under it, `space-1` apart and from the
+/// section's first row, so the whole panel fits above the shortcut bar.
 fn section(ui: &mut egui::Ui, label: &str, kit: &Kit) {
     let tokens = tokens();
-    ui.add_space(tokens.space.s2);
+    let tight = tokens.space.s1 - ui.spacing().item_spacing.y;
+    ui.add_space(tokens.space.s1);
     ui.label(tokens.text.label.job(label, kit.colors.text_4));
+    ui.add_space(tight);
     divider(ui, kit);
+    ui.add_space(tight);
 }
 
 /// A 1 px `line` across the panel.
