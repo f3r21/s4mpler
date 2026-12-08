@@ -63,7 +63,7 @@ impl ChopView {
     /// What a Pad shows of `chop`, or of no Chop.
     fn of(chop: Option<ChopLook>) -> Self {
         chop.map(|chop| Self {
-            length: Some(format_length(chop.seconds)),
+            length: Some(format_seconds(chop.seconds, 0, 2)),
             waveform: chop.waveform,
             source_missing: chop.source_missing,
         })
@@ -352,12 +352,13 @@ pub(crate) fn pad_name(id: PadId) -> String {
     format!("{}{}", bank_name(id.bank()), id.number())
 }
 
-/// A Chop's length as Pads and the Chop Strip show it: `ms` under 1 s, then `s`.
-pub(crate) fn format_length(seconds: f64) -> String {
+/// A length of `seconds` as the views show one (`design/README.md`, Content): `ms` with
+/// `ms_decimals` under 1 s, then `s` with `s_decimals`.
+pub(crate) fn format_seconds(seconds: f64, ms_decimals: usize, s_decimals: usize) -> String {
     if seconds < 1.0 {
-        format!("{:.0} ms", seconds * 1000.0)
+        format!("{:.ms_decimals$} ms", seconds * 1000.0)
     } else {
-        format!("{seconds:.2} s")
+        format!("{seconds:.s_decimals$} s")
     }
 }
 

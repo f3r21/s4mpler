@@ -15,7 +15,14 @@ use crate::settings::{BufferSize, Settings};
 /// The rate the app prefers when the user hasn't chosen one.
 const PREFERRED_SAMPLE_RATE: SampleRate = SampleRate::from_hz(48_000);
 /// The sample rates the Settings window offers, when the device supports them.
-const OFFERED_SAMPLE_RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
+const OFFERED_SAMPLE_RATES: [SampleRate; 6] = [
+    SampleRate::from_hz(44_100),
+    SampleRate::from_hz(48_000),
+    SampleRate::from_hz(88_200),
+    SampleRate::from_hz(96_000),
+    SampleRate::from_hz(176_400),
+    SampleRate::from_hz(192_000),
+];
 /// The name shown for a device that doesn't report one.
 const UNNAMED_DEVICE: &str = "Unnamed device";
 /// The channel count the engine renders; devices with others get a converted copy.
@@ -135,8 +142,7 @@ impl OutputChoices {
         };
         let sample_rates = OFFERED_SAMPLE_RATES
             .into_iter()
-            .filter(|&rate| ranges.iter().any(|range| range.contains_rate(rate)))
-            .map(SampleRate::from_hz)
+            .filter(|rate| ranges.iter().any(|range| range.contains_rate(rate.hz())))
             .collect();
         let buffer_sizes = BufferSize::ALL
             .into_iter()
@@ -172,7 +178,7 @@ pub struct AudioOutput {
     /// frame 0 would have played: written with the report, for extrapolating it.
     source_origin: Arc<AtomicU64>,
     /// Sources the engine let go of, to drop here rather than on the audio thread.
-    released: rtrb::Consumer<Arc<StereoBuffer>>,
+    released_sources: rtrb::Consumer<Arc<StereoBuffer>>,
     chop_swaps: rtrb::Producer<ChopSwap>,
     /// Chops the engine let go of, to drop here rather than on the audio thread.
     released_chops: rtrb::Consumer<StereoBuffer>,
@@ -204,7 +210,7 @@ impl AudioOutput {
         let (source_commands, source_queue) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
         // Each Play command releases at most one Source, so this never fills while the
         // UI drains it.
-        let (released_in, released) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
+        let (released_sources_in, released_sources) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
         let source_report = Arc::new(AtomicU64::new(0));
         let source_origin = Arc::new(AtomicU64::new(0));
         let (chop_swaps, chop_swap_queue) = rtrb::RingBuffer::new(CHOP_QUEUE_CAPACITY);
@@ -218,7 +224,7 @@ impl AudioOutput {
             source_commands_applied: 0,
             source_report: Arc::clone(&source_report),
             source_origin: Arc::clone(&source_origin),
-            released: released_in,
+            released_sources: released_sources_in,
             channels: usize::from(config.channels),
             sample_rate: u128::from(config.sample_rate),
         };
@@ -254,7 +260,7 @@ impl AudioOutput {
             source_commands_sent: 0,
             source_report,
             source_origin,
-            released,
+            released_sources,
             chop_swaps,
             released_chops,
             errors,
@@ -350,7 +356,7 @@ impl AudioOutput {
 
     /// Drops the Sources and Chops the engine let go of.
     pub fn drop_released(&mut self) {
-        while self.released.pop().is_ok() {}
+        while self.released_sources.pop().is_ok() {}
         while self.released_chops.pop().is_ok() {}
     }
 
@@ -397,7 +403,7 @@ struct Renderer {
     source_commands_applied: u32,
     source_report: Arc<AtomicU64>,
     source_origin: Arc<AtomicU64>,
-    released: rtrb::Producer<Arc<StereoBuffer>>,
+    released_sources: rtrb::Producer<Arc<StereoBuffer>>,
     channels: usize,
     /// The device's rate, in Hz.
     sample_rate: u128,
@@ -416,12 +422,10 @@ impl Renderer {
     ) {
         // Before the Pad commands: a press sent after a swap plays the new Chop.
         while let Ok(ChopSwap { pad, chop }) = self.chop_swaps.pop() {
-            if let Some(old) = self.engine.set_chop(pad, chop)
-                && let Err(rtrb::PushError::Full(old)) = self.released_chops.push(old)
-            {
-                // Leaked rather than freed here (ADR-0005); the queue holds as many as
-                // the swap queue, and the UI drains it before each swap.
-                std::mem::forget(old);
+            if let Some(old) = self.engine.set_chop(pad, chop) {
+                // The queue holds as many as the swap queue, and the UI drains it
+                // before each swap.
+                release(&mut self.released_chops, old);
             }
         }
         while let Ok(command) = self.commands.pop() {
@@ -437,12 +441,9 @@ impl Renderer {
         while let Ok(command) = self.source_commands.pop() {
             match command {
                 SourceCommand::Play(source, from) => {
-                    if let Some(old) = self.engine.play_source(source, from)
-                        && let Err(rtrb::PushError::Full(old)) = self.released.push(old)
-                    {
-                        // Leaked rather than freed here (ADR-0005); the queue holds
-                        // more than the UI ever leaves in it.
-                        std::mem::forget(old);
+                    if let Some(old) = self.engine.play_source(source, from) {
+                        // The queue holds more than the UI ever leaves in it.
+                        release(&mut self.released_sources, old);
                     }
                 }
                 SourceCommand::Stop => self.engine.stop_source(),
@@ -485,6 +486,14 @@ impl Renderer {
             | if playing { REPORT_PLAYING } else { 0 }
             | (position as u64 & (REPORT_PLAYING - 1));
         self.source_report.store(report, Ordering::Release);
+    }
+}
+
+/// Hands `old` back to the UI thread through `queue`, to be freed there. When the queue
+/// is full it is leaked rather than freed on the audio thread (ADR-0005).
+fn release<T>(queue: &mut rtrb::Producer<T>, old: T) {
+    if let Err(rtrb::PushError::Full(old)) = queue.push(old) {
+        std::mem::forget(old);
     }
 }
 

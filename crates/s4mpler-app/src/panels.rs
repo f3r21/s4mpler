@@ -91,13 +91,7 @@ impl App {
                     self.tap();
                 }
                 // As wide as its text, so it sits at the right of the toolbar.
-                let shown = tokens
-                    .text
-                    .value
-                    .job(&format!("{time}{length}"), kit.colors.text);
-                let width = ui.fonts_mut(|fonts| fonts.layout_job(shown)).size().x;
-                let size = egui::vec2(width + 2.0 * tokens.space.s2, tokens.size.control_h);
-                ui.add_sized(size, Readout::new("Playhead", time).suffix(length));
+                ui.add(Readout::new("Playhead", time).suffix(length).fit());
                 let button = if playing {
                     Button::icon("Stop", Glyph::Stop)
                 } else {

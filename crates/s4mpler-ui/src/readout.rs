@@ -44,12 +44,14 @@ struct Editable<'a> {
 }
 
 /// One value with its unit in B612 Mono, in a recessed box
-/// (`design/components/Readout.md`). It fills the width it is given.
+/// (`design/components/Readout.md`). It fills the width it is given, or fits its text.
 pub struct Readout<'a> {
     name: &'a str,
     text: String,
     align: ReadoutAlign,
     muted: bool,
+    /// As wide as its text, rather than the width it is given.
+    fit: bool,
     /// Text after the value in `text-4`, not part of it.
     suffix: Option<String>,
     editable: Option<Editable<'a>>,
@@ -64,6 +66,7 @@ impl<'a> Readout<'a> {
             text: text.into(),
             align: ReadoutAlign::Left,
             muted: false,
+            fit: false,
             suffix: None,
             editable: None,
         }
@@ -95,6 +98,13 @@ impl<'a> Readout<'a> {
     #[must_use]
     pub fn muted(self, muted: bool) -> Self {
         Self { muted, ..self }
+    }
+
+    /// The Readout as wide as its text and suffix with `space-2` on each side, as in
+    /// a toolbar, rather than the width it is given.
+    #[must_use]
+    pub fn fit(self) -> Self {
+        Self { fit: true, ..self }
     }
 
     /// The Readout with `suffix` after its text in `text-4`, as the transport time shows
@@ -142,7 +152,14 @@ impl Widget for Readout<'_> {
     fn ui(self, ui: &mut Ui) -> Response {
         let kit = active_kit(ui.ctx());
         let tokens = tokens();
-        let size = vec2(ui.available_width(), tokens.size.control_h);
+        let width = if self.fit {
+            let shown = format!("{}{}", self.text, self.suffix.as_deref().unwrap_or(""));
+            let job = tokens.text.value.job(&shown, kit.colors.text);
+            ui.fonts_mut(|fonts| fonts.layout_job(job)).size().x + 2.0 * tokens.space.s2
+        } else {
+            ui.available_width()
+        };
+        let size = vec2(width, tokens.size.control_h);
         let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
         let id = response.id;
         let Self {
@@ -152,6 +169,7 @@ impl Widget for Readout<'_> {
             muted,
             suffix,
             editable,
+            ..
         } = self;
         let Some(Editable { value, unit, range }) = editable else {
             if ui.is_rect_visible(rect) {

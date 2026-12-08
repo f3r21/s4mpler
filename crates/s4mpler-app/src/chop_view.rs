@@ -13,7 +13,7 @@ use s4mpler_ui::{
 
 use crate::audio::PadCommand;
 use crate::import::format_time;
-use crate::pad_area::{PadArea, bank_name, format_length, pad_name, pad_of, position};
+use crate::pad_area::{PadArea, bank_name, format_seconds, pad_name, pad_of, position};
 
 /// The Source the Chop View shows, with its peaks once they are built.
 pub(crate) struct ShownSource<'a> {
@@ -132,16 +132,6 @@ fn source_frame(WaveFrame(frame): WaveFrame) -> SourceFrames {
     SourceFrames(frame)
 }
 
-/// Zoom length: how long the frames the Zoom shows last, as the readout beside −/+
-/// shows it, to a hundredth of a millisecond at sample zoom.
-fn format_zoom_length(seconds: f64) -> String {
-    if seconds < 0.01 {
-        format!("{:.2} ms", seconds * 1000.0)
-    } else {
-        format_length(seconds)
-    }
-}
-
 /// A section label in capitals on the left and `right` on the right, above a panel.
 fn heading(ui: &mut egui::Ui, label: egui::text::LayoutJob, right: egui::text::LayoutJob) {
     let tokens = tokens();
@@ -222,7 +212,11 @@ pub(crate) fn show(
             let entries: Vec<ChopStripEntry> = chops
                 .iter()
                 .map(|chop| ChopStripEntry {
-                    length: format_length((chop.end.0 - chop.start.0) as f64 / f64::from(rate)),
+                    length: format_seconds(
+                        (chop.end.0 - chop.start.0) as f64 / f64::from(rate),
+                        0,
+                        2,
+                    ),
                     playhead: state.playing.then_some(playhead),
                     chop: chop.clone(),
                 })
@@ -279,15 +273,10 @@ pub(crate) fn show(
                 ui.label(label);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let seconds = (zoom[1].0 - zoom[0].0) as f64 / f64::from(rate.max(1));
-                    let shown = format_zoom_length(seconds);
-                    let width = ui
-                        .fonts_mut(|fonts| {
-                            fonts.layout_job(tokens.text.value.job(&shown, kit.colors.text))
-                        })
-                        .size()
-                        .x;
-                    let size = egui::vec2(width + 2.0 * tokens.space.s2, tokens.size.control_h);
-                    ui.add_sized(size, Readout::new("Zoom length", shown));
+                    // To a hundredth of a millisecond at sample zoom.
+                    let ms_decimals = if seconds < 0.01 { 2 } else { 0 };
+                    let shown = format_seconds(seconds, ms_decimals, 2);
+                    ui.add(Readout::new("Zoom length", shown).fit());
                     let middle = (zoom[0].0 + zoom[1].0) as f64 / 2.0;
                     for (name, glyph, factor) in [
                         ("Zoom in", Glyph::Plus, 0.5),
@@ -389,7 +378,7 @@ fn selected_chop(
             ("END", format_time(chop.end.0, rate), chop.end.0),
             (
                 "LENGTH",
-                format_duration(length as f64 / f64::from(rate.max(1))),
+                format_seconds(length as f64 / f64::from(rate.max(1)), 0, 3),
                 length,
             ),
         ];
@@ -462,16 +451,6 @@ fn move_to_pad(ui: &egui::Ui, button: &egui::Response, pad: PadId) -> Option<Pad
         });
     ui.data_mut(|data| data.insert_temp(bank_id, bank));
     chosen
-}
-
-/// A Chop's length as the Selected Chop panel shows it, to the millisecond: `ms` under
-/// 1 s, then `s`.
-fn format_duration(seconds: f64) -> String {
-    if seconds < 1.0 {
-        format!("{:.0} ms", seconds * 1000.0)
-    } else {
-        format!("{seconds:.3} s")
-    }
 }
 
 /// `n` with its digits in groups of three, `611 226`.
