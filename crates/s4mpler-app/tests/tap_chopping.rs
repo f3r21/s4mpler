@@ -194,7 +194,7 @@ fn m1_ac_09_n_taps_and_a_stop_make_n_chops_on_consecutive_pads() {
 }
 
 #[test]
-fn chops_made_by_tapping_play_from_their_pads_right_away() {
+fn m1_ac_09_chops_made_by_tapping_play_from_their_pads_right_away() {
     let device = SimulatedDevice::new();
     let mut harness = chop_view(&device);
 
@@ -215,7 +215,7 @@ fn chops_made_by_tapping_play_from_their_pads_right_away() {
 }
 
 #[test]
-fn with_snap_off_taps_stay_where_they_were_pressed() {
+fn m1_ac_09_with_snap_off_taps_stay_where_they_were_pressed() {
     let device = SimulatedDevice::new();
     let mut harness = chop_view(&device);
     harness.get_by_role_and_label(Role::Button, "SNAP").click();
@@ -252,7 +252,7 @@ fn m1_ac_09_a_tap_cuts_at_the_playhead_when_t_is_pressed() {
 }
 
 #[test]
-fn each_chop_made_by_tapping_is_one_undoable_command() {
+fn m1_ac_21_each_chop_made_by_tapping_is_one_undoable_command() {
     let device = SimulatedDevice::new();
     let mut harness = chop_view(&device);
     tap_three_times(&mut harness, &device);
@@ -276,7 +276,7 @@ fn each_chop_made_by_tapping_is_one_undoable_command() {
 }
 
 #[test]
-fn t_makes_no_chop_while_the_source_is_stopped() {
+fn m1_ac_09_t_makes_no_chop_while_the_source_is_stopped() {
     let device = SimulatedDevice::new();
     let mut harness = chop_view(&device);
     let before = harness.state().project().clone();

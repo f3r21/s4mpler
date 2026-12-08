@@ -611,7 +611,7 @@ fn m1_ac_07_return_without_a_selected_range_makes_no_chop() {
 }
 
 #[test]
-fn undo_and_redo_take_back_and_restore_a_new_chop_and_its_sound() {
+fn m1_ac_21_undo_and_redo_take_back_and_restore_a_new_chop_and_its_sound() {
     let device = SimulatedDevice::new();
     let mut harness = chop_view(&device);
     let inner = overview_inner(&harness);
@@ -879,7 +879,7 @@ fn m1_ac_31_dragging_a_large_pad_onto_a_pad_with_a_chop_swaps_them_in_one_undoab
 }
 
 #[test]
-fn delete_chop_in_the_selected_chop_panel_deletes_the_chop_in_one_undoable_edit() {
+fn m1_ac_21_delete_chop_in_the_selected_chop_panel_deletes_the_chop_in_one_undoable_edit() {
     let device = SimulatedDevice::new();
     let mut harness = chop_view(&device);
     harness.get_by_label("Chop A5, 1.00 s").click();
