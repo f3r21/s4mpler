@@ -53,8 +53,8 @@ pub const OVERVIEW_MARKER_HEIGHT: f32 = 3.0;
 /// Height of the Zoom's well (`design/screens/m1/chop-view.png`).
 pub const ZOOM_HEIGHT: f32 = 250.0;
 /// The least height of the Zoom's ruler and well together, however little room a view
-/// leaves it.
-pub const ZOOM_MIN_HEIGHT: f32 = 80.0;
+/// leaves it: the Zoom is the Chop View's main editing surface.
+pub const ZOOM_MIN_HEIGHT: f32 = 160.0;
 /// Width of a Chop edge's grab tab in the Zoom (`design/components/Zoom.md`).
 pub const ZOOM_TAB_WIDTH: f32 = 14.0;
 /// Height of a Chop edge's grab tab in the Zoom (`design/components/Zoom.md`).
@@ -70,8 +70,9 @@ pub const ZOOM_RULER_SPACING: f32 = 80.0;
 /// How far either side of the middle of a narrow Zoom frame in the Overview a drag
 /// still takes the frame, so a frame a few points wide can be grabbed.
 pub const ZOOM_FRAME_GRAB: f32 = 4.0;
-/// Height of a Chop Strip entry (`design/screens/m1/chop-view.png`).
-pub const CHOP_STRIP_HEIGHT: f32 = 104.0;
+/// Height of a Chop Strip entry (`design/components/ChopStrip.md`): short, so the Zoom
+/// keeps [`ZOOM_MIN_HEIGHT`] in the Chop View.
+pub const CHOP_STRIP_HEIGHT: f32 = 56.0;
 /// Widest a Chop Strip entry gets (`design/components/ChopStrip.md`).
 pub const CHOP_STRIP_ENTRY_MAX_WIDTH: f32 = 200.0;
 

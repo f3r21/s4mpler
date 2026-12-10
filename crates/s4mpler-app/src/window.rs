@@ -102,9 +102,12 @@ impl eframe::App for App {
         let panel = egui::Frame::new()
             .fill(kit.colors.panel)
             .inner_margin(tokens.space.s4);
+        // As tall as `design/screens/m1/chop-view.png`'s toolbar: a control and `space-2`
+        // above and below it.
+        let toolbar = panel.inner_margin(egui::vec2(tokens.space.s4, tokens.space.s2));
         egui::Panel::top("toolbar")
             .resizable(false)
-            .frame(panel)
+            .frame(toolbar)
             .show(ui, |ui| self.toolbar(ui));
         let bar = egui::Frame::new()
             .fill(kit.colors.panel)

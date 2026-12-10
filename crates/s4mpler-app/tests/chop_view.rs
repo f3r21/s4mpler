@@ -764,18 +764,21 @@ fn the_whole_chop_view_with_all_16_pads_of_the_bank_fits_the_window() {
     // The accessible Zoom is its well; the ruler sits on top of it.
     let tokens = s4mpler_ui::tokens();
     let ruler_height = tokens.text.value_sm.line_height + tokens.space.s1;
+    // The Zoom is the main editing surface: at least 160 tall with its ruler, and at
+    // least the least height its widget keeps.
+    let least = s4mpler_ui::ZOOM_MIN_HEIGHT.max(160.0);
     assert!(
-        zoom.height() + ruler_height >= s4mpler_ui::ZOOM_MIN_HEIGHT,
-        "the Zoom's ruler ({ruler_height}) and well ({zoom:?}) are at least {} tall",
-        s4mpler_ui::ZOOM_MIN_HEIGHT
+        zoom.height() + ruler_height >= least,
+        "the Zoom's ruler ({ruler_height}) and well ({zoom:?}) are at least {least} tall"
     );
     let top_of_pads = pads
         .iter()
         .map(|rect| rect.top())
         .fold(rect_of(&harness, "BANK").top(), f32::min);
+    // The Bank row sits `space-3` under the top of the Pads' panel.
     assert!(
-        zoom.bottom() < top_of_pads,
-        "the Zoom ({zoom:?}) ends above the Pads ({top_of_pads})"
+        zoom.bottom() + tokens.space.s3 <= top_of_pads,
+        "the Zoom ({zoom:?}) ends above the Pads' panel ({top_of_pads})"
     );
 }
 
