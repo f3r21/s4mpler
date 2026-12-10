@@ -13,7 +13,8 @@ Commands:
   bless   Run all tests and rewrite every golden WAV file and image snapshot
           from the current output. Review and commit the result, saying why.
   bundle  Build the release app, write an ad-hoc signed s4mpler.app to
-          target/bundle/ and verify its signature.
+          target/bundle/ with the licence of every bundled font, and verify
+          its licences and signature.
   help    Print this help.
 ";
 
@@ -95,8 +96,23 @@ const MINIMUM_MACOS: &str = "14.6";
 const MICROPHONE_USAGE: &str =
     "s4mpler records audio from your microphone or audio interface into Sources.";
 
-/// Builds `s4mpler-app` in release mode, assembles `target/bundle/s4mpler.app`,
-/// signs it and checks the signature with `codesign --verify --deep --strict`.
+/// The fonts the app embeds (`s4mpler-ui`) and their licence files.
+const FONTS: &str = "design/fonts";
+/// The licence of each font in [`FONTS`], by the start of the font's file name: the
+/// licence file there and the name it ships under in `Contents/Resources/`. SIL OFL 1.1
+/// requires every copy of a font to carry its licence (ADR-0008).
+const FONT_LICENCES: &[(&str, &str, &str)] = &[
+    ("B612", "OFL.txt", "OFL-B612.txt"),
+    (
+        "NotoSansSymbols2",
+        "OFL-NotoSansSymbols2.txt",
+        "OFL-NotoSansSymbols2.txt",
+    ),
+];
+
+/// Builds `s4mpler-app` in release mode, assembles `target/bundle/s4mpler.app` with
+/// the licence of every bundled font, checks the licences are there, signs it and
+/// checks the signature with `codesign --verify --deep --strict`.
 fn bundle() -> ExitCode {
     let cargo = cargo();
     let target = std::env::var_os("CARGO_TARGET_DIR")
@@ -117,6 +133,17 @@ fn bundle() -> ExitCode {
     fs::copy(target.join("release/s4mpler-app"), macos.join(BUNDLE_NAME))
         .expect("copy the app executable into the bundle");
     fs::write(app.join("Contents/Info.plist"), info_plist(&version)).expect("write Info.plist");
+    let resources = app.join("Contents/Resources");
+    fs::create_dir_all(&resources).expect("create the bundle's Resources");
+    let fonts = workspace_root().join(FONTS);
+    for (_, licence, shipped) in FONT_LICENCES {
+        fs::copy(fonts.join(licence), resources.join(shipped))
+            .expect("copy a font licence into the bundle");
+    }
+    if let Err(problems) = check_font_licences(&fonts, &resources) {
+        eprintln!("xtask bundle: {problems}");
+        return ExitCode::FAILURE;
+    }
 
     let verify = ["--verify", "--deep", "--strict", "--verbose=2"];
     if !sign(&app) || !run("bundle", Command::new("codesign").args(verify).arg(&app)) {
@@ -124,6 +151,46 @@ fn bundle() -> ExitCode {
     }
     eprintln!("xtask bundle: wrote {}", app.display());
     ExitCode::SUCCESS
+}
+
+/// Checks that `resources` holds, unchanged, the licence of every font file in
+/// `fonts`, so no font ships without it.
+fn check_font_licences(fonts: &Path, resources: &Path) -> Result<(), String> {
+    let mut problems = Vec::new();
+    let entries = fs::read_dir(fonts).map_err(|err| format!("read {}: {err}", fonts.display()))?;
+    for entry in entries {
+        let path = entry.map_err(|err| err.to_string())?.path();
+        let is_font = path
+            .extension()
+            .is_some_and(|extension| extension == "ttf" || extension == "otf");
+        if !is_font {
+            continue;
+        }
+        let font = path
+            .file_name()
+            .expect("a directory entry has a name")
+            .to_string_lossy();
+        let Some((_, licence, shipped)) = FONT_LICENCES
+            .iter()
+            .find(|(prefix, _, _)| font.starts_with(prefix))
+        else {
+            problems.push(format!("{font} has no licence in FONT_LICENCES"));
+            continue;
+        };
+        let expected =
+            fs::read(fonts.join(licence)).map_err(|err| format!("read {licence}: {err}"))?;
+        if fs::read(resources.join(shipped)).ok() != Some(expected) {
+            problems.push(format!(
+                "Contents/Resources/{shipped}, the licence of {font}, is missing \
+                 or differs from {FONTS}/{licence}"
+            ));
+        }
+    }
+    if problems.is_empty() {
+        Ok(())
+    } else {
+        Err(problems.join("\n"))
+    }
 }
 
 /// Signs the bundle. Ad-hoc for now (ADR-0003); a Developer ID replaces only this function.
