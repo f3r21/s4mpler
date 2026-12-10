@@ -48,8 +48,7 @@ fn shortcuts(view: View) -> Vec<(String, &'static str)> {
     ));
     let bank: Vec<&str> = BANK_KEYS.iter().map(|&(_, cap, _)| cap).collect();
     keys.push((bank.join(" "), "BANK"));
-    // B612 Mono has no ⌘ glyph, so the cap spells the modifier out.
-    keys.push((UNDO.format(&ModifierNames::NAMES, true), "UNDO"));
+    keys.push((UNDO.format(&ModifierNames::SYMBOLS, true), "UNDO"));
     keys
 }
 

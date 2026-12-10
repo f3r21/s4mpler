@@ -550,7 +550,7 @@ pub fn stories() -> Vec<Story> {
                         ("1–V", "PADS"),
                         ("⇧ + key", "STOP PAD"),
                         ("← →", "BANK"),
-                        ("Cmd+Z", "UNDO"),
+                        ("⌘Z", "UNDO"),
                     ]
                     .map(|(cap, action)| (cap.to_owned(), action.to_owned()))
                     .to_vec(),

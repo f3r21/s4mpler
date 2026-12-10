@@ -788,7 +788,7 @@ fn m1_ac_29_the_status_line_shows_the_output_audio_plays_at() {
 fn the_shortcut_bar_lists_the_keys_of_the_shown_view() {
     let device = SimulatedDevice::new();
     let mut harness = start_app(&device);
-    for key in ["1–V PLAY", "⇧ + key STOP PAD", "← → BANK", "Cmd+Z UNDO"] {
+    for key in ["1–V PLAY", "⇧ + key STOP PAD", "← → BANK", "⌘Z UNDO"] {
         harness.get_by_label(key);
     }
     assert!(
@@ -806,7 +806,7 @@ fn the_shortcut_bar_lists_the_keys_of_the_shown_view() {
         "1–V PADS",
         "⇧ + key STOP PAD",
         "← → BANK",
-        "Cmd+Z UNDO",
+        "⌘Z UNDO",
     ] {
         harness.get_by_label(key);
     }
