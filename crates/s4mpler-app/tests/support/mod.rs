@@ -120,9 +120,29 @@ pub fn start_app_in(
     project_folder: &Path,
     picked: Vec<PathBuf>,
 ) -> Harness<'static, App> {
+    start_app_in_with(Harness::builder(), device, project_folder, picked)
+}
+
+/// [`start_app_in`] drawing a box for a character no bundled font has, as the shipped
+/// app does (egui's default), where egui_kittest panics by default.
+pub fn start_app_in_drawing_missing_glyphs(
+    device: &SimulatedDevice,
+    project_folder: &Path,
+    picked: Vec<PathBuf>,
+) -> Harness<'static, App> {
+    let builder = Harness::builder().allow_missing_glyphs();
+    start_app_in_with(builder, device, project_folder, picked)
+}
+
+fn start_app_in_with(
+    builder: HarnessBuilder<App>,
+    device: &SimulatedDevice,
+    project_folder: &Path,
+    picked: Vec<PathBuf>,
+) -> Harness<'static, App> {
     let host = device.host();
     let project_folder = project_folder.to_owned();
-    start_app_with(Harness::builder(), move |cc| {
+    start_app_with(builder, move |cc| {
         App::new(
             cc,
             host,

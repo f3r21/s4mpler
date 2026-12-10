@@ -8,7 +8,7 @@ use std::sync::Arc;
 use eframe::egui;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use s4mpler_project::{Channels, SourceFrames};
-use support::{SimulatedDevice, start_app_in};
+use support::{SimulatedDevice, start_app_in, start_app_in_drawing_missing_glyphs};
 
 /// A file dropped on the window, as eframe hands it to egui.
 #[derive(Debug)]
@@ -324,6 +324,41 @@ fn m1_ac_01_a_file_imported_twice_is_copied_under_a_new_name() {
     harness.get_by_label("kick.wav, 0:00 · 48 kHz · mono · 0 Chops");
     harness.get_by_label("kick 2.wav, 0:00 · 48 kHz · mono · 0 Chops");
     assert_eq!(copied_sources(project.path()), ["kick 2.wav", "kick.wav"]);
+}
+
+/// A file name in characters no bundled font has (Japanese, an emoji) is shown in the
+/// Sources list and the Selected Chop panel, with a box for each such character, without
+/// crashing the app.
+#[test]
+fn m1_ac_01_a_source_named_in_characters_no_bundled_font_has_is_shown() {
+    let files = tempfile::tempdir().expect("a temporary folder");
+    let project = tempfile::tempdir().expect("a temporary folder");
+    let name = "ドラム 🥁 ⌘.wav";
+    let wav = write_wav(files.path(), name, 48_000, 1, 48_000);
+    let device = SimulatedDevice::new();
+    let mut harness = start_app_in_drawing_missing_glyphs(&device, project.path(), Vec::new());
+
+    drop_files(&mut harness, std::slice::from_ref(&wav));
+    harness.get_by_label(&format!("{name}, 0:01 · 48 kHz · mono · 0 Chops"));
+    // A range of the Source, made into a Chop on the selected Pad A1.
+    let overview = harness.get_by_label("Overview").rect().shrink(8.0);
+    let y = overview.center().y;
+    harness.hover_at(egui::pos2(overview.left(), y));
+    harness.step();
+    harness.drag_at(egui::pos2(overview.left(), y));
+    harness.step();
+    harness.hover_at(egui::pos2(overview.center().x, y));
+    harness.step();
+    harness.drop_at(egui::pos2(overview.center().x, y));
+    harness.run();
+    harness.key_press(egui::Key::Enter);
+    harness.run();
+
+    harness.get_by_label(&format!("{name}, 0:01 · 48 kHz · mono · 1 Chop"));
+    assert!(
+        harness.get_all_by_label(name).next().is_some(),
+        "the Selected Chop panel names the Source"
+    );
 }
 
 #[test]
