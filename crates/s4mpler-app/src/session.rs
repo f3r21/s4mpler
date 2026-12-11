@@ -201,7 +201,7 @@ impl App {
                     let loaded =
                         LoadedSource::new(imported.audio, imported.playback, &self.egui_ctx);
                     self.loaded.insert(id, loaded);
-                    self.show_source(id);
+                    self.show_source(Some(id));
                 }
                 Err(message) => {
                     tracing::warn!("{message}");

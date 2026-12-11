@@ -44,7 +44,8 @@ impl App {
         self.play_project_settings();
     }
 
-    /// Undoes the last edit, or redoes the last edit undone, and plays the result.
+    /// Undoes the last edit, or redoes the last edit undone, and plays the result. When
+    /// it removes the shown Source, the first Source left is shown instead, or none.
     pub(crate) fn undo_or_redo(&mut self, redo: bool) {
         self.draft = None;
         let changed = if redo {
@@ -55,6 +56,14 @@ impl App {
         if changed {
             self.play_project_settings();
             self.play_project_chops();
+            let project = self.project.project();
+            if self
+                .shown_source
+                .is_some_and(|id| project.source(id).is_none())
+            {
+                let first = project.sources().first().map(|source| source.id);
+                self.show_source(first);
+            }
         }
     }
 

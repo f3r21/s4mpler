@@ -156,7 +156,7 @@ impl App {
             ui.label(tokens.text.body.job(message, kit.colors.danger));
         }
         if let Some(id) = clicked {
-            self.show_source(id);
+            self.show_source(Some(id));
         }
     }
 }
