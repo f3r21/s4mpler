@@ -5,9 +5,9 @@ mod support;
 use std::time::Duration;
 
 use s4mpler_engine::{
-    Bank, ChokeGroup, Engine, Filter, FilterType, FrameCount, OutputFrame, PadEvent, PadId,
-    PadSettings, Pads, RenderSettings, SampleRate, StereoBuffer, TriggerMode, VoiceMode,
-    render_offline, test_sound,
+    Bank, ChokeGroup, Filter, FilterType, FrameCount, OutputFrame, PadEvent, PadId, PadSettings,
+    Pads, RenderSettings, SampleRate, StereoBuffer, TriggerMode, VoiceMode, render_offline,
+    test_sound,
 };
 use support::{assert_matches_golden, in_child_process, run_in_child_process};
 
@@ -401,78 +401,104 @@ fn m1_ac_19_a_65th_voice_stops_the_oldest_voice_in_release_first() {
     );
 }
 
-/// Renders `frames` more frames from `engine`, as an audio device would ask for them.
-fn process(engine: &mut Engine, frames: usize) -> StereoBuffer {
-    let mut out = vec![[0.0; 2]; frames];
-    for buffer in out.chunks_mut(128) {
-        engine.process(buffer);
+fn set_chop(pad: PadId, chop: StereoBuffer, at: u64) -> PadEvent {
+    PadEvent::SetChop {
+        pad,
+        chop: Some(chop),
+        at: OutputFrame(at),
     }
-    StereoBuffer::new(SAMPLE_RATE, out)
 }
 
-/// `render_offline` takes no Chop changes, so this drives the engine it runs directly.
 #[test]
 fn issue_48_a_chop_replaced_under_sounding_voices_fades_them_within_2_ms() {
     let replaced = pad(Bank::A, 1);
     let mut pads = Pads::new();
     pads[replaced].chop = Some(constant(0.25, 48_000));
     pads[replaced].settings.voice_mode = VoiceMode::Poly;
-    let mut engine = Engine::new(SAMPLE_RATE, pads).expect("rates match");
-    engine.press_pad(replaced);
-    engine.press_pad(replaced);
-    let before = process(&mut engine, 100);
-    assert_level(&before, 0..100, 0.5, "two Voices of the old Chop");
+    let events = [
+        press(replaced, 0),
+        press(replaced, 0),
+        set_chop(replaced, constant(0.125, 48_000), 100),
+        press(replaced, 300),
+    ];
 
-    let kept = engine.set_chop(replaced, Some(constant(0.125, 48_000)));
-    assert!(
-        kept.is_none(),
-        "the old Chop still sounds, so the engine keeps it"
-    );
-    let fading = process(&mut engine, 50);
-    assert!(
-        engine.released_chop().is_none(),
-        "the old Chop is still fading, so the engine keeps it"
-    );
-    let faded = process(&mut engine, 250);
+    let output = render_offline(settings(400), &pads, &events).expect("rates match");
 
-    let output: Vec<[f32; 2]> = [before, fading, faded]
-        .iter()
-        .flat_map(|buffer| buffer.frames().to_vec())
-        .collect();
-    let output = StereoBuffer::new(SAMPLE_RATE, output);
+    assert_level(&output, 0..100, 0.5, "two Voices of the old Chop");
     // The two Voices fall together from 0.5 to silence over 96 frames.
     assert_max_step(
         &output,
-        100..400,
+        100..300,
         0.5 / FADE_FRAMES as f32,
         "the old Chop fading out",
     );
-    assert_level(&output, 100 + FADE_FRAMES..400, 0.0, "after the fade");
-    let released = engine
-        .released_chop()
-        .expect("the old Chop comes back once its Voices have faded");
-    assert_eq!(released.frames()[0], [0.25, 0.25], "it is the old Chop");
-    assert!(
-        engine.released_chop().is_none(),
-        "only one Chop was replaced"
-    );
-
-    engine.press_pad(replaced);
-    let after = process(&mut engine, 100);
-    assert_level(&after, 0..100, 0.125, "a new press plays the new Chop");
+    assert_level(&output, 100 + FADE_FRAMES..300, 0.0, "after the fade");
+    assert_level(&output, 300..400, 0.125, "a new press plays the new Chop");
 }
 
 #[test]
-fn issue_48_a_chop_replaced_under_no_voice_comes_back_at_once() {
-    let replaced = pad(Bank::A, 1);
-    let mut pads = Pads::new();
-    pads[replaced].chop = Some(constant(0.25, 48_000));
-    let mut engine = Engine::new(SAMPLE_RATE, pads).expect("rates match");
+fn issue_48_a_stolen_voice_keeps_fading_with_its_chop_when_that_chop_is_replaced() {
+    let pads = pads_at_distinct_levels();
+    let d16 = pad(Bank::D, 16);
+    let mut events = press_all_pads_from_d16();
+    // A1 steals D16's Voice (64) at frame 100; D16's Chop is replaced halfway
+    // through its fade, then D16 is pressed again once it has faded.
+    events.extend([
+        press(pad(Bank::A, 1), 100),
+        set_chop(d16, constant(0.5, 48_000), 150),
+        press(d16, 300),
+    ]);
 
-    let old = engine.set_chop(replaced, None);
+    let output = render_offline(settings(400 + FADE_FRAMES), &pads, &events).expect("rates match");
 
-    assert_eq!(old.expect("nothing plays it").frames()[0], [0.25, 0.25]);
-    assert!(engine.released_chop().is_none(), "it came back already");
+    // The fade goes on through frame 150 with the old Chop, as it began.
+    assert_max_step(
+        &output,
+        100..300,
+        (64.0 / FADE_FRAMES as f32 + 1.0) / 4096.0,
+        "D16's stolen Voice fading out",
+    );
+    assert_level(
+        &output,
+        100 + FADE_FRAMES..300,
+        2017.0 / 4096.0,
+        "after the fade",
+    );
+    // The new press of D16 plays the new Chop and steals D15's Voice (63).
+    assert_level(
+        &output,
+        300 + FADE_FRAMES..400 + FADE_FRAMES,
+        (2017.0 - 63.0) / 4096.0 + 0.5,
+        "D16 playing its new Chop",
+    );
+}
+
+#[test]
+fn issue_48_stealing_a_voice_that_plays_a_replaced_chop_lets_it_finish_its_fade() {
+    let pads = pads_at_distinct_levels();
+    let d16 = pad(Bank::D, 16);
+    let mut events = press_all_pads_from_d16();
+    // D16's Chop is replaced at frame 100, so its Voice (64) fades out with the old
+    // one; at frame 120 A1 needs a 65th Voice and steals it, the only one fading.
+    events.extend([
+        set_chop(d16, constant(0.5, 48_000), 100),
+        press(pad(Bank::A, 1), 120),
+    ]);
+
+    let output = render_offline(settings(400), &pads, &events).expect("rates match");
+
+    assert_max_step(
+        &output,
+        100..400,
+        (64.0 / FADE_FRAMES as f32 + 1.0) / 4096.0,
+        "D16's Voice fading out with its old Chop",
+    );
+    assert_level(
+        &output,
+        100 + FADE_FRAMES..400,
+        2017.0 / 4096.0,
+        "after the fade",
+    );
 }
 
 /// A Chop of `length` frames of a sine at `frequency` Hz and amplitude 0.5, the same
