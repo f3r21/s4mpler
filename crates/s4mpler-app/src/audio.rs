@@ -383,10 +383,9 @@ where
         move |data: &mut [T], info: &cpal::OutputCallbackInfo| renderer.render(data, info),
         // cpal's CoreAudio host can call this on the audio thread (a processor
         // overload, a failed timestamp), so it only queues the error for
-        // `AudioOutput::log_errors` (ADR-0005).
-        move |err| {
-            let _ = errors.push(err);
-        },
+        // `AudioOutput::log_errors`, and leaks it when the queue is full: an error
+        // with an owned message must not be freed there (ADR-0005).
+        move |err| release(&mut errors, err),
         None,
     )
 }
