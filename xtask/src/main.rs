@@ -48,7 +48,8 @@ const CI_STEPS: &[&[&str]] = &[
         "warnings",
     ],
     &["test", "--workspace", "--locked"],
-    // The benchmarks are the ignored tests; they need optimised code.
+    // The benchmarks are the ignored tests; they need optimised code. `--show-output`
+    // puts the times they print in the log when they pass, too.
     &[
         "test",
         "--workspace",
@@ -57,6 +58,7 @@ const CI_STEPS: &[&[&str]] = &[
         "benchmark",
         "--",
         "--ignored",
+        "--show-output",
     ],
     &["deny", "--locked", "check"],
 ];
