@@ -5,10 +5,15 @@ use std::sync::Arc;
 
 use eframe::egui;
 use s4mpler_engine::{FrameCount, SampleRate};
-use s4mpler_project::{SourceFrames, SourceId};
+use s4mpler_project::{Project, SourceFrames, SourceId};
 
 use crate::audio::SourcePlayback;
 use crate::{App, PLAYHEAD_REFRESH, Transport};
+
+/// The Source the Chop View shows when no other is chosen: the first of `project`.
+pub(crate) fn first_source(project: &Project) -> Option<SourceId> {
+    project.sources().first().map(|source| source.id)
+}
 
 impl App {
     /// Rebuilds the engine-rate copy of every Source not at `rate`, after the device

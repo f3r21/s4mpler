@@ -11,6 +11,7 @@ use crate::audio::AudioOutput;
 use crate::engine_mapping::{chops_of, engine_pads_at, settings_of};
 use crate::pad_area::PadArea;
 use crate::project_files::{self, untitled_project_folder};
+use crate::transport::first_source;
 use crate::{
     App, LoadedSource, RECOVERY_INTERVAL, SOURCES_MEMORY_WARNING, Transport, View, import,
 };
@@ -61,7 +62,7 @@ impl App {
                 ));
             }
         }
-        self.shown_source = project.sources().first().map(|source| source.id);
+        self.shown_source = first_source(&project);
         // The new audio output plays no Source.
         self.transport = Transport::Stopped;
         self.playhead = SourceFrames(0);

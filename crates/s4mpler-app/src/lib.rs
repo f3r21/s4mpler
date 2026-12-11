@@ -253,12 +253,7 @@ impl App {
             project_folder,
             pick_sources,
         )?;
-        app.shown_source = app
-            .project
-            .project()
-            .sources()
-            .first()
-            .map(|source| source.id);
+        app.shown_source = transport::first_source(app.project.project());
         Ok(app)
     }
 

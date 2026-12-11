@@ -598,3 +598,30 @@ fn m1_ac_21_undoing_and_redoing_the_import_of_another_source_leave_the_playhead_
     assert_eq!(playhead(&harness), middle, "the redo leaves the playhead");
     assert!(is_silent(&device.render_buffer()), "nothing plays");
 }
+
+#[test]
+fn m1_ac_21_redoing_the_import_of_the_only_source_shows_it_again() {
+    let files = tempfile::tempdir().expect("a temporary folder");
+    let project = tempfile::tempdir().expect("a temporary folder");
+    let looped = write_wav(files.path(), "loop.wav", 48_000, 2, 48_000 * 4);
+    let device = SimulatedDevice::new();
+    let mut harness = start_app_in(&device, project.path(), Vec::new());
+    drop_files(&mut harness, &[looped]);
+    undo(&mut harness);
+
+    harness.key_press_modifiers(
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Key::Z,
+    );
+    harness.run();
+
+    assert!(
+        is_shown(&harness.get_by_label("loop.wav, 0:04 · 48 kHz · stereo · 0 Chops")),
+        "loop.wav is shown again"
+    );
+    assert_eq!(
+        harness.get_by_label("Playhead").accesskit_node().value(),
+        Some("0:00.000".to_owned()),
+        "the playhead is at the start of loop.wav"
+    );
+}
