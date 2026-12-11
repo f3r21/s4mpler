@@ -555,6 +555,37 @@ fn issue_48_stealing_a_voice_that_plays_a_replaced_chop_lets_it_finish_its_fade(
     assert_old_chop_comes_back_at(&pads, &events, 100 + FADE_FRAMES, 400);
 }
 
+#[test]
+fn issue_48_a_replaced_chop_comes_back_only_after_its_last_voice_has_faded() {
+    let pads = pads_at_distinct_levels();
+    let d16 = pad(Bank::D, 16);
+    let mut events = press_all_pads_from_d16();
+    // Pressing D16 again at frame 64 needs a 65th Voice: it steals D16's first Voice,
+    // which fades out with the old Chop over frames 64 to 160. D16's Chop is replaced
+    // 1 ms later, at frame 112, so its second Voice fades out over frames 112 to 208.
+    events.extend([press(d16, 64), set_chop(d16, constant(0.5, 48_000), 112)]);
+
+    let output = render_offline(settings(400), &pads, &events)
+        .expect("rates match")
+        .audio;
+
+    // From frame 65, past the second Voice's start, both of D16's Voices (64) fall by
+    // at most 1/96 of their level per frame.
+    assert_max_step(
+        &output,
+        65..400,
+        2.0 * 64.0 / FADE_FRAMES as f32 / 4096.0,
+        "D16's two Voices fading out",
+    );
+    assert_level(
+        &output,
+        112 + FADE_FRAMES..400,
+        (2080.0 - 64.0) / 4096.0,
+        "after both fades",
+    );
+    assert_old_chop_comes_back_at(&pads, &events, 112 + FADE_FRAMES, 400);
+}
+
 /// A Chop of `length` frames of a sine at `frequency` Hz and amplitude 0.5, the same
 /// on both channels.
 fn sine(frequency: f64, length: usize) -> StereoBuffer {
