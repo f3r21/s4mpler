@@ -303,9 +303,9 @@ impl AudioOutput {
     }
 
     /// Gives `pad` the Chop `chop`, at the engine rate, or takes its Chop away with
-    /// `None`, from the next buffer the engine renders; the Pad's sounding Voices end.
-    /// The Chop it replaces comes back to be dropped here, off the audio thread
-    /// (ADR-0005).
+    /// `None`, from the next buffer the engine renders; the Pad's sounding Voices fade
+    /// out over 2 ms. The Chop it replaces comes back, once nothing plays it, to be
+    /// dropped here, off the audio thread (ADR-0005).
     pub fn set_chop(&mut self, pad: PadId, chop: Option<StereoBuffer>) {
         self.drop_released();
         if self.chop_swaps.push(ChopSwap { pad, chop }).is_err() {
@@ -459,6 +459,11 @@ impl Renderer {
         for out in data.chunks_mut(RENDER_STEP_FRAMES * self.channels) {
             let stereo = &mut stereo[..out.len() / self.channels];
             self.engine.process(stereo);
+            while let Some(old) = self.engine.released_chop() {
+                // At most one Chop per swap comes back, and the UI drains the queue
+                // before each swap.
+                release(&mut self.released_chops, old);
+            }
             for (frame, &[left, right]) in out.chunks_exact_mut(self.channels).zip(&*stereo) {
                 match frame {
                     [mono] => *mono = to_sample((left + right) * 0.5),
