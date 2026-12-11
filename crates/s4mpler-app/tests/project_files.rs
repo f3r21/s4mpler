@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use eframe::egui;
+use eframe::egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use s4mpler_app::{App, ProjectDialogs, SaveChanges};
@@ -938,4 +939,45 @@ fn unsaved_changes_a_restored_recovery_copy_asks_before_new() {
 
     assert_eq!(script.borrow().save_changes_asked, ["Beat"]);
     assert_eq!(harness.state().project(), &edited);
+}
+
+#[test]
+fn unsaved_changes_a_fader_drag_in_progress_counts_as_unsaved() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(
+        &device,
+        &temp.path().join("Untitled.s4mpler"),
+        Vec::new(),
+        &script,
+    );
+    script
+        .borrow_mut()
+        .save_changes
+        .push_back(SaveChanges::Cancel);
+    let start = harness
+        .get_by_role_and_label(Role::Slider, "VOLUME")
+        .rect()
+        .center();
+    harness.event(egui::Event::PointerMoved(start));
+    harness.run();
+    harness.event(egui::Event::PointerButton {
+        pos: start,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run();
+    harness.event(egui::Event::PointerMoved(start - egui::vec2(80.0, 0.0)));
+    harness.run();
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::N);
+
+    assert_eq!(script.borrow().save_changes_asked, ["Untitled"]);
+    let a1 = PadId::new(Bank::A, 1).expect("a Pad");
+    assert!(
+        harness.state().project().pad(a1).settings.volume.decibels() < -3.0,
+        "the dragged volume is kept"
+    );
 }

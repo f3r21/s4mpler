@@ -85,7 +85,7 @@ impl App {
     /// File > New: an empty, untitled Project, once the user agrees to discard unsaved
     /// changes.
     pub(crate) fn new_project(&mut self) {
-        if self.may_discard_changes() {
+        if self.resolve_unsaved_changes() {
             self.replace_project(Project::new(), untitled_project_folder(), false);
         }
     }
@@ -93,21 +93,25 @@ impl App {
     /// s4mpler > Quit: closes the window, which ends the app, once the user agrees to
     /// discard unsaved changes.
     pub(crate) fn quit(&mut self, ctx: &egui::Context) {
-        if self.may_discard_changes() {
+        if !self.quitting && self.resolve_unsaved_changes() {
             self.quitting = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 
     /// Whether the Project has edits since it was last saved or opened.
-    pub(crate) fn has_unsaved_changes(&self) -> bool {
+    fn has_unsaved_changes(&self) -> bool {
         self.saved.as_ref() != Some(self.project.project())
     }
 
     /// Asks whether to save unsaved changes before they are discarded, and saves them if
     /// the user says so. Returns whether to go on: with no unsaved changes, after Don't
-    /// Save, or after a save that succeeded.
-    pub(crate) fn may_discard_changes(&mut self) -> bool {
+    /// Save, or after a save that succeeded. A Fader dragged right now becomes an edit
+    /// first, so it counts and is saved.
+    pub(crate) fn resolve_unsaved_changes(&mut self) -> bool {
+        if let Some((pad, settings)) = self.draft.take() {
+            self.edit_pad_settings(pad, settings);
+        }
         if !self.has_unsaved_changes() {
             return true;
         }
@@ -127,7 +131,7 @@ impl App {
     /// recovery copy when that is newer than its `project.json`, and shows the Chop View.
     /// First asks whether to save unsaved changes.
     pub(crate) fn open_project(&mut self) {
-        if !self.may_discard_changes() {
+        if !self.resolve_unsaved_changes() {
             return;
         }
         let Some(folder) = (self.dialogs.pick_project)() else {
