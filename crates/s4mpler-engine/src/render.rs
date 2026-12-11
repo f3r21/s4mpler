@@ -48,8 +48,9 @@ pub struct RenderSettings {
 pub struct OfflineRender {
     /// The rendered frames.
     pub audio: StereoBuffer,
-    /// How many Chops replaced by [`PadEvent::SetChop`] the engine handed back once
-    /// nothing played them.
+    /// How many Chops replaced by [`PadEvent::SetChop`] the engine kept while Voices
+    /// faded out with them, then handed back once nothing played them. A Chop that no
+    /// Voice played when it was replaced is dropped at once and not counted.
     pub released_chops: usize,
 }
 

@@ -341,7 +341,7 @@ fn assert_max_step(output: &StereoBuffer, frames: std::ops::Range<usize>, step: 
 }
 
 #[test]
-fn issue_48_a_stolen_voice_fades_out_within_2_ms() {
+fn m1_ac_19_a_stolen_voice_fades_out_within_2_ms() {
     let pads = pads_at_distinct_levels();
     let mut events = press_all_pads_from_d16();
     events.push(press(pad(Bank::A, 1), 100));
@@ -368,7 +368,7 @@ fn issue_48_a_stolen_voice_fades_out_within_2_ms() {
 }
 
 #[test]
-fn issue_48_voices_stolen_in_turn_each_fade_without_exceeding_the_limit_after_2_ms() {
+fn m1_ac_19_voices_stolen_in_turn_each_fade_without_exceeding_the_limit_after_2_ms() {
     let pads = pads_at_distinct_levels();
     let mut events = press_all_pads_from_d16();
     // Three more presses of A1, 10 frames apart: they steal D16 (64), D15 (63) and

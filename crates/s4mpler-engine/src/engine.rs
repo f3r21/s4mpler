@@ -592,7 +592,7 @@ impl Engine {
     }
 
     /// Lets `voice`, stolen to make room, fade out over [`STOP_FADE`] unless it already
-    /// is. When 64 stolen Voices still fade, the oldest of them ends at once.
+    /// is. When [`MAX_VOICES`] stolen Voices still fade, the oldest of them ends at once.
     fn steal(&mut self, mut voice: Voice) {
         voice.stop(self.frames_in(STOP_FADE).max(1));
         let slot = self
