@@ -10,6 +10,7 @@ use crate::audio::PadCommand;
 use crate::chop_view;
 use crate::engine_mapping::{chop_audio, engine_pad, engine_settings};
 use crate::pad_area::{self, ChopLook};
+use crate::transport::first_source;
 use crate::{App, SNAP_DISTANCE, Transport};
 
 impl App {
@@ -44,7 +45,8 @@ impl App {
         self.play_project_settings();
     }
 
-    /// Undoes the last edit, or redoes the last edit undone, and plays the result.
+    /// Undoes the last edit, or redoes the last edit undone, and plays the result. When
+    /// no Source is shown after it, the first Source of the Project is shown, if any.
     pub(crate) fn undo_or_redo(&mut self, redo: bool) {
         self.draft = None;
         let changed = if redo {
@@ -55,6 +57,11 @@ impl App {
         if changed {
             self.play_project_settings();
             self.play_project_chops();
+            let project = self.project.project();
+            let shown = self.shown_source.filter(|&id| project.source(id).is_some());
+            if shown.is_none() {
+                self.show_source(first_source(project));
+            }
         }
     }
 

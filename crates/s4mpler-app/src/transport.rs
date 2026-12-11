@@ -5,10 +5,15 @@ use std::sync::Arc;
 
 use eframe::egui;
 use s4mpler_engine::{FrameCount, SampleRate};
-use s4mpler_project::{SourceFrames, SourceId};
+use s4mpler_project::{Project, SourceFrames, SourceId};
 
 use crate::audio::SourcePlayback;
 use crate::{App, PLAYHEAD_REFRESH, Transport};
+
+/// The Source the Chop View shows when no other is chosen: the first of `project`.
+pub(crate) fn first_source(project: &Project) -> Option<SourceId> {
+    project.sources().first().map(|source| source.id)
+}
 
 impl App {
     /// Rebuilds the engine-rate copy of every Source not at `rate`, after the device
@@ -19,17 +24,17 @@ impl App {
         }
     }
 
-    /// Shows `id` in the Chop View, stopping the Source playing and putting the playhead
-    /// at its start.
-    pub(crate) fn show_source(&mut self, id: SourceId) {
-        if self.shown_source != Some(id) {
+    /// Shows `id` in the Chop View, or no Source when it is `None`, stopping the Source
+    /// playing and putting the playhead at its start.
+    pub(crate) fn show_source(&mut self, id: Option<SourceId>) {
+        if self.shown_source != id {
             self.stop_source();
             self.transport = Transport::Stopped;
             self.playhead = SourceFrames(0);
             self.range = None;
             self.tap = None;
         }
-        self.shown_source = Some(id);
+        self.shown_source = id;
     }
 
     /// The shown Source's frame `position`, a frame of its copy at the engine rate.
