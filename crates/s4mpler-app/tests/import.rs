@@ -467,6 +467,7 @@ fn press_space(harness: &mut egui_kittest::Harness<'_, s4mpler_app::App>) {
     harness.run();
 }
 
+/// Whether `played` holds only silence.
 fn is_silent(played: &[[f32; 2]]) -> bool {
     played.iter().flatten().all(|&sample| sample == 0.0)
 }
@@ -515,6 +516,9 @@ fn m1_ac_21_undoing_the_import_of_the_only_source_while_it_plays_stops_it_and_sh
     undo(&mut harness);
 
     assert!(harness.state().project().sources().is_empty());
+    harness.get_by_label(
+        "No Source shown · import one with File > Import or drop files on the window",
+    );
     assert!(
         harness.query_by_label("Playhead").is_none(),
         "the Chop View shows no Source"
@@ -547,4 +551,50 @@ fn m1_ac_21_undoing_the_import_of_another_source_leaves_the_shown_source_playing
         "loop.wav is still shown"
     );
     assert!(!is_silent(&device.render_buffer()), "loop.wav still plays");
+}
+
+#[test]
+fn m1_ac_21_undoing_and_redoing_the_import_of_another_source_leave_the_playhead_alone() {
+    let files = tempfile::tempdir().expect("a temporary folder");
+    let project = tempfile::tempdir().expect("a temporary folder");
+    let looped = write_wav(files.path(), "loop.wav", 48_000, 2, 48_000 * 4);
+    let kick = write_wav(files.path(), "kick.wav", 48_000, 2, 48_000);
+    let device = SimulatedDevice::new();
+    let mut harness = start_app_in(&device, project.path(), Vec::new());
+    drop_files(&mut harness, &[looped]);
+    drop_files(&mut harness, &[kick]);
+    let label = "loop.wav, 0:04 · 48 kHz · stereo · 0 Chops";
+    harness.get_by_label(label).click();
+    harness.run();
+    harness.get_by_label("Overview").click();
+    harness.run();
+    let playhead = |harness: &egui_kittest::Harness<'_, s4mpler_app::App>| {
+        harness.get_by_label("Playhead").accesskit_node().value()
+    };
+    let middle = Some("0:02.000".to_owned());
+    assert_eq!(playhead(&harness), middle, "the middle of a 4 s Source");
+
+    undo(&mut harness);
+    assert!(
+        is_shown(&harness.get_by_label(label)),
+        "loop.wav is still shown"
+    );
+    assert_eq!(playhead(&harness), middle, "the undo leaves the playhead");
+
+    harness.key_press_modifiers(
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Key::Z,
+    );
+    harness.run();
+    assert_eq!(
+        harness.state().project().sources().len(),
+        2,
+        "kick.wav is back"
+    );
+    assert!(
+        is_shown(&harness.get_by_label(label)),
+        "loop.wav is still shown"
+    );
+    assert_eq!(playhead(&harness), middle, "the redo leaves the playhead");
+    assert!(is_silent(&device.render_buffer()), "nothing plays");
 }
