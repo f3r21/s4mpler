@@ -1,9 +1,14 @@
 //! The s4mpler app: opens the main window on the default output device.
 
 use s4mpler_app::{
-    APP_NAME, App, IMPORT_EXTENSIONS, ProjectDialogs, WINDOW_SIZE, default_settings_path,
-    install_menu_bar, untitled_project_folder,
+    APP_NAME, App, IMPORT_EXTENSIONS, ProjectDialogs, SaveChanges, WINDOW_SIZE,
+    default_settings_path, install_menu_bar, untitled_project_folder,
 };
+
+/// The buttons of the question whether to save unsaved changes.
+const SAVE: &str = "Save";
+const DONT_SAVE: &str = "Don't Save";
+const CANCEL: &str = "Cancel";
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
@@ -44,6 +49,26 @@ fn main() -> eframe::Result {
                         .set_buttons(rfd::MessageButtons::YesNo)
                         .show()
                         == rfd::MessageDialogResult::Yes
+                }),
+                ask_to_save_changes: Box::new(|name: &str| {
+                    let answer = rfd::MessageDialog::new()
+                        .set_title(format!("Do you want to save the changes to {name}?"))
+                        .set_description("Your changes will be lost if you don't save them.")
+                        .set_buttons(rfd::MessageButtons::YesNoCancelCustom(
+                            SAVE.to_owned(),
+                            DONT_SAVE.to_owned(),
+                            CANCEL.to_owned(),
+                        ))
+                        .show();
+                    match answer {
+                        rfd::MessageDialogResult::Custom(label) if label == SAVE => {
+                            SaveChanges::Save
+                        }
+                        rfd::MessageDialogResult::Custom(label) if label == DONT_SAVE => {
+                            SaveChanges::DontSave
+                        }
+                        _ => SaveChanges::Cancel,
+                    }
                 }),
             };
             Ok(Box::new(

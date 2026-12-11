@@ -23,6 +23,20 @@ pub struct ProjectDialogs {
     pub pick_save_location: Box<dyn FnMut() -> Option<PathBuf>>,
     /// Asks whether to restore the newer recovery copy of the Project with this name.
     pub offer_restore: Box<dyn FnMut(&str) -> bool>,
+    /// Asks whether to save the unsaved changes to the Project with this name before
+    /// New, Open… or Quit discards them.
+    pub ask_to_save_changes: Box<dyn FnMut(&str) -> SaveChanges>,
+}
+
+/// The answer to whether to save unsaved changes before they are discarded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveChanges {
+    /// Save the Project, then go on.
+    Save,
+    /// Go on without saving.
+    DontSave,
+    /// Keep the Project as it is and don't go on.
+    Cancel,
 }
 
 impl Default for ProjectDialogs {
@@ -32,6 +46,7 @@ impl Default for ProjectDialogs {
             pick_project: Box::new(|| None),
             pick_save_location: Box::new(|| None),
             offer_restore: Box::new(|_| false),
+            ask_to_save_changes: Box::new(|_| SaveChanges::Cancel),
         }
     }
 }

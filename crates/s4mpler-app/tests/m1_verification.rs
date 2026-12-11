@@ -99,6 +99,7 @@ fn dialogs(open: Option<PathBuf>, save: Option<PathBuf>) -> ProjectDialogs {
         pick_project: Box::new(move || open.borrow_mut().pop_front()),
         pick_save_location: Box::new(move || save.borrow_mut().pop_front()),
         offer_restore: Box::new(|_| false),
+        ..ProjectDialogs::default()
     }
 }
 
