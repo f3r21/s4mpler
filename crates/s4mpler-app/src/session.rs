@@ -16,14 +16,12 @@ use crate::{
     App, LoadedSource, RECOVERY_INTERVAL, SOURCES_MEMORY_WARNING, Transport, View, import,
 };
 
-/// The name of a Project that was never saved.
-const UNTITLED: &str = "Untitled";
-
 impl App {
     /// Replaces the open Project with `project`, kept in `folder`, with an empty history,
     /// reads its Sources and restarts audio with its Pads. A Source that can't be played
     /// is marked missing and named in a message, and its Chops stay silent.
     pub(crate) fn replace_project(&mut self, project: Project, folder: PathBuf, located: bool) {
+        self.discard_recovery_copy();
         self.loaded.clear();
         self.missing.clear();
         self.import_messages.clear();
@@ -94,40 +92,52 @@ impl App {
     /// discard unsaved changes.
     pub(crate) fn quit(&mut self, ctx: &egui::Context) {
         if !self.quitting && self.resolve_unsaved_changes() {
-            self.quitting = true;
+            self.start_quitting();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
     }
 
-    /// Whether the Project has edits since it was last saved or opened.
+    /// The user agreed to quit: the app closes, its Project's changes saved or discarded.
+    pub(crate) fn start_quitting(&mut self) {
+        self.quitting = true;
+        self.discard_recovery_copy();
+    }
+
+    /// Removes the open Project's recovery copy as the Project is closed: its changes
+    /// were saved, discarded or undone, so it holds nothing to restore.
+    fn discard_recovery_copy(&self) {
+        if let Err(err) = Project::discard_recovery(&self.project_folder) {
+            tracing::warn!("the recovery copy can't be removed: {err}");
+        }
+    }
+
+    /// Whether the Project has edits since it was last saved or opened, a Fader dragged
+    /// right now included.
     fn has_unsaved_changes(&self) -> bool {
-        self.saved.as_ref() != Some(self.project.project())
+        self.draft.is_some() || self.saved.as_ref() != Some(self.project.project())
     }
 
     /// Asks whether to save unsaved changes before they are discarded, and saves them if
     /// the user says so. Returns whether to go on: with no unsaved changes, after Don't
-    /// Save, or after a save that succeeded. A Fader dragged right now becomes an edit
-    /// first, so it counts and is saved.
+    /// Save, or after a save that succeeded. Save makes a Fader dragged right now an
+    /// edit first, so its value is saved; the other answers leave the drag as it is.
     pub(crate) fn resolve_unsaved_changes(&mut self) -> bool {
-        if let Some((pad, settings)) = self.draft.take() {
-            self.edit_pad_settings(pad, settings);
-        }
         if !self.has_unsaved_changes() {
             return true;
         }
         let name = if self.project_located {
             project_files::project_name(&self.project_folder)
         } else {
-            UNTITLED.to_owned()
+            project_files::UNTITLED.to_owned()
         };
         match (self.dialogs.ask_to_save_changes)(&name) {
-            SaveChanges::Save => self.save_project(),
-            SaveChanges::DontSave => {
-                if let Err(err) = Project::discard_recovery(&self.project_folder) {
-                    tracing::warn!("the recovery copy can't be removed: {err}");
+            SaveChanges::Save => {
+                if let Some((pad, settings)) = self.draft.take() {
+                    self.edit_pad_settings(pad, settings);
                 }
-                true
+                self.save_project()
             }
+            SaveChanges::DontSave => true,
             SaveChanges::Cancel => false,
         }
     }

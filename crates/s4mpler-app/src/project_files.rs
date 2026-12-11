@@ -12,6 +12,8 @@ use crate::APP_NAME;
 
 /// The extension of a Project folder.
 const PROJECT_EXTENSION: &str = "s4mpler";
+/// The name of a Project that was never saved.
+pub const UNTITLED: &str = "Untitled";
 /// The folder of a Project that holds a copy of every imported file.
 const SOURCES_FOLDER: &str = "sources";
 
@@ -66,7 +68,7 @@ pub fn untitled_project_folder() -> PathBuf {
         .map_or(0, |since| since.as_nanos());
     std::env::temp_dir()
         .join(APP_NAME)
-        .join(format!("Untitled {started}.{PROJECT_EXTENSION}"))
+        .join(format!("{UNTITLED} {started}.{PROJECT_EXTENSION}"))
 }
 
 /// The name of the Project in `folder`: its folder name without `.s4mpler`.

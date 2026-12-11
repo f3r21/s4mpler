@@ -65,7 +65,7 @@ impl eframe::App for App {
         }
         if ctx.input(|input| input.viewport().close_requested()) && !self.quitting {
             if self.resolve_unsaved_changes() {
-                self.quitting = true;
+                self.start_quitting();
             } else {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }

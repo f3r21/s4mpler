@@ -246,8 +246,7 @@ impl Project {
         Self::discard_recovery(folder)
     }
 
-    /// Removes the recovery copy of the Project in `folder`, if it has one: its unsaved
-    /// changes were discarded.
+    /// Removes the recovery copy of the Project in `folder`, if it has one.
     pub fn discard_recovery(folder: &Path) -> Result<(), ProjectFileError> {
         let recovery = folder.join(RECOVERY_FOLDER);
         match fs::remove_dir_all(&recovery) {

@@ -984,10 +984,153 @@ fn unsaved_changes_a_fader_drag_in_progress_counts_as_unsaved() {
 
     assert_eq!(script.borrow().save_changes_asked, ["Untitled"]);
     let a1 = PadId::new(Bank::A, 1).expect("a Pad");
-    assert!(
-        harness.state().project().pad(a1).settings.volume.decibels() < -3.0,
-        "the dragged volume is kept"
+    assert_eq!(
+        harness.state().project().pad(a1).settings,
+        PadSettings::default(),
+        "Cancel leaves the Project: the drag is not an edit yet"
     );
+    // The drag goes on and ends as one edit: one undo takes it back.
+    harness.event(egui::Event::PointerButton {
+        pos: start - egui::vec2(80.0, 0.0),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run();
+    assert!(harness.state().project().pad(a1).settings.volume.decibels() < -3.0);
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Z);
+    assert_eq!(
+        harness.state().project().pad(a1).settings,
+        PadSettings::default(),
+        "the drag is one edit"
+    );
+}
+
+#[test]
+fn unsaved_changes_save_during_a_fader_drag_saves_the_dragged_value() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let target = temp.path().join("Kicks.s4mpler");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(
+        &device,
+        &temp.path().join("Untitled.s4mpler"),
+        Vec::new(),
+        &script,
+    );
+    {
+        let mut script = script.borrow_mut();
+        script.save_changes.push_back(SaveChanges::Save);
+        script.save_locations.push_back(Some(target.clone()));
+    }
+    let start = harness
+        .get_by_role_and_label(Role::Slider, "VOLUME")
+        .rect()
+        .center();
+    harness.event(egui::Event::PointerMoved(start));
+    harness.run();
+    harness.event(egui::Event::PointerButton {
+        pos: start,
+        button: egui::PointerButton::Primary,
+        pressed: true,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run();
+    harness.event(egui::Event::PointerMoved(start - egui::vec2(80.0, 0.0)));
+    harness.run();
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::N);
+
+    assert_eq!(script.borrow().save_changes_asked, ["Untitled"]);
+    let a1 = PadId::new(Bank::A, 1).expect("a Pad");
+    let saved = OpenProject::load(&target).expect("the saved Project loads");
+    assert!(
+        saved.project().pad(a1).settings.volume.decibels() < -3.0,
+        "the dragged volume is saved"
+    );
+}
+
+#[test]
+fn unsaved_changes_dont_save_then_a_cancelled_open_keeps_the_recovery_copy() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let folder = temp.path().join("Beat.s4mpler");
+    write_project(&folder, &[("break.wav", 4_410)]);
+    let files = tempfile::tempdir().expect("a temporary folder");
+    let wav = files.path().join("snare.wav");
+    std::fs::write(&wav, wav_bytes(4_410, 0.5)).expect("the WAV is written");
+    let recovery = folder.join(".recovery/project.json");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(
+        &device,
+        &temp.path().join("Untitled.s4mpler"),
+        vec![wav],
+        &script,
+    );
+    set_clock(&mut harness, 1_000.0);
+    open(&mut harness, &script, &folder);
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
+    set_clock(&mut harness, 1_060.0);
+    assert!(recovery.exists(), "the edit has a recovery copy");
+    {
+        let mut script = script.borrow_mut();
+        script.save_changes.push_back(SaveChanges::DontSave);
+        script.projects.push_back(None);
+    }
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::O);
+
+    assert_eq!(harness.state().project().sources().len(), 2, "still edited");
+    assert!(
+        recovery.exists(),
+        "the edits still open keep their recovery copy"
+    );
+}
+
+#[test]
+fn unsaved_changes_an_edit_undone_before_quitting_leaves_no_restore_to_offer() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let folder = temp.path().join("Beat.s4mpler");
+    let saved = write_project(&folder, &[("break.wav", 4_410)]);
+    let files = tempfile::tempdir().expect("a temporary folder");
+    let wav = files.path().join("snare.wav");
+    std::fs::write(&wav, wav_bytes(4_410, 0.5)).expect("the WAV is written");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(
+        &device,
+        &temp.path().join("Untitled.s4mpler"),
+        vec![wav],
+        &script,
+    );
+    set_clock(&mut harness, 1_000.0);
+    open(&mut harness, &script, &folder);
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
+    set_clock(&mut harness, 1_060.0);
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Z);
+    set_clock(&mut harness, 1_120.0);
+    assert!(
+        folder.join(".recovery/project.json").exists(),
+        "a recovery copy is left from the edit"
+    );
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Q);
+    drop(harness);
+
+    assert!(script.borrow().save_changes_asked.is_empty(), "no question");
+    let reopened = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(
+        &device,
+        &temp.path().join("A.s4mpler"),
+        Vec::new(),
+        &reopened,
+    );
+    open(&mut harness, &reopened, &folder);
+    assert!(
+        reopened.borrow().restore_offers.is_empty(),
+        "no restore is offered"
+    );
+    assert_eq!(harness.state().project(), &saved);
 }
 
 #[test]
