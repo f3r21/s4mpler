@@ -1,65 +1,533 @@
-//! The real-time engine: one Pad and its Voice.
+//! The real-time engine: 64 Pads and the Voices they start.
 
-use crate::{SampleRate, StereoBuffer};
+use std::sync::Arc;
+use std::time::Duration;
+
+use crate::{
+    Filter, FilterType, FrameCount, PadId, PadSettings, Pads, SampleRate, StereoBuffer,
+    TriggerMode, VoiceMode,
+};
+
+/// At most this many Voices sound at once.
+pub const MAX_VOICES: usize = 64;
+/// How long a stopped Voice takes to fade out: by Mono restart, a Choke Group or a
+/// stop-Pad event.
+const STOP_FADE: Duration = Duration::from_millis(2);
+/// How long the end of a looping Chop crosses into its start.
+const LOOP_CROSSFADE: Duration = Duration::from_millis(10);
 
 /// Why an [`Engine`] can't be built.
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
-    /// The Chop's audio is at another rate than the engine; resampling comes with import (M1).
-    #[error("the Chop's audio is at {chop} Hz but the engine runs at {engine} Hz")]
-    SampleRateMismatch { chop: u32, engine: u32 },
+    /// A Chop must be converted to the engine rate before the engine gets it.
+    #[error("the Chop of Pad {pad} is at {chop} Hz but the engine runs at {engine} Hz")]
+    SampleRateMismatch { pad: PadId, chop: u32, engine: u32 },
 }
 
-/// Plays one Pad. Lives on the audio thread once built.
+/// What a Voice is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    /// Playing at full level.
+    Sounding,
+    /// Falling to silence after a Gate Pad was released.
+    Release,
+    /// Fading out over [`STOP_FADE`] because it was stopped.
+    Stopping,
+}
+
+/// One sounding instance of a Pad's Chop.
+#[derive(Clone, Copy, Debug)]
+struct Voice {
+    pad: PadId,
+    /// When the Voice started, in Voices started by the engine: lower is older.
+    started: u64,
+    /// Frames the Voice has played so far.
+    played: usize,
+    /// Chop frames per played frame, from tune.
+    rate: f64,
+    /// Frames from silence to full level at the start.
+    attack: usize,
+    stage: Stage,
+    /// The fall to silence the Voice is in, if any.
+    fade: Option<Fade>,
+    /// The gain of the left and right channel, from volume and pan.
+    gains: [f32; 2],
+    /// Whether the Voice plays its Chop from the end.
+    reverse: bool,
+    /// For a looping Voice, the output frames over which the end of each pass crosses
+    /// into the start of the next; `None` when the Voice plays the Chop once.
+    loop_crossfade: Option<usize>,
+    /// The Voice's own filter, if the Pad has one.
+    filter: Option<StateVariableFilter>,
+}
+
+/// A 12 dB/oct state-variable filter discretised by the topology-preserving
+/// transform (trapezoidal integrators, cutoff prewarped), one state per channel.
+#[derive(Clone, Copy, Debug)]
+struct StateVariableFilter {
+    high_pass: bool,
+    /// 1 / Q.
+    damping: f64,
+    /// Coefficients from the cutoff and the damping.
+    a1: f64,
+    a2: f64,
+    a3: f64,
+    /// The two integrators' states of the left and right channel.
+    states: [[f64; 2]; 2],
+}
+
+impl StateVariableFilter {
+    /// The filter `filter` describes at `sample_rate`, or `None` when it is off.
+    fn new(filter: &Filter, sample_rate: SampleRate) -> Option<Self> {
+        let high_pass = match filter.filter_type {
+            FilterType::Off => return None,
+            FilterType::LowPass => false,
+            FilterType::HighPass => true,
+        };
+        let rate = f64::from(sample_rate.hz());
+        // Below Nyquist, or the prewarped cutoff turns negative and the filter blows up.
+        let cutoff = f64::from(filter.cutoff).clamp(20.0, 0.49 * rate);
+        // Resonance 0 to 100 % maps linearly to Q from 1/√2 (Butterworth) to 10.
+        let butterworth = std::f64::consts::FRAC_1_SQRT_2;
+        let q = butterworth
+            + (10.0 - butterworth) * f64::from(filter.resonance).clamp(0.0, 100.0) / 100.0;
+        let g = (std::f64::consts::PI * cutoff / rate).tan();
+        let damping = 1.0 / q;
+        let a1 = 1.0 / (1.0 + g * (g + damping));
+        Some(Self {
+            high_pass,
+            damping,
+            a1,
+            a2: g * a1,
+            a3: g * g * a1,
+            states: [[0.0; 2]; 2],
+        })
+    }
+
+    /// Filters the next frame.
+    fn process(&mut self, frame: [f32; 2]) -> [f32; 2] {
+        let mut out = [0.0; 2];
+        for ((input, state), out) in frame.into_iter().zip(&mut self.states).zip(&mut out) {
+            let input = f64::from(input);
+            let [ic1, ic2] = *state;
+            let v3 = input - ic2;
+            let band = self.a1 * ic1 + self.a2 * v3;
+            let low = ic2 + self.a2 * ic1 + self.a3 * v3;
+            *state = [2.0 * band - ic1, 2.0 * low - ic2];
+            let filtered = if self.high_pass {
+                input - self.damping * band - low
+            } else {
+                low
+            };
+            *out = filtered as f32;
+        }
+        out
+    }
+}
+
+/// A linear fall from a level to silence.
+#[derive(Clone, Copy, Debug)]
+struct Fade {
+    from: f32,
+    /// Frames from `from` to silence.
+    length: usize,
+    /// Frames of the fall played so far.
+    elapsed: usize,
+}
+
+impl Fade {
+    /// The level of the next frame; silence once the fall is over.
+    fn gain(self) -> f32 {
+        let remaining = self.length.saturating_sub(self.elapsed);
+        self.from * remaining as f32 / self.length.max(1) as f32
+    }
+}
+
+impl Voice {
+    /// A Voice of `pad` with its Pad Settings, played at `sample_rate`.
+    fn new(pad: PadId, started: u64, settings: &PadSettings, sample_rate: SampleRate) -> Self {
+        // 10^(dB / 20); −∞ dB gives silence.
+        let volume = 10_f32.powf(settings.volume / 20.0);
+        let pan = f32::from(settings.pan.clamp(-100, 100)) / 100.0;
+        let balance = [(1.0 - pan).min(1.0), (1.0 + pan).min(1.0)];
+        // The spec's rate also has the Source-to-engine rate ratio, but the Chop is
+        // already at the engine rate (`Engine::new` checks it), so that ratio is 1.
+        let octaves = f64::from(settings.semitones) / 12.0 + f64::from(settings.cents) / 1200.0;
+        Self {
+            pad,
+            started,
+            played: 0,
+            rate: octaves.exp2(),
+            attack: frames_in(settings.attack, sample_rate),
+            stage: Stage::Sounding,
+            fade: None,
+            gains: balance.map(|gain| gain * volume),
+            reverse: settings.reverse,
+            loop_crossfade: settings
+                .looping
+                .then(|| frames_in(LOOP_CROSSFADE, sample_rate)),
+            filter: StateVariableFilter::new(&settings.filter, sample_rate),
+        }
+    }
+
+    /// The next frame of `chop` the Voice plays, or `None` once the Chop is over.
+    fn next_frame(&self, chop: &[[f32; 2]]) -> Option<[f32; 2]> {
+        // From the played frame count, not by adding up `rate`, so no error builds up.
+        let position = self.played as f64 * self.rate;
+        let length = chop.len() as f64;
+        let Some(crossfade) = self.loop_crossfade.filter(|_| !chop.is_empty()) else {
+            return (position < length).then(|| read(chop, self.reverse, position));
+        };
+        // Every pass plays the whole Chop, from its start to its end. The last 10 ms of
+        // output of a pass overlap the first 10 ms of the next: the two cross with equal
+        // power, so the next pass starts that much before this one ends, and passes
+        // start `period` Chop frames apart. In Chop frames the crossfade scales with
+        // the rate, so it lasts 10 ms of output at any tune.
+        let crossfade = (crossfade as f64 * self.rate).min(length / 2.0);
+        let period = length - crossfade;
+        let position = if position < crossfade {
+            position
+        } else {
+            crossfade + (position - crossfade) % period
+        };
+        let tail = read(chop, self.reverse, position);
+        if position < period {
+            return Some(tail);
+        }
+        // Equal power: the two gains' squares sum to 1 throughout.
+        let angle = (position - period) / crossfade * std::f64::consts::FRAC_PI_2;
+        let (fade_out, fade_in) = (angle.cos() as f32, angle.sin() as f32);
+        let head = read(chop, self.reverse, position - period);
+        Some([0, 1].map(|channel| tail[channel] * fade_out + head[channel] * fade_in))
+    }
+
+    /// The level of the next frame, from 0 to 1: rising through the attack, then
+    /// full, until a fade takes over from the level reached.
+    fn gain(&self) -> f32 {
+        self.fade.map_or_else(
+            || {
+                if self.played >= self.attack {
+                    1.0
+                } else {
+                    self.played as f32 / self.attack as f32
+                }
+            },
+            Fade::gain,
+        )
+    }
+
+    /// Makes the Voice fall linearly from its level to silence over `frames` frames,
+    /// or ends it at once when `frames` is zero.
+    fn fade_out(&mut self, frames: usize) {
+        self.fade = Some(Fade {
+            from: self.gain(),
+            length: frames,
+            elapsed: 0,
+        });
+    }
+}
+
+/// The frame of `chop` at `position`, in Chop frames from its start, or from its end
+/// when `reverse`d, interpolated between frames. Outside the Chop is silence.
+fn read(chop: &[[f32; 2]], reverse: bool, position: f64) -> [f32; 2] {
+    let index = position.floor();
+    let fraction = (position - index) as f32;
+    let at = |offset: f64| {
+        let frame = index + offset;
+        if frame < 0.0 || frame >= chop.len() as f64 {
+            return [0.0, 0.0];
+        }
+        let frame = frame as usize;
+        chop[if reverse {
+            chop.len() - 1 - frame
+        } else {
+            frame
+        }]
+    };
+    let (before, current, next, after) = (at(-1.0), at(0.0), at(1.0), at(2.0));
+    [0, 1].map(|channel| {
+        hermite(
+            [
+                before[channel],
+                current[channel],
+                next[channel],
+                after[channel],
+            ],
+            fraction,
+        )
+    })
+}
+
+/// 4-point, 3rd-order Hermite interpolation of four neighbouring samples, at
+/// `fraction` of the way from the second to the third.
+fn hermite([before, current, next, after]: [f32; 4], fraction: f32) -> f32 {
+    let c1 = 0.5 * (next - before);
+    let c2 = before - 2.5 * current + 2.0 * next - 0.5 * after;
+    let c3 = 0.5 * (after - before) + 1.5 * (current - next);
+    ((c3 * fraction + c2) * fraction + c1) * fraction + current
+}
+
+/// The shown Source as the Chop View plays it, from a playhead.
+#[derive(Debug)]
+struct SourcePlayer {
+    /// The Source at the engine rate. The UI keeps its own reference, so dropping this
+    /// one never frees the audio.
+    audio: Arc<StereoBuffer>,
+    /// The next frame to play.
+    position: usize,
+    playing: bool,
+}
+
+/// Plays the 64 Pads and the shown Source. Lives on the audio thread once built.
 ///
-/// [`Engine::press_pad`] and [`Engine::process`] never allocate, free, lock or block
-/// (ADR-0005).
+/// Every method but [`Engine::new`] runs on the audio thread and never allocates,
+/// frees, locks or blocks (ADR-0005).
 #[derive(Debug)]
 pub struct Engine {
-    /// The audio of the Chop the Pad holds.
-    chop: StereoBuffer,
-    /// Position of the sounding Voice in the Chop, if one sounds.
-    voice: Option<usize>,
+    sample_rate: SampleRate,
+    pads: Pads,
+    /// Free slots are `None`; the order of slots means nothing.
+    voices: [Option<Voice>; MAX_VOICES],
+    /// Voices started so far.
+    started: u64,
+    /// The Source last played, if any.
+    source: Option<SourcePlayer>,
 }
 
 impl Engine {
-    /// An engine running at `sample_rate` whose Pad holds the Chop `chop`.
-    pub fn new(sample_rate: SampleRate, chop: StereoBuffer) -> Result<Self, EngineError> {
-        if chop.sample_rate() != sample_rate {
-            return Err(EngineError::SampleRateMismatch {
-                chop: chop.sample_rate().hz(),
-                engine: sample_rate.hz(),
-            });
+    /// An engine running at `sample_rate` playing `pads`, whose Chops must be at that
+    /// rate.
+    pub fn new(sample_rate: SampleRate, pads: Pads) -> Result<Self, EngineError> {
+        for (pad, content) in pads.iter() {
+            if let Some(chop) = &content.chop
+                && chop.sample_rate() != sample_rate
+            {
+                return Err(EngineError::SampleRateMismatch {
+                    pad,
+                    chop: chop.sample_rate().hz(),
+                    engine: sample_rate.hz(),
+                });
+            }
         }
-        Ok(Self { chop, voice: None })
+        Ok(Self {
+            sample_rate,
+            pads,
+            voices: [None; MAX_VOICES],
+            started: 0,
+            source: None,
+        })
     }
 
-    /// Starts a Voice of the Pad at the next frame [`Engine::process`] renders,
-    /// restarting the sounding one.
+    /// Starts a Voice of `pad` at the next frame [`Engine::process`] renders. A Pad
+    /// without a Chop stays silent. When [`MAX_VOICES`] already sound, the oldest
+    /// Voice in release or fading out or, if none is, the oldest Voice stops at once to
+    /// make room.
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
-    pub fn press_pad(&mut self) {
-        real_time(|| self.voice = Some(0));
+    pub fn press_pad(&mut self, pad: PadId) {
+        real_time(|| {
+            let settings = self.pads[pad].settings;
+            if self.pads[pad].chop.is_none() {
+                return;
+            }
+            if settings.voice_mode == VoiceMode::Mono {
+                self.stop_voices(|voice, _| voice == pad);
+            }
+            if let Some(group) = settings.choke_group {
+                self.stop_voices(|voice, pads| {
+                    voice != pad && pads[voice].settings.choke_group == Some(group)
+                });
+            }
+            let slot = self.free_slot();
+            self.voices[slot] = Some(Voice::new(pad, self.started, &settings, self.sample_rate));
+            self.started += 1;
+        });
+    }
+
+    /// Starts the release stage of the sounding Voices of `pad` if it is a Gate Pad.
+    /// Releasing a One-shot Pad has no effect.
+    #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn release_pad(&mut self, pad: PadId) {
+        real_time(|| {
+            let settings = self.pads[pad].settings;
+            if settings.trigger_mode != TriggerMode::Gate {
+                return;
+            }
+            let frames = self.frames_in(settings.release);
+            for voice in self.voices.iter_mut().flatten() {
+                if voice.pad == pad && voice.stage == Stage::Sounding {
+                    voice.stage = Stage::Release;
+                    voice.fade_out(frames);
+                }
+            }
+        });
+    }
+
+    /// Fades out every Voice of `pad` within 2 ms.
+    #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn stop_pad(&mut self, pad: PadId) {
+        real_time(|| self.stop_voices(|voice, _| voice == pad));
+    }
+
+    /// Plays `source`, which must be at the engine rate, from frame `from`, alongside
+    /// the Pads, until its end or [`Engine::stop_source`]. Returns the Source played
+    /// before, if any: the caller drops it, off the audio thread if it may be the last
+    /// reference (ADR-0005).
+    #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn play_source(
+        &mut self,
+        source: Arc<StereoBuffer>,
+        from: FrameCount,
+    ) -> Option<Arc<StereoBuffer>> {
+        real_time(|| {
+            let player = SourcePlayer {
+                position: from.0.min(source.frames().len()),
+                audio: source,
+                playing: true,
+            };
+            self.source.replace(player).map(|old| old.audio)
+        })
+    }
+
+    /// Stops the Source at the frame it reached.
+    #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn stop_source(&mut self) {
+        real_time(|| {
+            if let Some(player) = &mut self.source {
+                player.playing = false;
+            }
+        });
+    }
+
+    /// Whether the Source plays, and the next frame of it to play: where it stopped
+    /// when it doesn't. `None` before any Source played.
+    #[must_use]
+    pub fn source_position(&self) -> Option<(bool, FrameCount)> {
+        self.source
+            .as_ref()
+            .map(|player| (player.playing, FrameCount(player.position)))
+    }
+
+    /// Gives `pad` the Pad Settings `settings`. Voices started from now on play with
+    /// them, and releasing the Pad follows its new Trigger Mode and release; Voices
+    /// already sounding keep the volume, pan, tune, attack, filter, reverse and loop
+    /// they started with.
+    #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn set_pad_settings(&mut self, pad: PadId, settings: PadSettings) {
+        real_time(|| self.pads[pad].settings = settings);
+    }
+
+    /// Gives `pad` the Chop `chop`, which must be at the engine rate, or takes its Chop
+    /// away with `None`. The Pad's sounding Voices end at once: they can't go on with
+    /// audio they did not start with. Returns the Chop the Pad no longer holds, its old
+    /// one, or `chop` itself, unchanged, when it is not at the engine rate. The caller
+    /// drops it off the audio thread (ADR-0005).
+    #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn set_chop(&mut self, pad: PadId, chop: Option<StereoBuffer>) -> Option<StereoBuffer> {
+        real_time(|| {
+            if chop
+                .as_ref()
+                .is_some_and(|chop| chop.sample_rate() != self.sample_rate)
+            {
+                return chop;
+            }
+            for slot in &mut self.voices {
+                if slot.is_some_and(|voice| voice.pad == pad) {
+                    *slot = None;
+                }
+            }
+            std::mem::replace(&mut self.pads[pad].chop, chop)
+        })
     }
 
     /// Renders the next `out.len()` frames into `out`.
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn process(&mut self, out: &mut [[f32; 2]]) {
         real_time(|| {
-            let chop = self.chop.frames();
-            for frame in out {
-                *frame = match self.voice {
-                    Some(position) if position < chop.len() => {
-                        self.voice = Some(position + 1);
-                        chop[position]
-                    }
-                    _ => {
-                        self.voice = None;
-                        [0.0, 0.0]
-                    }
+            out.fill([0.0, 0.0]);
+            for slot in &mut self.voices {
+                let Some(voice) = slot else { continue };
+                let Some(chop) = &self.pads[voice.pad].chop else {
+                    *slot = None;
+                    continue;
                 };
+                let chop = chop.frames();
+                for frame in out.iter_mut() {
+                    let Some(mut sample) = voice.next_frame(chop) else {
+                        *slot = None;
+                        break;
+                    };
+                    if let Some(filter) = &mut voice.filter {
+                        sample = filter.process(sample);
+                    }
+                    let [left, right] = sample;
+                    if voice.fade.is_some_and(|fade| fade.elapsed >= fade.length) {
+                        *slot = None;
+                        break;
+                    }
+                    let gain = voice.gain();
+                    frame[0] += left * gain * voice.gains[0];
+                    frame[1] += right * gain * voice.gains[1];
+                    voice.played += 1;
+                    if let Some(fade) = &mut voice.fade {
+                        fade.elapsed += 1;
+                    }
+                }
+            }
+            if let Some(player) = self.source.as_mut().filter(|player| player.playing) {
+                let frames = player.audio.frames();
+                let rest = frames.get(player.position..).unwrap_or_default();
+                for (frame, &[left, right]) in out.iter_mut().zip(rest) {
+                    frame[0] += left;
+                    frame[1] += right;
+                }
+                player.position += out.len().min(rest.len());
+                player.playing = player.position < frames.len();
             }
         });
     }
+}
+
+impl Engine {
+    /// The index of a free Voice slot, stopping a Voice to free one if needed.
+    fn free_slot(&self) -> usize {
+        let oldest = |in_release: bool| {
+            self.voices
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, voice)| Some((slot, (*voice)?)))
+                .filter(|(_, voice)| !in_release || voice.stage != Stage::Sounding)
+                .min_by_key(|(_, voice)| voice.started)
+                .map(|(slot, _)| slot)
+        };
+        self.voices
+            .iter()
+            .position(Option::is_none)
+            .or_else(|| oldest(true))
+            .or_else(|| oldest(false))
+            .expect("with every slot taken, some Voice is the oldest")
+    }
+
+    /// Fades out, over [`STOP_FADE`], every Voice not already stopping whose Pad
+    /// `stops` accepts, given the Pads.
+    fn stop_voices(&mut self, stops: impl Fn(PadId, &Pads) -> bool) {
+        let frames = self.frames_in(STOP_FADE).max(1);
+        for voice in self.voices.iter_mut().flatten() {
+            if voice.stage != Stage::Stopping && stops(voice.pad, &self.pads) {
+                voice.stage = Stage::Stopping;
+                voice.fade_out(frames);
+            }
+        }
+    }
+
+    /// `duration` in whole frames at the engine rate, rounded down.
+    fn frames_in(&self, duration: Duration) -> usize {
+        frames_in(duration, self.sample_rate)
+    }
+}
+
+/// `duration` in whole frames at `sample_rate`, rounded down.
+fn frames_in(duration: Duration, sample_rate: SampleRate) -> usize {
+    (duration.as_secs_f64() * f64::from(sample_rate.hz())) as usize
 }
 
 /// Runs `f`, which is engine processing. With the `alloc-guard` feature (tests only),

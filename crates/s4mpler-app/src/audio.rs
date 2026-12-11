@@ -1,18 +1,37 @@
 //! The audio output: the engine running in a cpal output stream.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use anyhow::Context as _;
 use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
-use cpal::{FromSample, SampleFormat, SizedSample};
-use s4mpler_engine::{Engine, SampleRate, StereoBuffer};
+use cpal::{FromSample, SampleFormat, SizedSample, SupportedStreamConfigRange};
+use s4mpler_engine::{
+    Engine, FrameCount, PAD_COUNT, PadId, PadSettings, Pads, SampleRate, StereoBuffer,
+};
 
-/// The rate the app prefers; the test sound is at this rate.
+use crate::settings::{BufferSize, Settings};
+
+/// The rate the app prefers when the user hasn't chosen one.
 const PREFERRED_SAMPLE_RATE: SampleRate = SampleRate::from_hz(48_000);
-/// Frames per buffer the app prefers, the default of NFR-1.
-const PREFERRED_BUFFER_FRAMES: u32 = 128;
+/// The sample rates the Settings window offers, when the device supports them.
+const OFFERED_SAMPLE_RATES: [SampleRate; 6] = [
+    SampleRate::from_hz(44_100),
+    SampleRate::from_hz(48_000),
+    SampleRate::from_hz(88_200),
+    SampleRate::from_hz(96_000),
+    SampleRate::from_hz(176_400),
+    SampleRate::from_hz(192_000),
+];
+/// The name shown for a device that doesn't report one.
+const UNNAMED_DEVICE: &str = "Unnamed device";
 /// The channel count the engine renders; devices with others get a converted copy.
 const ENGINE_CHANNELS: u16 = 2;
-/// Commands waiting for the audio thread; a full queue drops new presses.
+/// Commands waiting for the audio thread; a full queue drops new ones.
 const COMMAND_QUEUE_CAPACITY: usize = 64;
+/// Chop swaps waiting for the audio thread, and Chops waiting to be dropped by the UI:
+/// room for every Pad's Chop to change twice before the audio thread runs.
+const CHOP_QUEUE_CAPACITY: usize = 2 * PAD_COUNT;
 /// Stream errors waiting to be logged; a full queue drops new ones.
 const ERROR_QUEUE_CAPACITY: usize = 64;
 /// Frames the engine renders per step of the audio callback, into a buffer on the
@@ -20,39 +39,194 @@ const ERROR_QUEUE_CAPACITY: usize = 64;
 const RENDER_STEP_FRAMES: usize = 256;
 
 /// What the UI asks of the engine, sent through a lock-free queue (ADR-0005).
-enum EngineCommand {
-    PressPad,
+#[derive(Clone, Copy, Debug)]
+pub enum PadCommand {
+    /// Starts a Voice of the Pad.
+    Press(PadId),
+    /// Starts the release of the Pad's Voices if it is a Gate Pad.
+    Release(PadId),
+    /// Fades out every Voice of the Pad within 2 ms.
+    Stop(PadId),
+    /// Gives the Pad new Pad Settings, for the Voices it starts from then on.
+    SetSettings(PadId, PadSettings),
 }
 
-/// A playing output stream, the queue that sends commands to its engine and the
-/// queue its errors come back through.
+/// A Pad's new Chop, at the engine rate, or `None` to take its Chop away: built on the UI
+/// thread and swapped in by the audio thread (ADR-0005).
+struct ChopSwap {
+    pad: PadId,
+    chop: Option<StereoBuffer>,
+}
+
+/// What the UI asks of the engine's Source player.
+enum SourceCommand {
+    /// Plays the Source, at the engine rate, from a frame.
+    Play(Arc<StereoBuffer>, FrameCount),
+    /// Stops the Source where it is.
+    Stop,
+}
+
+const NANOS_PER_SECOND: u128 = 1_000_000_000;
+
+/// Bits of the Source report that hold the position, in frames at the engine rate.
+const REPORT_POSITION_BITS: u32 = 40;
+/// The bit of the Source report that says the Source plays.
+const REPORT_PLAYING: u64 = 1 << REPORT_POSITION_BITS;
+/// The Source report keeps the count of applied Source commands above this bit.
+const REPORT_COUNT_SHIFT: u32 = REPORT_POSITION_BITS + 1;
+/// The count of Source commands wraps at this value.
+const COMMAND_COUNT_WRAP: u32 = 1 << (64 - REPORT_COUNT_SHIFT);
+
+/// The shown Source's playback, as the audio thread last reported it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourcePlayback {
+    /// The audio thread has not applied the last play or stop yet.
+    Pending,
+    /// The Source plays; the frame it reached, at the engine rate.
+    Playing(FrameCount),
+    /// The Source is stopped at this frame, at the engine rate.
+    Stopped(FrameCount),
+}
+
+/// What an output stream plays at.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OutputConfig {
+    /// The output device's name.
+    pub device: String,
+    /// The engine's sample rate.
+    pub sample_rate: SampleRate,
+    /// Frames per buffer; `None` when the device decides.
+    pub buffer_frames: Option<u32>,
+}
+
+/// What the Settings window offers: every output device, and the sample rates and
+/// buffer sizes of one of them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OutputChoices {
+    /// The names of the host's output devices.
+    pub devices: Vec<String>,
+    /// The offered sample rates the device supports, lowest first.
+    pub sample_rates: Vec<SampleRate>,
+    /// The buffer sizes the device supports at its current sample rate.
+    pub buffer_sizes: Vec<BufferSize>,
+}
+
+impl OutputChoices {
+    /// The output devices of `host`, and the sample rates and buffer sizes of the device
+    /// `config` plays on, at `config`'s rate. A device that can't be asked offers nothing;
+    /// the reason is logged.
+    pub fn of(host: &cpal::Host, config: &OutputConfig) -> Self {
+        let devices = match host.output_devices() {
+            Ok(devices) => devices.collect(),
+            Err(err) => {
+                tracing::warn!("can't list the output devices: {err}");
+                Vec::new()
+            }
+        };
+        let names = devices.iter().map(device_name).collect();
+        let Some(device) = devices
+            .iter()
+            .find(|device| device_name(device) == config.device)
+        else {
+            return Self {
+                devices: names,
+                ..Self::default()
+            };
+        };
+        let ranges = match writable_ranges(device) {
+            Ok(ranges) => ranges,
+            Err(err) => {
+                tracing::warn!("{err:#}");
+                Vec::new()
+            }
+        };
+        let sample_rates = OFFERED_SAMPLE_RATES
+            .into_iter()
+            .filter(|rate| ranges.iter().any(|range| range.contains_rate(rate.hz())))
+            .collect();
+        let buffer_sizes = BufferSize::ALL
+            .into_iter()
+            .filter(|size| match best_range(&ranges, config.sample_rate.hz()) {
+                Some(range) => match *range.buffer_size() {
+                    cpal::SupportedBufferSize::Range { min, max } => {
+                        (min..=max).contains(&size.frames())
+                    }
+                    cpal::SupportedBufferSize::Unknown => true,
+                },
+                None => false,
+            })
+            .collect();
+        Self {
+            devices: names,
+            sample_rates,
+            buffer_sizes,
+        }
+    }
+}
+
+/// A playing output stream, what it plays at, the queue that sends commands to its
+/// engine and the queue its errors come back through.
 pub struct AudioOutput {
-    commands: rtrb::Producer<EngineCommand>,
+    config: OutputConfig,
+    commands: rtrb::Producer<PadCommand>,
+    source_commands: rtrb::Producer<SourceCommand>,
+    /// Source commands sent, wrapping at [`COMMAND_COUNT_WRAP`].
+    source_commands_sent: u32,
+    /// Where the Source player is, packed by [`Renderer::report_source`].
+    source_report: Arc<AtomicU64>,
+    /// The instant on the stream's clock, in nanoseconds, at which the playing Source's
+    /// frame 0 would have played: written with the report, for extrapolating it.
+    source_origin: Arc<AtomicU64>,
+    /// Sources the engine let go of, to drop here rather than on the audio thread.
+    released_sources: rtrb::Consumer<Arc<StereoBuffer>>,
+    chop_swaps: rtrb::Producer<ChopSwap>,
+    /// Chops the engine let go of, to drop here rather than on the audio thread.
+    released_chops: rtrb::Consumer<StereoBuffer>,
     errors: rtrb::Consumer<cpal::Error>,
-    _stream: cpal::Stream,
+    stream: cpal::Stream,
 }
 
 impl AudioOutput {
-    /// Starts the engine, its Pad holding the Chop `chop`, on `host`'s default output
-    /// device, at a configuration the device supports (see [`stream_config`]).
-    pub fn open(host: &cpal::Host, chop: StereoBuffer) -> anyhow::Result<Self> {
-        let device = host
-            .default_output_device()
-            .context("there is no output device")?;
-        let (config, sample_format) = stream_config(&device)?;
+    /// Starts the engine on the output device of `host` that `settings` names, or the
+    /// default one when it names none or one `host` doesn't have, at a configuration the
+    /// device supports (see [`stream_config`]), playing the Pads `pads_at` gives for the
+    /// device's rate: their Chops at that rate, built here, off the audio thread.
+    pub fn open(
+        host: &cpal::Host,
+        settings: &Settings,
+        pads_at: impl FnOnce(SampleRate) -> Pads,
+    ) -> anyhow::Result<Self> {
+        let device = output_device(host, settings.output_device.as_deref())?;
+        let (config, sample_format) = stream_config(&device, settings)?;
+        let name = device_name(&device);
         let described = format!(
-            "{device} at {} Hz, {} channel(s) of {sample_format}, buffer {:?}",
+            "{name} at {} Hz, {} channel(s) of {sample_format}, buffer {:?}",
             config.sample_rate, config.channels, config.buffer_size
         );
         tracing::info!("opening {described}");
-        // The Chop is converted to the device's rate here, off the audio thread.
         let sample_rate = SampleRate::from_hz(config.sample_rate);
-        let engine = Engine::new(sample_rate, chop.converted_to(sample_rate))?;
+        let engine = Engine::new(sample_rate, pads_at(sample_rate))?;
         let (commands, queue) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
+        let (source_commands, source_queue) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
+        // Each Play command releases at most one Source, so this never fills while the
+        // UI drains it.
+        let (released_sources_in, released_sources) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
+        let source_report = Arc::new(AtomicU64::new(0));
+        let source_origin = Arc::new(AtomicU64::new(0));
+        let (chop_swaps, chop_swap_queue) = rtrb::RingBuffer::new(CHOP_QUEUE_CAPACITY);
+        let (released_chops_in, released_chops) = rtrb::RingBuffer::new(CHOP_QUEUE_CAPACITY);
         let renderer = Renderer {
             engine,
+            chop_swaps: chop_swap_queue,
+            released_chops: released_chops_in,
             commands: queue,
+            source_commands: source_queue,
+            source_commands_applied: 0,
+            source_report: Arc::clone(&source_report),
+            source_origin: Arc::clone(&source_origin),
+            released_sources: released_sources_in,
             channels: usize::from(config.channels),
+            sample_rate: u128::from(config.sample_rate),
         };
         let (errors_in, errors) = rtrb::RingBuffer::new(ERROR_QUEUE_CAPACITY);
 
@@ -71,18 +245,119 @@ impl AudioOutput {
         }
         .with_context(|| format!("open {described}"))?;
         stream.play().context("start the audio output")?;
+        let buffer_frames = match config.buffer_size {
+            cpal::BufferSize::Fixed(frames) => Some(frames),
+            cpal::BufferSize::Default => None,
+        };
         Ok(Self {
+            config: OutputConfig {
+                device: name,
+                sample_rate,
+                buffer_frames,
+            },
             commands,
+            source_commands,
+            source_commands_sent: 0,
+            source_report,
+            source_origin,
+            released_sources,
+            chop_swaps,
+            released_chops,
             errors,
-            _stream: stream,
+            stream,
         })
     }
 
-    /// Starts a Voice of the Pad in the next buffer the engine renders.
-    pub fn press_pad(&mut self) {
-        if self.commands.push(EngineCommand::PressPad).is_err() {
-            tracing::warn!("engine command queue full; Pad press dropped");
+    /// What audio plays at, as the status line shows it: the device, its rate and the
+    /// frames per buffer the stream really uses, e.g. `Speakers · 48 kHz · 128`.
+    pub fn status(&self) -> String {
+        let OutputConfig {
+            device,
+            sample_rate,
+            buffer_frames,
+        } = &self.config;
+        let rate = crate::import::format_rate(sample_rate.hz());
+        let frames = self.stream.buffer_size().ok().or(*buffer_frames);
+        match frames {
+            Some(frames) => format!("{device} · {rate} · {frames}"),
+            None => format!("{device} · {rate}"),
         }
+    }
+
+    /// What the stream plays at.
+    pub fn config(&self) -> &OutputConfig {
+        &self.config
+    }
+
+    /// The rate the engine renders at: the device's.
+    pub fn sample_rate(&self) -> SampleRate {
+        self.config.sample_rate
+    }
+
+    /// Sends `command` to the engine, which applies it before the next buffer it
+    /// renders.
+    pub fn send(&mut self, command: PadCommand) {
+        if self.commands.push(command).is_err() {
+            tracing::warn!("engine command queue full; {command:?} dropped");
+        }
+    }
+
+    /// Gives `pad` the Chop `chop`, at the engine rate, or takes its Chop away with
+    /// `None`, from the next buffer the engine renders; the Pad's sounding Voices end.
+    /// The Chop it replaces comes back to be dropped here, off the audio thread
+    /// (ADR-0005).
+    pub fn set_chop(&mut self, pad: PadId, chop: Option<StereoBuffer>) {
+        self.drop_released();
+        if self.chop_swaps.push(ChopSwap { pad, chop }).is_err() {
+            tracing::warn!("engine Chop queue full; the Chop of Pad {pad} is not swapped");
+        }
+    }
+
+    /// Plays `source`, at the engine rate, from frame `from` of it, in place of any
+    /// Source playing.
+    pub fn play_source(&mut self, source: Arc<StereoBuffer>, from: FrameCount) {
+        self.send_source(SourceCommand::Play(source, from));
+    }
+
+    /// Stops the Source where it is.
+    pub fn stop_source(&mut self) {
+        self.send_source(SourceCommand::Stop);
+    }
+
+    fn send_source(&mut self, command: SourceCommand) {
+        self.drop_released();
+        if self.source_commands.push(command).is_err() {
+            tracing::warn!("engine Source queue full; command dropped");
+            return;
+        }
+        self.source_commands_sent = (self.source_commands_sent + 1) % COMMAND_COUNT_WRAP;
+    }
+
+    /// Where the Source player is: while it plays, the frame the device plays now by
+    /// the stream's clock, extrapolated from the last buffer the device asked for;
+    /// once it stopped, where it stopped.
+    pub fn source_playback(&mut self) -> SourcePlayback {
+        self.drop_released();
+        let report = self.source_report.load(Ordering::Acquire);
+        if (report >> REPORT_COUNT_SHIFT) as u32 != self.source_commands_sent {
+            return SourcePlayback::Pending;
+        }
+        let position = FrameCount((report & (REPORT_PLAYING - 1)) as usize);
+        if report & REPORT_PLAYING == 0 {
+            return SourcePlayback::Stopped(position);
+        }
+        // Read after the report's Acquire: at least as new as the report.
+        let origin = u128::from(self.source_origin.load(Ordering::Relaxed));
+        let elapsed = self.stream.now().as_nanos().saturating_sub(origin);
+        let rate = u128::from(self.config.sample_rate.hz());
+        let frames = (elapsed * rate + NANOS_PER_SECOND / 2) / NANOS_PER_SECOND;
+        SourcePlayback::Playing(FrameCount(frames as usize))
+    }
+
+    /// Drops the Sources and Chops the engine let go of.
+    pub fn drop_released(&mut self) {
+        while self.released_sources.pop().is_ok() {}
+        while self.released_chops.pop().is_ok() {}
     }
 
     /// Logs the errors the stream reported since the last call. Call it from the UI
@@ -105,13 +380,12 @@ where
 {
     device.build_output_stream(
         config,
-        move |data: &mut [T], _: &cpal::OutputCallbackInfo| renderer.render(data),
+        move |data: &mut [T], info: &cpal::OutputCallbackInfo| renderer.render(data, info),
         // cpal's CoreAudio host can call this on the audio thread (a processor
         // overload, a failed timestamp), so it only queues the error for
-        // `AudioOutput::log_errors` (ADR-0005).
-        move |err| {
-            let _ = errors.push(err);
-        },
+        // `AudioOutput::log_errors`, and leaks it when the queue is full: an error
+        // with an owned message must not be freed there (ADR-0005).
+        move |err| release(&mut errors, err),
         None,
     )
 }
@@ -120,8 +394,18 @@ where
 /// device's channel count.
 struct Renderer {
     engine: Engine,
-    commands: rtrb::Consumer<EngineCommand>,
+    chop_swaps: rtrb::Consumer<ChopSwap>,
+    released_chops: rtrb::Producer<StereoBuffer>,
+    commands: rtrb::Consumer<PadCommand>,
+    source_commands: rtrb::Consumer<SourceCommand>,
+    /// Source commands applied, wrapping at [`COMMAND_COUNT_WRAP`].
+    source_commands_applied: u32,
+    source_report: Arc<AtomicU64>,
+    source_origin: Arc<AtomicU64>,
+    released_sources: rtrb::Producer<Arc<StereoBuffer>>,
     channels: usize,
+    /// The device's rate, in Hz.
+    sample_rate: u128,
 }
 
 impl Renderer {
@@ -130,11 +414,46 @@ impl Renderer {
     /// two channels gets left and right on its first two and silence on the others.
     ///
     /// Runs on the audio thread: no allocation, lock, I/O or logging (ADR-0005).
-    fn render<T: SizedSample + FromSample<f32>>(&mut self, data: &mut [T]) {
+    fn render<T: SizedSample + FromSample<f32>>(
+        &mut self,
+        data: &mut [T],
+        info: &cpal::OutputCallbackInfo,
+    ) {
+        // Before the Pad commands: a press sent after a swap plays the new Chop.
+        while let Ok(ChopSwap { pad, chop }) = self.chop_swaps.pop() {
+            if let Some(old) = self.engine.set_chop(pad, chop) {
+                // The queue holds as many as the swap queue, and the UI drains it
+                // before each swap.
+                release(&mut self.released_chops, old);
+            }
+        }
         while let Ok(command) = self.commands.pop() {
             match command {
-                EngineCommand::PressPad => self.engine.press_pad(),
+                PadCommand::Press(pad) => self.engine.press_pad(pad),
+                PadCommand::Release(pad) => self.engine.release_pad(pad),
+                PadCommand::Stop(pad) => self.engine.stop_pad(pad),
+                PadCommand::SetSettings(pad, settings) => {
+                    self.engine.set_pad_settings(pad, settings);
+                }
             }
+        }
+        while let Ok(command) = self.source_commands.pop() {
+            match command {
+                SourceCommand::Play(source, from) => {
+                    if let Some(old) = self.engine.play_source(source, from) {
+                        // The queue holds more than the UI ever leaves in it.
+                        release(&mut self.released_sources, old);
+                    }
+                }
+                SourceCommand::Stop => self.engine.stop_source(),
+            }
+            self.source_commands_applied = (self.source_commands_applied + 1) % COMMAND_COUNT_WRAP;
+        }
+        if let Some((true, FrameCount(position))) = self.engine.source_position() {
+            // The buffer's first frame plays at the playback instant.
+            let played = position as u128 * NANOS_PER_SECOND / self.sample_rate;
+            let origin = info.timestamp().playback.as_nanos().saturating_sub(played);
+            self.source_origin.store(origin as u64, Ordering::Relaxed);
         }
         let mut stereo = [[0.0_f32; 2]; RENDER_STEP_FRAMES];
         for out in data.chunks_mut(RENDER_STEP_FRAMES * self.channels) {
@@ -152,6 +471,28 @@ impl Renderer {
                 }
             }
         }
+        self.report_source();
+    }
+
+    /// Publishes where the Source player is, for [`AudioOutput::source_playback`]: the
+    /// count of applied Source commands, whether it plays, and its position.
+    fn report_source(&self) {
+        let (playing, FrameCount(position)) = self
+            .engine
+            .source_position()
+            .unwrap_or((false, FrameCount(0)));
+        let report = (u64::from(self.source_commands_applied) << REPORT_COUNT_SHIFT)
+            | if playing { REPORT_PLAYING } else { 0 }
+            | (position as u64 & (REPORT_PLAYING - 1));
+        self.source_report.store(report, Ordering::Release);
+    }
+}
+
+/// Hands `old` back to the UI thread through `queue`, to be freed there. When the queue
+/// is full it is leaked rather than freed on the audio thread (ADR-0005).
+fn release<T>(queue: &mut rtrb::Producer<T>, old: T) {
+    if let Err(rtrb::PushError::Full(old)) = queue.push(old) {
+        std::mem::forget(old);
     }
 }
 
@@ -171,45 +512,87 @@ fn is_writable(format: SampleFormat) -> bool {
     )
 }
 
-/// A configuration `device` supports, and its sample format: 48 kHz when offered,
-/// otherwise the device's default rate; stereo `f32` when offered at that rate,
-/// otherwise the closest the device has (stereo first, then `f32`); buffers of 128
-/// frames, or the nearest size the device allows, or the device's default when it
-/// doesn't say.
+/// The device's name, as the Settings window shows it and `settings.json` keeps it.
+fn device_name(device: &cpal::Device) -> String {
+    device.description().map_or_else(
+        |_| UNNAMED_DEVICE.to_owned(),
+        |description| description.name().to_owned(),
+    )
+}
+
+/// The output device of `host` called `name`, or the default output device when `name`
+/// is `None` or `host` has no device of that name.
+fn output_device(host: &cpal::Host, name: Option<&str>) -> anyhow::Result<cpal::Device> {
+    if let Some(name) = name {
+        let named = host
+            .output_devices()
+            .context("list the output devices")?
+            .find(|device| device_name(device) == name);
+        match named {
+            Some(device) => return Ok(device),
+            None => tracing::warn!("{name} is not connected; using the default output device"),
+        }
+    }
+    host.default_output_device()
+        .context("there is no output device")
+}
+
+/// The configurations of `device` the app can write.
+fn writable_ranges(device: &cpal::Device) -> anyhow::Result<Vec<SupportedStreamConfigRange>> {
+    Ok(device
+        .supported_output_configs()
+        .with_context(|| format!("list the configurations of {}", device_name(device)))?
+        .filter(|range| range.channels() > 0 && is_writable(range.sample_format()))
+        .collect())
+}
+
+/// The configuration of `ranges` the engine plays best into at `rate`: stereo `f32`
+/// when offered, otherwise the closest (stereo first, then `f32`).
+fn best_range(
+    ranges: &[SupportedStreamConfigRange],
+    rate: u32,
+) -> Option<&SupportedStreamConfigRange> {
+    ranges
+        .iter()
+        .filter(|range| range.contains_rate(rate))
+        .max_by_key(|range| {
+            (
+                range.channels() == ENGINE_CHANNELS,
+                range.sample_format() == SampleFormat::F32,
+            )
+        })
+}
+
+/// A configuration `device` supports, and its sample format: the sample rate of
+/// `settings` when the device offers it, otherwise 48 kHz when offered, otherwise the
+/// device's default rate; the best channels and format at that rate (see
+/// [`best_range`]); buffers of the size `settings` asks for, or the nearest size the
+/// device allows, or the device's default when it doesn't say.
 fn stream_config(
     device: &cpal::Device,
+    settings: &Settings,
 ) -> anyhow::Result<(cpal::StreamConfig, cpal::SampleFormat)> {
-    let ranges: Vec<_> = device
-        .supported_output_configs()
-        .with_context(|| format!("list the configurations of {device}"))?
-        .filter(|range| range.channels() > 0 && is_writable(range.sample_format()))
-        .collect();
-    let best = |rate| {
-        ranges
-            .iter()
-            .filter(|range| range.contains_rate(rate))
-            .max_by_key(|range| {
-                (
-                    range.channels() == ENGINE_CHANNELS,
-                    range.sample_format() == SampleFormat::F32,
-                )
-            })
-    };
-    let (sample_rate, range) = match best(PREFERRED_SAMPLE_RATE.hz()) {
-        Some(range) => (PREFERRED_SAMPLE_RATE.hz(), range),
+    let ranges = writable_ranges(device)?;
+    let preferred = [settings.sample_rate(), Some(PREFERRED_SAMPLE_RATE)]
+        .into_iter()
+        .flatten()
+        .find_map(|rate| best_range(&ranges, rate.hz()).map(|range| (rate.hz(), range)));
+    let (sample_rate, range) = match preferred {
+        Some(found) => found,
         None => {
+            let name = device_name(device);
             let rate = device
                 .default_output_config()
-                .with_context(|| format!("read the default configuration of {device}"))?
+                .with_context(|| format!("read the default configuration of {name}"))?
                 .sample_rate();
-            let range = best(rate)
-                .with_context(|| format!("{device} offers no PCM output at {rate} Hz"))?;
+            let range = best_range(&ranges, rate)
+                .with_context(|| format!("{name} offers no PCM output at {rate} Hz"))?;
             (rate, range)
         }
     };
     let buffer_size = match *range.buffer_size() {
         cpal::SupportedBufferSize::Range { min, max } => {
-            cpal::BufferSize::Fixed(PREFERRED_BUFFER_FRAMES.clamp(min, max))
+            cpal::BufferSize::Fixed(settings.buffer_size.frames().clamp(min, max))
         }
         cpal::SupportedBufferSize::Unknown => cpal::BufferSize::Default,
     };
