@@ -46,11 +46,19 @@ fn dialogs(script: &Rc<RefCell<Script>>) -> ProjectDialogs {
     let restore = Rc::clone(script);
     let save_changes = Rc::clone(script);
     ProjectDialogs {
-        pick_project: Box::new(move || open.borrow_mut().projects.pop_front().flatten()),
+        pick_project: Box::new(move || {
+            open.borrow_mut()
+                .projects
+                .pop_front()
+                .expect("the test prepares every answer of the Open dialog")
+        }),
         pick_save_location: Box::new(move || {
             let mut script = save.borrow_mut();
             script.save_dialogs += 1;
-            script.save_locations.pop_front().flatten()
+            script
+                .save_locations
+                .pop_front()
+                .expect("the test prepares every answer of the Save As dialog")
         }),
         offer_restore: Box::new(move |name: &str| {
             let mut script = restore.borrow_mut();
@@ -980,4 +988,156 @@ fn unsaved_changes_a_fader_drag_in_progress_counts_as_unsaved() {
         harness.state().project().pad(a1).settings.volume.decibels() < -3.0,
         "the dragged volume is kept"
     );
+}
+
+#[test]
+fn unsaved_changes_quit_with_dont_save_leaves_no_recovery_copy_to_restore() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let folder = temp.path().join("Beat.s4mpler");
+    let saved = write_project(&folder, &[("break.wav", 4_410)]);
+    let files = tempfile::tempdir().expect("a temporary folder");
+    let wav = files.path().join("snare.wav");
+    std::fs::write(&wav, wav_bytes(4_410, 0.5)).expect("the WAV is written");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(
+        &device,
+        &temp.path().join("Untitled.s4mpler"),
+        vec![wav],
+        &script,
+    );
+    set_clock(&mut harness, 1_000.0);
+    open(&mut harness, &script, &folder);
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
+    set_clock(&mut harness, 1_060.0);
+    assert!(
+        folder.join(".recovery/project.json").exists(),
+        "the edit has a recovery copy"
+    );
+    script
+        .borrow_mut()
+        .save_changes
+        .push_back(SaveChanges::DontSave);
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Q);
+    // Frames after the answer, past the next recovery copy's time, write none.
+    set_clock(&mut harness, 1_200.0);
+    drop(harness);
+
+    let reopened = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(
+        &device,
+        &temp.path().join("A.s4mpler"),
+        Vec::new(),
+        &reopened,
+    );
+    open(&mut harness, &reopened, &folder);
+    assert!(
+        reopened.borrow().restore_offers.is_empty(),
+        "no restore is offered"
+    );
+    assert_eq!(harness.state().project(), &saved);
+}
+
+#[test]
+fn unsaved_changes_dont_save_starts_the_new_project_without_saving() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled.s4mpler");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, _) = start_with_unsaved_import(&device, &untitled, temp.path(), &script);
+    script
+        .borrow_mut()
+        .save_changes
+        .push_back(SaveChanges::DontSave);
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::N);
+
+    assert_eq!(script.borrow().save_changes_asked, ["Untitled"]);
+    assert_eq!(harness.state().project(), &Project::new());
+    assert_eq!(script.borrow().save_dialogs, 0, "nothing is saved");
+    assert!(!untitled.join("project.json").exists(), "nothing is saved");
+}
+
+#[test]
+fn unsaved_changes_cancel_leaves_the_project_and_its_history_after_open() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let other = temp.path().join("Beat.s4mpler");
+    write_project(&other, &[("break.wav", 4_410)]);
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, edited) = start_with_unsaved_import(
+        &device,
+        &temp.path().join("Untitled.s4mpler"),
+        temp.path(),
+        &script,
+    );
+    script
+        .borrow_mut()
+        .save_changes
+        .push_back(SaveChanges::Cancel);
+
+    // No answer is prepared for the Open dialog: Cancel doesn't open it.
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::O);
+
+    assert_eq!(script.borrow().save_changes_asked, ["Untitled"]);
+    assert_eq!(harness.state().project(), &edited, "the Project is kept");
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Z);
+    assert_eq!(
+        harness.state().project(),
+        &Project::new(),
+        "the history is kept: undo takes the import back"
+    );
+}
+
+#[test]
+fn unsaved_changes_quit_with_save_saves_then_quits() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let target = temp.path().join("Kicks.s4mpler");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, edited) = start_with_unsaved_import(
+        &device,
+        &temp.path().join("Untitled.s4mpler"),
+        temp.path(),
+        &script,
+    );
+    {
+        let mut script = script.borrow_mut();
+        script.save_changes.push_back(SaveChanges::Save);
+        script.save_locations.push_back(Some(target.clone()));
+    }
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Q);
+
+    assert_eq!(script.borrow().save_changes_asked, ["Untitled"]);
+    assert_eq!(script.borrow().save_dialogs, 1, "Save acts as Save As");
+    assert!(harness.state().is_quitting());
+    assert_eq!(
+        OpenProject::load(&target)
+            .expect("the saved Project loads")
+            .project(),
+        &edited
+    );
+}
+
+#[test]
+fn unsaved_changes_the_close_button_with_dont_save_closes_without_saving() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled.s4mpler");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, _) = start_with_unsaved_import(&device, &untitled, temp.path(), &script);
+    script
+        .borrow_mut()
+        .save_changes
+        .push_back(SaveChanges::DontSave);
+
+    click_close_button(&mut harness);
+
+    assert_eq!(script.borrow().save_changes_asked, ["Untitled"]);
+    assert!(!close_cancelled(&harness));
+    assert!(harness.state().is_quitting());
+    assert_eq!(script.borrow().save_dialogs, 0, "nothing is saved");
+    assert!(!untitled.join("project.json").exists(), "nothing is saved");
 }

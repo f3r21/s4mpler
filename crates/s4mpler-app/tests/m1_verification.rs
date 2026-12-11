@@ -96,8 +96,14 @@ fn dialogs(open: Option<PathBuf>, save: Option<PathBuf>) -> ProjectDialogs {
     let open = Rc::new(RefCell::new(VecDeque::from_iter(open)));
     let save = Rc::new(RefCell::new(VecDeque::from_iter(save)));
     ProjectDialogs {
-        pick_project: Box::new(move || open.borrow_mut().pop_front()),
-        pick_save_location: Box::new(move || save.borrow_mut().pop_front()),
+        pick_project: Box::new(move || {
+            let answer = open.borrow_mut().pop_front();
+            Some(answer.expect("the test prepares every answer of the Open dialog"))
+        }),
+        pick_save_location: Box::new(move || {
+            let answer = save.borrow_mut().pop_front();
+            Some(answer.expect("the test prepares every answer of the Save As dialog"))
+        }),
         offer_restore: Box::new(|_| false),
         ..ProjectDialogs::default()
     }

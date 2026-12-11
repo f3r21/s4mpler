@@ -328,8 +328,8 @@ impl App {
         Ok(app)
     }
 
-    /// Answers File > New, Open…, Save and Save As… with `dialogs`; without them, the
-    /// user cancels every dialog.
+    /// Answers File > New, Open…, Save, Save As… and Quit with `dialogs`; without them,
+    /// any dialog the app opens panics (see [`ProjectDialogs::default`]).
     #[must_use]
     pub fn with_project_dialogs(mut self, dialogs: ProjectDialogs) -> Self {
         self.dialogs = dialogs;

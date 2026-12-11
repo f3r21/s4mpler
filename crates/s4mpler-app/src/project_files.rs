@@ -40,15 +40,22 @@ pub enum SaveChanges {
 }
 
 impl Default for ProjectDialogs {
-    /// Dialogs the user always cancels.
+    /// Dialogs with no answer prepared: each panics when it is asked, so an app driven
+    /// without dialogs, as in tests, never has one cancelled silently. The shipped app
+    /// replaces all of them before its first frame.
     fn default() -> Self {
         Self {
-            pick_project: Box::new(|| None),
-            pick_save_location: Box::new(|| None),
-            offer_restore: Box::new(|_| false),
-            ask_to_save_changes: Box::new(|_| SaveChanges::Cancel),
+            pick_project: Box::new(|| unanswered("the Open dialog")),
+            pick_save_location: Box::new(|| unanswered("the Save As dialog")),
+            offer_restore: Box::new(|_| unanswered("the offer to restore a recovery copy")),
+            ask_to_save_changes: Box::new(|_| unanswered("the question whether to save changes")),
         }
     }
+}
+
+/// Panics: `dialog` was asked and no answer was prepared for it.
+fn unanswered(dialog: &str) -> ! {
+    panic!("{dialog} was asked with no answer prepared")
 }
 
 /// A new folder under the temporary directory for an untitled Project; it is created

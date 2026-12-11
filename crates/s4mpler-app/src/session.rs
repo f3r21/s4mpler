@@ -122,7 +122,12 @@ impl App {
         };
         match (self.dialogs.ask_to_save_changes)(&name) {
             SaveChanges::Save => self.save_project(),
-            SaveChanges::DontSave => true,
+            SaveChanges::DontSave => {
+                if let Err(err) = Project::discard_recovery(&self.project_folder) {
+                    tracing::warn!("the recovery copy can't be removed: {err}");
+                }
+                true
+            }
             SaveChanges::Cancel => false,
         }
     }
@@ -224,8 +229,12 @@ impl App {
 
     /// Writes the recovery copy when `RECOVERY_INTERVAL` has passed and the Project
     /// changed since it was last written, and asks egui to wake up when the next one is
-    /// due.
+    /// due. Writes none once the app is quitting.
     pub(crate) fn keep_recovery_copy(&mut self, ctx: &egui::Context) {
+        if self.quitting {
+            // The user answered whether to keep the changes: nothing to recover.
+            return;
+        }
         let now = ctx.input(|input| input.time);
         let due = *self.recovery_due.get_or_insert(now + RECOVERY_INTERVAL);
         if now >= due {
