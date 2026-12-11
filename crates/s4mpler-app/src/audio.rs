@@ -7,7 +7,7 @@ use anyhow::Context as _;
 use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
 use cpal::{FromSample, SampleFormat, SizedSample, SupportedStreamConfigRange};
 use s4mpler_engine::{
-    Engine, FrameCount, PAD_COUNT, PadId, PadSettings, Pads, SampleRate, StereoBuffer,
+    Engine, FrameCount, MAX_VOICES, PAD_COUNT, PadId, PadSettings, Pads, SampleRate, StereoBuffer,
 };
 
 use crate::settings::{BufferSize, Settings};
@@ -29,9 +29,13 @@ const UNNAMED_DEVICE: &str = "Unnamed device";
 const ENGINE_CHANNELS: u16 = 2;
 /// Commands waiting for the audio thread; a full queue drops new ones.
 const COMMAND_QUEUE_CAPACITY: usize = 64;
-/// Chop swaps waiting for the audio thread, and Chops waiting to be dropped by the UI:
-/// room for every Pad's Chop to change twice before the audio thread runs.
+/// Chop swaps waiting for the audio thread: room for every Pad's Chop to change twice
+/// before the audio thread runs.
 const CHOP_QUEUE_CAPACITY: usize = 2 * PAD_COUNT;
+/// Chops waiting to be dropped by the UI: one per swap the UI sent since it last
+/// drained the queue, plus the replaced Chops the engine kept while Voices faded out
+/// with them, at most one per Voice, stolen ones included.
+const RELEASED_CHOP_QUEUE_CAPACITY: usize = CHOP_QUEUE_CAPACITY + 2 * MAX_VOICES;
 /// Stream errors waiting to be logged; a full queue drops new ones.
 const ERROR_QUEUE_CAPACITY: usize = 64;
 /// Frames the engine renders per step of the audio callback, into a buffer on the
@@ -214,7 +218,8 @@ impl AudioOutput {
         let source_report = Arc::new(AtomicU64::new(0));
         let source_origin = Arc::new(AtomicU64::new(0));
         let (chop_swaps, chop_swap_queue) = rtrb::RingBuffer::new(CHOP_QUEUE_CAPACITY);
-        let (released_chops_in, released_chops) = rtrb::RingBuffer::new(CHOP_QUEUE_CAPACITY);
+        let (released_chops_in, released_chops) =
+            rtrb::RingBuffer::new(RELEASED_CHOP_QUEUE_CAPACITY);
         let renderer = Renderer {
             engine,
             chop_swaps: chop_swap_queue,
@@ -422,8 +427,7 @@ impl Renderer {
         // Before the Pad commands: a press sent after a swap plays the new Chop.
         while let Ok(ChopSwap { pad, chop }) = self.chop_swaps.pop() {
             if let Some(old) = self.engine.set_chop(pad, chop) {
-                // The queue holds as many as the swap queue, and the UI drains it
-                // before each swap.
+                // The queue holds what can come back between two drains by the UI.
                 release(&mut self.released_chops, old);
             }
         }
@@ -460,8 +464,7 @@ impl Renderer {
             let stereo = &mut stereo[..out.len() / self.channels];
             self.engine.process(stereo);
             while let Some(old) = self.engine.released_chop() {
-                // At most one Chop per swap comes back, and the UI drains the queue
-                // before each swap.
+                // The queue holds what can come back between two drains by the UI.
                 release(&mut self.released_chops, old);
             }
             for (frame, &[left, right]) in out.chunks_exact_mut(self.channels).zip(&*stereo) {

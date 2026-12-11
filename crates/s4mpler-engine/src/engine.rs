@@ -240,6 +240,14 @@ impl Voice {
             elapsed: 0,
         });
     }
+
+    /// Makes the Voice fade out over `frames` frames, unless it already is stopping.
+    fn stop(&mut self, frames: usize) {
+        if self.stage != Stage::Stopping {
+            self.stage = Stage::Stopping;
+            self.fade_out(frames);
+        }
+    }
 }
 
 /// The frame of `chop` at `position`, in Chop frames from its start, or from its end
@@ -484,10 +492,7 @@ impl Engine {
             for voice in self.voices.iter_mut().chain(&mut self.stolen).flatten() {
                 if plays_old(voice) {
                     voice.chop = ChopSlot::Replaced(slot);
-                    if voice.stage != Stage::Stopping {
-                        voice.stage = Stage::Stopping;
-                        voice.fade_out(frames);
-                    }
+                    voice.stop(frames);
                 }
             }
             self.replaced[slot] = old;
@@ -501,16 +506,16 @@ impl Engine {
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn released_chop(&mut self) -> Option<StereoBuffer> {
         real_time(|| {
-            let mut played = [false; REPLACED_CHOPS];
+            let mut in_use = [false; REPLACED_CHOPS];
             for voice in self.voices.iter().chain(&self.stolen).flatten() {
                 if let ChopSlot::Replaced(slot) = voice.chop {
-                    played[slot] = true;
+                    in_use[slot] = true;
                 }
             }
             self.replaced
                 .iter_mut()
-                .zip(played)
-                .find_map(|(chop, played)| if played { None } else { chop.take() })
+                .zip(in_use)
+                .find_map(|(chop, in_use)| if in_use { None } else { chop.take() })
         })
     }
 
@@ -589,10 +594,7 @@ impl Engine {
     /// Lets `voice`, stolen to make room, fade out over [`STOP_FADE`] unless it already
     /// is. When 64 stolen Voices still fade, the oldest of them ends at once.
     fn steal(&mut self, mut voice: Voice) {
-        if voice.stage != Stage::Stopping {
-            voice.stage = Stage::Stopping;
-            voice.fade_out(self.frames_in(STOP_FADE).max(1));
-        }
+        voice.stop(self.frames_in(STOP_FADE).max(1));
         let slot = self
             .stolen
             .iter()
@@ -609,9 +611,8 @@ impl Engine {
     fn stop_voices(&mut self, stops: impl Fn(PadId, &Pads) -> bool) {
         let frames = self.frames_in(STOP_FADE).max(1);
         for voice in self.voices.iter_mut().flatten() {
-            if voice.stage != Stage::Stopping && stops(voice.pad, &self.pads) {
-                voice.stage = Stage::Stopping;
-                voice.fade_out(frames);
+            if stops(voice.pad, &self.pads) {
+                voice.stop(frames);
             }
         }
     }
