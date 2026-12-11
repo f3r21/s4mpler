@@ -248,18 +248,20 @@ fn m1_ac_03_a_15_minute_mp3_is_playable_within_3_s_of_the_import_starting() {
     std::fs::write(&long, noise.repeat(copies as usize)).expect("the test file is written");
 
     let times: Vec<_> = (0..IMPORTS)
-        .map(|_| {
+        .map(|import| {
             let project = tempfile::tempdir().expect("a temporary folder");
             let device = SimulatedDevice::new();
             let mut harness = start_app_in(&device, project.path(), Vec::new());
 
             let started = std::time::Instant::now();
             drop_files(&mut harness, std::slice::from_ref(&long));
-            let source = harness.state().project().sources()[0].id;
-            assert!(harness.state().is_playable(source));
-            let elapsed = started.elapsed();
-
             let source = &harness.state().project().sources()[0];
+            let playable = harness.state().is_playable(source.id);
+            let elapsed = started.elapsed();
+            // Printed before any check, so a failing run still shows the times so far.
+            println!("M1-AC-03 import {} of {IMPORTS}: {elapsed:?}", import + 1);
+
+            assert!(playable, "the Source is playable once the import returns");
             assert_eq!(source.length, SourceFrames(copies * NOISE_MP3_FRAMES));
             assert!(
                 source.length.0 > 14 * 60 * 44_100 + 59 * 44_100,
