@@ -440,11 +440,7 @@ fn set_chop(pad: PadId, chop: StereoBuffer, at: u64) -> PadEvent {
 /// rendering up to `faded`, the first frame after the fade, and it is back one frame
 /// later and still the only one after `length` frames.
 fn assert_old_chop_comes_back_at(pads: &Pads, events: &[PadEvent], faded: usize, length: usize) {
-    let released = |length| {
-        render_offline(settings(length), pads, events)
-            .expect("rates match")
-            .released_chops
-    };
+    let released = |length| released_by(pads, events, length);
     assert_eq!(released(faded), 0, "back before its last Voice faded out");
     assert_eq!(
         released(faded + 1),
@@ -452,6 +448,14 @@ fn assert_old_chop_comes_back_at(pads: &Pads, events: &[PadEvent], faded: usize,
         "not back once its last Voice faded out"
     );
     assert_eq!(released(length), 1, "Chops back by the end of the render");
+}
+
+/// How many replaced Chops the engine has handed back after rendering `length` frames
+/// of `pads` with `events`.
+fn released_by(pads: &Pads, events: &[PadEvent], length: usize) -> usize {
+    render_offline(settings(length), pads, events)
+        .expect("rates match")
+        .released_chops
 }
 
 #[test]
@@ -584,6 +588,105 @@ fn issue_48_a_replaced_chop_comes_back_only_after_its_last_voice_has_faded() {
         "after both fades",
     );
     assert_old_chop_comes_back_at(&pads, &events, 112 + FADE_FRAMES, 400);
+}
+
+#[test]
+fn issue_48_taking_a_chop_away_under_sounding_voices_fades_them_within_2_ms() {
+    let emptied = pad(Bank::A, 1);
+    let mut pads = Pads::new();
+    pads[emptied].chop = Some(constant(0.25, 48_000));
+    pads[emptied].settings.voice_mode = VoiceMode::Poly;
+    let events = [
+        press(emptied, 0),
+        press(emptied, 0),
+        PadEvent::SetChop {
+            pad: emptied,
+            chop: None,
+            at: OutputFrame(100),
+        },
+        press(emptied, 300),
+    ];
+
+    let output = render_offline(settings(400), &pads, &events)
+        .expect("rates match")
+        .audio;
+
+    assert_level(&output, 0..100, 0.5, "two Voices of the Chop");
+    assert_max_step(
+        &output,
+        100..400,
+        0.5 / FADE_FRAMES as f32,
+        "the Chop fading out",
+    );
+    assert_level(
+        &output,
+        100 + FADE_FRAMES..400,
+        0.0,
+        "after the fade, and a press of the Pad without a Chop",
+    );
+    assert_old_chop_comes_back_at(&pads, &events, 100 + FADE_FRAMES, 400);
+}
+
+#[test]
+fn issue_48_a_pad_replaced_twice_during_one_fade_hands_back_each_chop_after_its_own_voices() {
+    let replaced = pad(Bank::A, 1);
+    let mut pads = Pads::new();
+    pads[replaced].chop = Some(constant(0.25, 48_000));
+    pads[replaced].settings.voice_mode = VoiceMode::Poly;
+    // The first Chop's Voice fades out over frames 100 to 196. The second Chop's
+    // Voice starts at frame 120 and fades out over frames 150 to 246, when the third
+    // Chop replaces it.
+    let events = [
+        press(replaced, 0),
+        set_chop(replaced, constant(0.125, 48_000), 100),
+        press(replaced, 120),
+        set_chop(replaced, constant(0.0625, 48_000), 150),
+        press(replaced, 300),
+    ];
+
+    let output = render_offline(settings(400), &pads, &events)
+        .expect("rates match")
+        .audio;
+
+    assert_level(&output, 0..100, 0.25, "the first Chop");
+    // From frame 121, past the second Chop's Voice's start, both Voices fall by at
+    // most 1/96 of their level per frame.
+    assert_max_step(
+        &output,
+        121..300,
+        (0.25 + 0.125) / FADE_FRAMES as f32,
+        "both Voices fading out",
+    );
+    assert_level(&output, 150 + FADE_FRAMES..300, 0.0, "after both fades");
+    assert_level(
+        &output,
+        300..400,
+        0.0625,
+        "a new press plays the third Chop",
+    );
+    let first_faded = 100 + FADE_FRAMES;
+    let second_faded = 150 + FADE_FRAMES;
+    assert_eq!(
+        released_by(&pads, &events, first_faded),
+        0,
+        "back too early"
+    );
+    assert_eq!(
+        released_by(&pads, &events, first_faded + 1),
+        1,
+        "the first Chop is not back once its Voice faded out"
+    );
+    assert_eq!(
+        released_by(&pads, &events, second_faded),
+        1,
+        "the second Chop is back before its Voice faded out"
+    );
+    assert_eq!(
+        released_by(&pads, &events, second_faded + 1),
+        2,
+        "the second Chop is not back once its Voice faded out"
+    );
+    assert_eq!(released_by(&pads, &events, 400), 2, "Chops back by the end");
 }
 
 /// A Chop of `length` frames of a sine at `frequency` Hz and amplitude 0.5, the same
