@@ -19,5 +19,5 @@ pub use pad::{
     Bank, ChokeGroup, Filter, FilterType, PAD_COUNT, PADS_PER_BANK, Pad, PadId, PadSettings, Pads,
     TriggerMode, VoiceMode,
 };
-pub use render::{PadEvent, RenderSettings, render_offline};
+pub use render::{OfflineRender, PadEvent, RenderSettings, render_offline};
 pub use test_sound::test_sound;

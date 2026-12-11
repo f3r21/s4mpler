@@ -45,7 +45,7 @@ Each target is checked automatically on the CI runner (GitHub-hosted macOS, Appl
 ### Audio
 
 - The engine runs at the output device's sample rate. Each Source is converted to that rate when loaded (and again if the device rate changes); the original file stays untouched in the Project.
-- At most 64 Voices sound at once. When a 65th is needed, the oldest Voice already in release is stopped; if none is in release, the oldest Voice is stopped.
+- At most 64 Voices sound at once. When a 65th is needed, the oldest Voice already in release is stopped; if none is in release, the oldest Voice is stopped. The stolen Voice fades out over 2 ms and may keep sounding for that fade on top of the 64.
 - Offline renders used by tests and Exports run at the engine's current rate, which defaults to 48 kHz.
 
 ### Pads and keyboard

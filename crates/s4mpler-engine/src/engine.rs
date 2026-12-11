@@ -8,11 +8,14 @@ use crate::{
     TriggerMode, VoiceMode,
 };
 
-/// At most this many Voices sound at once.
+/// At most this many Voices sound at once, besides stolen Voices in their 2 ms fade.
 pub const MAX_VOICES: usize = 64;
-/// How long a stopped Voice takes to fade out: by Mono restart, a Choke Group or a
-/// stop-Pad event.
+/// How long a stopped Voice takes to fade out: by Mono restart, a Choke Group, a
+/// stop-Pad event or Voice stealing.
 const STOP_FADE: Duration = Duration::from_millis(2);
+/// Replaced Chops the engine can keep while Voices fade out with them: one per Voice,
+/// stolen ones included, so it never runs out while they are handed back.
+const REPLACED_CHOPS: usize = 2 * MAX_VOICES;
 /// How long the end of a looping Chop crosses into its start.
 const LOOP_CROSSFADE: Duration = Duration::from_millis(10);
 
@@ -35,10 +38,21 @@ enum Stage {
     Stopping,
 }
 
+/// Where a Voice reads its Chop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ChopSlot {
+    /// The Chop its Pad holds.
+    Pad,
+    /// A Chop its Pad held before, kept at this index of `Engine::replaced` while the
+    /// Voice fades out.
+    Replaced(usize),
+}
+
 /// One sounding instance of a Pad's Chop.
 #[derive(Clone, Copy, Debug)]
 struct Voice {
     pad: PadId,
+    chop: ChopSlot,
     /// When the Voice started, in Voices started by the engine: lower is older.
     started: u64,
     /// Frames the Voice has played so far.
@@ -155,6 +169,7 @@ impl Voice {
         let octaves = f64::from(settings.semitones) / 12.0 + f64::from(settings.cents) / 1200.0;
         Self {
             pad,
+            chop: ChopSlot::Pad,
             started,
             played: 0,
             rate: octaves.exp2(),
@@ -225,6 +240,14 @@ impl Voice {
             elapsed: 0,
         });
     }
+
+    /// Makes the Voice fade out over `frames` frames, unless it already is stopping.
+    fn stop(&mut self, frames: usize) {
+        if self.stage != Stage::Stopping {
+            self.stage = Stage::Stopping;
+            self.fade_out(frames);
+        }
+    }
 }
 
 /// The frame of `chop` at `position`, in Chop frames from its start, or from its end
@@ -288,6 +311,12 @@ pub struct Engine {
     pads: Pads,
     /// Free slots are `None`; the order of slots means nothing.
     voices: [Option<Voice>; MAX_VOICES],
+    /// Voices stolen to make room, fading out over [`STOP_FADE`] outside the limit of
+    /// [`MAX_VOICES`]. Free slots are `None`.
+    stolen: [Option<Voice>; MAX_VOICES],
+    /// Chops replaced while Voices played them, kept until those Voices have faded
+    /// out and [`Engine::released_chop`] hands them back. Free slots are `None`.
+    replaced: [Option<StereoBuffer>; REPLACED_CHOPS],
     /// Voices started so far.
     started: u64,
     /// The Source last played, if any.
@@ -313,6 +342,8 @@ impl Engine {
             sample_rate,
             pads,
             voices: [None; MAX_VOICES],
+            stolen: [None; MAX_VOICES],
+            replaced: std::array::from_fn(|_| None),
             started: 0,
             source: None,
         })
@@ -320,8 +351,8 @@ impl Engine {
 
     /// Starts a Voice of `pad` at the next frame [`Engine::process`] renders. A Pad
     /// without a Chop stays silent. When [`MAX_VOICES`] already sound, the oldest
-    /// Voice in release or fading out or, if none is, the oldest Voice stops at once to
-    /// make room.
+    /// Voice in release or fading out or, if none is, the oldest Voice makes room: it
+    /// fades out over 2 ms beside the others.
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn press_pad(&mut self, pad: PadId) {
         real_time(|| {
@@ -338,6 +369,9 @@ impl Engine {
                 });
             }
             let slot = self.free_slot();
+            if let Some(voice) = self.voices[slot].take() {
+                self.steal(voice);
+            }
             self.voices[slot] = Some(Voice::new(pad, self.started, &settings, self.sample_rate));
             self.started += 1;
         });
@@ -417,10 +451,13 @@ impl Engine {
     }
 
     /// Gives `pad` the Chop `chop`, which must be at the engine rate, or takes its Chop
-    /// away with `None`. The Pad's sounding Voices end at once: they can't go on with
-    /// audio they did not start with. Returns the Chop the Pad no longer holds, its old
-    /// one, or `chop` itself, unchanged, when it is not at the engine rate. The caller
-    /// drops it off the audio thread (ADR-0005).
+    /// away with `None`. Voices started from now on play `chop`; the Pad's sounding
+    /// Voices fade out over 2 ms with the Chop they started with, which the engine
+    /// keeps until then and hands back through [`Engine::released_chop`].
+    ///
+    /// Returns the Chop to drop now: the old one when no Voice plays it, or `chop`
+    /// itself, unchanged, when it is not at the engine rate. The caller drops it off
+    /// the audio thread (ADR-0005).
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn set_chop(&mut self, pad: PadId, chop: Option<StereoBuffer>) -> Option<StereoBuffer> {
         real_time(|| {
@@ -430,12 +467,55 @@ impl Engine {
             {
                 return chop;
             }
-            for slot in &mut self.voices {
-                if slot.is_some_and(|voice| voice.pad == pad) {
-                    *slot = None;
+            let old = std::mem::replace(&mut self.pads[pad].chop, chop);
+            let plays_old = |voice: &Voice| voice.pad == pad && voice.chop == ChopSlot::Pad;
+            if !self
+                .voices
+                .iter()
+                .chain(&self.stolen)
+                .flatten()
+                .any(plays_old)
+            {
+                return old;
+            }
+            let Some(slot) = self.replaced.iter().position(Option::is_none) else {
+                // Not reached while the caller takes the released Chops back: there is
+                // a slot per Voice. Otherwise the Voices end at once.
+                for slot in self.voices.iter_mut().chain(&mut self.stolen) {
+                    if slot.as_ref().is_some_and(plays_old) {
+                        *slot = None;
+                    }
+                }
+                return old;
+            };
+            let frames = self.frames_in(STOP_FADE).max(1);
+            for voice in self.voices.iter_mut().chain(&mut self.stolen).flatten() {
+                if plays_old(voice) {
+                    voice.chop = ChopSlot::Replaced(slot);
+                    voice.stop(frames);
                 }
             }
-            std::mem::replace(&mut self.pads[pad].chop, chop)
+            self.replaced[slot] = old;
+            None
+        })
+    }
+
+    /// A Chop that [`Engine::set_chop`] replaced and whose Voices have all faded out,
+    /// if any; call it until it returns `None`. The caller drops it off the audio
+    /// thread (ADR-0005).
+    #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn released_chop(&mut self) -> Option<StereoBuffer> {
+        real_time(|| {
+            let mut in_use = [false; REPLACED_CHOPS];
+            for voice in self.voices.iter().chain(&self.stolen).flatten() {
+                if let ChopSlot::Replaced(slot) = voice.chop {
+                    in_use[slot] = true;
+                }
+            }
+            self.replaced
+                .iter_mut()
+                .zip(in_use)
+                .find_map(|(chop, in_use)| if in_use { None } else { chop.take() })
         })
     }
 
@@ -444,9 +524,13 @@ impl Engine {
     pub fn process(&mut self, out: &mut [[f32; 2]]) {
         real_time(|| {
             out.fill([0.0, 0.0]);
-            for slot in &mut self.voices {
+            for slot in self.voices.iter_mut().chain(&mut self.stolen) {
                 let Some(voice) = slot else { continue };
-                let Some(chop) = &self.pads[voice.pad].chop else {
+                let chop = match voice.chop {
+                    ChopSlot::Pad => &self.pads[voice.pad].chop,
+                    ChopSlot::Replaced(index) => &self.replaced[index],
+                };
+                let Some(chop) = chop else {
                     *slot = None;
                     continue;
                 };
@@ -488,7 +572,7 @@ impl Engine {
 }
 
 impl Engine {
-    /// The index of a free Voice slot, stopping a Voice to free one if needed.
+    /// The index of a free Voice slot, or of the Voice to steal when none is free.
     fn free_slot(&self) -> usize {
         let oldest = |in_release: bool| {
             self.voices
@@ -507,14 +591,28 @@ impl Engine {
             .expect("with every slot taken, some Voice is the oldest")
     }
 
+    /// Lets `voice`, stolen to make room, fade out over [`STOP_FADE`] unless it already
+    /// is. When [`MAX_VOICES`] stolen Voices still fade, the oldest of them ends at once.
+    fn steal(&mut self, mut voice: Voice) {
+        voice.stop(self.frames_in(STOP_FADE).max(1));
+        let slot = self
+            .stolen
+            .iter()
+            .position(Option::is_none)
+            .or_else(|| {
+                (0..MAX_VOICES).min_by_key(|&slot| self.stolen[slot].map(|voice| voice.started))
+            })
+            .expect("there are stolen Voice slots");
+        self.stolen[slot] = Some(voice);
+    }
+
     /// Fades out, over [`STOP_FADE`], every Voice not already stopping whose Pad
     /// `stops` accepts, given the Pads.
     fn stop_voices(&mut self, stops: impl Fn(PadId, &Pads) -> bool) {
         let frames = self.frames_in(STOP_FADE).max(1);
         for voice in self.voices.iter_mut().flatten() {
-            if voice.stage != Stage::Stopping && stops(voice.pad, &self.pads) {
-                voice.stage = Stage::Stopping;
-                voice.fade_out(frames);
+            if stops(voice.pad, &self.pads) {
+                voice.stop(frames);
             }
         }
     }

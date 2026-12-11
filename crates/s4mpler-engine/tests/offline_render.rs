@@ -59,7 +59,9 @@ fn m0_ac_06_pad_event_at_frame_0_matches_golden() {
     pads[pad(Bank::A, 1)].chop = Some(test_sound());
     let events = [press(pad(Bank::A, 1), 0)];
 
-    let output = render_offline(settings(100 * 128), &pads, &events).expect("rates match");
+    let output = render_offline(settings(100 * 128), &pads, &events)
+        .expect("rates match")
+        .audio;
 
     assert_matches_golden("m0_ac_06_pad_event_at_frame_0", &output, 1e-6);
 }
@@ -71,7 +73,9 @@ fn m1_ac_11_a_press_starts_a_voice_in_the_next_rendered_buffer() {
     // The press arrives between two buffers of 128 frames.
     let events = [press(pad(Bank::C, 7), 256)];
 
-    let output = render_offline(settings(512), &pads, &events).expect("rates match");
+    let output = render_offline(settings(512), &pads, &events)
+        .expect("rates match")
+        .audio;
 
     for (frame, &[left, right]) in output.frames().iter().enumerate() {
         let expected = if frame == 256 { 1.0 } else { 0.0 };
@@ -85,7 +89,9 @@ fn m1_ac_11_a_pad_without_a_chop_stays_silent() {
     pads[pad(Bank::A, 1)].chop = Some(constant(0.5, 1024));
     let events = [press(pad(Bank::A, 2), 0), press(pad(Bank::D, 16), 100)];
 
-    let output = render_offline(settings(1024), &pads, &events).expect("rates match");
+    let output = render_offline(settings(1024), &pads, &events)
+        .expect("rates match")
+        .audio;
 
     assert!(
         output
@@ -107,7 +113,9 @@ fn m1_ac_16_a_held_gate_pad_sounds_and_enters_release_when_released() {
     pads[a1].settings.release = Duration::from_millis(10);
     let events = [press(a1, 0), release(a1, 1000)];
 
-    let output = render_offline(settings(2000), &pads, &events).expect("rates match");
+    let output = render_offline(settings(2000), &pads, &events)
+        .expect("rates match")
+        .audio;
 
     let left = |frame: usize| output.frames()[frame][0];
     for frame in 0..=1000 {
@@ -137,7 +145,9 @@ fn m1_ac_16_releasing_a_one_shot_pad_does_not_change_its_voice() {
     pads[a1].settings.release = Duration::from_millis(10);
     let events = [press(a1, 0), release(a1, 1000)];
 
-    let output = render_offline(settings(2000), &pads, &events).expect("rates match");
+    let output = render_offline(settings(2000), &pads, &events)
+        .expect("rates match")
+        .audio;
 
     for (frame, &[left, right]) in output.frames().iter().enumerate() {
         assert_eq!((left, right), (0.5, 0.5), "frame {frame}");
@@ -165,7 +175,9 @@ fn m1_ac_17_pressing_a_sounding_mono_pad_fades_its_voice_and_starts_a_new_one() 
     pads[a1].settings.voice_mode = VoiceMode::Mono;
     let events = [press(a1, 0), press(a1, 1000)];
 
-    let output = render_offline(settings(4000), &pads, &events).expect("rates match");
+    let output = render_offline(settings(4000), &pads, &events)
+        .expect("rates match")
+        .audio;
 
     assert_level(&output, 0..1000, 0.5, "one Voice");
     assert!(
@@ -188,7 +200,9 @@ fn m1_ac_17_pressing_a_sounding_poly_pad_layers_both_voices() {
     pads[a1].settings.voice_mode = VoiceMode::Poly;
     let events = [press(a1, 0), press(a1, 1000)];
 
-    let output = render_offline(settings(4000), &pads, &events).expect("rates match");
+    let output = render_offline(settings(4000), &pads, &events)
+        .expect("rates match")
+        .audio;
 
     assert_level(&output, 0..1000, 0.25, "one Voice");
     assert_level(&output, 1000..4000, 0.5, "both Voices");
@@ -219,7 +233,9 @@ fn m1_ac_18_starting_a_pad_fades_the_other_pads_of_its_choke_group_only() {
         press(closed_hat, 1000),
     ];
 
-    let output = render_offline(settings(4000), &pads, &events).expect("rates match");
+    let output = render_offline(settings(4000), &pads, &events)
+        .expect("rates match")
+        .audio;
 
     assert_level(
         &output,
@@ -252,7 +268,9 @@ fn m1_ac_30_a_stop_pad_event_fades_every_voice_of_that_pad() {
         },
     ];
 
-    let output = render_offline(settings(4000), &pads, &events).expect("rates match");
+    let output = render_offline(settings(4000), &pads, &events)
+        .expect("rates match")
+        .audio;
 
     assert_level(&output, 10..1000, 0.25 + 0.25 + 0.125, "all three Voices");
     assert_level(
@@ -292,12 +310,87 @@ fn m1_ac_19_a_65th_voice_stops_the_oldest_voice_when_none_is_in_release() {
     let mut events = press_all_pads_from_d16();
     events.push(press(pad(Bank::A, 1), 100));
 
-    let output = render_offline(settings(400), &pads, &events).expect("rates match");
+    let output = render_offline(settings(400), &pads, &events)
+        .expect("rates match")
+        .audio;
 
     // Levels 1 to 64, in 4096ths, sum to 2080.
     assert_level(&output, 64..100, 2080.0 / 4096.0, "64 Voices");
     // D16 (64) stopped, a second Voice of A1 (1) added.
-    assert_level(&output, 100..400, 2017.0 / 4096.0, "after the 65th press");
+    assert_level(
+        &output,
+        100 + FADE_FRAMES..400,
+        2017.0 / 4096.0,
+        "after the 65th press",
+    );
+}
+
+/// Fails unless no frame of `output` in `frames` differs from the frame before it by
+/// more than `step` on either channel, within rounding.
+fn assert_max_step(output: &StereoBuffer, frames: std::ops::Range<usize>, step: f32, what: &str) {
+    for frame in frames {
+        let [before, now] = [output.frames()[frame - 1], output.frames()[frame]];
+        for channel in 0..2 {
+            let jump = (now[channel] - before[channel]).abs();
+            assert!(
+                jump <= step + 1e-6,
+                "{what}: frame {frame}, channel {channel} jumps by {jump}, more than {step}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m1_ac_19_a_stolen_voice_fades_out_within_2_ms() {
+    let pads = pads_at_distinct_levels();
+    let mut events = press_all_pads_from_d16();
+    events.push(press(pad(Bank::A, 1), 100));
+
+    let output = render_offline(settings(400), &pads, &events)
+        .expect("rates match")
+        .audio;
+
+    // From frame 100, D16's Voice (64) falls by at most 1/96 of its level per frame,
+    // while the new Voice of A1 (1) starts at full level.
+    assert_max_step(
+        &output,
+        100..400,
+        (64.0 / FADE_FRAMES as f32 + 1.0) / 4096.0,
+        "D16 fading out",
+    );
+    // The stolen Voice is gone after 2 ms: 64 Voices sound again.
+    assert_level(
+        &output,
+        100 + FADE_FRAMES..400,
+        2017.0 / 4096.0,
+        "after the fade",
+    );
+}
+
+#[test]
+fn m1_ac_19_voices_stolen_in_turn_each_fade_without_exceeding_the_limit_after_2_ms() {
+    let pads = pads_at_distinct_levels();
+    let mut events = press_all_pads_from_d16();
+    // Three more presses of A1, 10 frames apart: they steal D16 (64), D15 (63) and
+    // D14 (62), the oldest Voices, each while the one before still fades.
+    events.extend([100, 110, 120].map(|at| press(pad(Bank::A, 1), at)));
+
+    let output = render_offline(settings(400), &pads, &events)
+        .expect("rates match")
+        .audio;
+
+    assert_max_step(
+        &output,
+        100..400,
+        ((64.0 + 63.0 + 62.0) / FADE_FRAMES as f32 + 1.0) / 4096.0,
+        "three stolen Voices fading out",
+    );
+    assert_level(
+        &output,
+        120 + FADE_FRAMES..400,
+        (2080.0 - 64.0 - 63.0 - 62.0 + 3.0) / 4096.0,
+        "64 Voices after the fades",
+    );
 }
 
 #[test]
@@ -318,11 +411,282 @@ fn m1_ac_19_a_65th_voice_stops_the_oldest_voice_in_release_first() {
         press(pad(Bank::A, 1), 100),
     ]);
 
-    let output = render_offline(settings(400), &pads, &events).expect("rates match");
+    let output = render_offline(settings(400), &pads, &events)
+        .expect("rates match")
+        .audio;
 
-    // At frame 100, 20 frames into the release, Pad 10's Voice is at 1 - 20 / 48000.
-    let expected = (2080.0 - 21.0 - 11.0 * 20.0 / 48_000.0 + 1.0) / 4096.0;
-    assert_level(&output, 100..101, expected, "after the 65th press");
+    // Once Pad 20's stolen Voice has faded, 2 ms after frame 100, Pad 10's Voice is
+    // 116 frames into its release, at 1 - 116 / 48000.
+    let after_fade = 100 + FADE_FRAMES;
+    let expected = (2080.0 - 21.0 - 11.0 * 116.0 / 48_000.0 + 1.0) / 4096.0;
+    assert_level(
+        &output,
+        after_fade..after_fade + 1,
+        expected,
+        "after the 65th press",
+    );
+}
+
+fn set_chop(pad: PadId, chop: StereoBuffer, at: u64) -> PadEvent {
+    PadEvent::SetChop {
+        pad,
+        chop: Some(chop),
+        at: OutputFrame(at),
+    }
+}
+
+/// Fails unless the one Chop that `events` replace under sounding Voices comes back
+/// from the engine once, right after its last Voice has faded out: none is back after
+/// rendering up to `faded`, the first frame after the fade, and it is back one frame
+/// later and still the only one after `length` frames.
+fn assert_old_chop_comes_back_at(pads: &Pads, events: &[PadEvent], faded: usize, length: usize) {
+    let released = |length| released_by(pads, events, length);
+    assert_eq!(released(faded), 0, "back before its last Voice faded out");
+    assert_eq!(
+        released(faded + 1),
+        1,
+        "not back once its last Voice faded out"
+    );
+    assert_eq!(released(length), 1, "Chops back by the end of the render");
+}
+
+/// How many replaced Chops the engine has handed back after rendering `length` frames
+/// of `pads` with `events`.
+fn released_by(pads: &Pads, events: &[PadEvent], length: usize) -> usize {
+    render_offline(settings(length), pads, events)
+        .expect("rates match")
+        .released_chops
+}
+
+#[test]
+fn issue_48_a_chop_replaced_under_sounding_voices_fades_them_within_2_ms() {
+    let replaced = pad(Bank::A, 1);
+    let mut pads = Pads::new();
+    pads[replaced].chop = Some(constant(0.25, 48_000));
+    pads[replaced].settings.voice_mode = VoiceMode::Poly;
+    let events = [
+        press(replaced, 0),
+        press(replaced, 0),
+        set_chop(replaced, constant(0.125, 48_000), 100),
+        press(replaced, 300),
+    ];
+
+    let output = render_offline(settings(400), &pads, &events)
+        .expect("rates match")
+        .audio;
+
+    assert_level(&output, 0..100, 0.5, "two Voices of the old Chop");
+    // The two Voices fall together from 0.5 to silence over 96 frames.
+    assert_max_step(
+        &output,
+        100..300,
+        0.5 / FADE_FRAMES as f32,
+        "the old Chop fading out",
+    );
+    assert_level(&output, 100 + FADE_FRAMES..300, 0.0, "after the fade");
+    assert_level(&output, 300..400, 0.125, "a new press plays the new Chop");
+    assert_old_chop_comes_back_at(&pads, &events, 100 + FADE_FRAMES, 400);
+}
+
+#[test]
+fn issue_48_a_stolen_voice_keeps_fading_with_its_chop_when_that_chop_is_replaced() {
+    let pads = pads_at_distinct_levels();
+    let d16 = pad(Bank::D, 16);
+    let mut events = press_all_pads_from_d16();
+    // A1 steals D16's Voice (64) at frame 100; D16's Chop is replaced halfway
+    // through its fade, then D16 is pressed again once it has faded.
+    events.extend([
+        press(pad(Bank::A, 1), 100),
+        set_chop(d16, constant(0.5, 48_000), 150),
+        press(d16, 300),
+    ]);
+
+    let output = render_offline(settings(400 + FADE_FRAMES), &pads, &events)
+        .expect("rates match")
+        .audio;
+
+    // The fade goes on through frame 150 with the old Chop, as it began.
+    assert_max_step(
+        &output,
+        100..300,
+        (64.0 / FADE_FRAMES as f32 + 1.0) / 4096.0,
+        "D16's stolen Voice fading out",
+    );
+    assert_level(
+        &output,
+        100 + FADE_FRAMES..300,
+        2017.0 / 4096.0,
+        "after the fade",
+    );
+    // The new press of D16 plays the new Chop and steals D15's Voice (63).
+    assert_level(
+        &output,
+        300 + FADE_FRAMES..400 + FADE_FRAMES,
+        (2017.0 - 63.0) / 4096.0 + 0.5,
+        "D16 playing its new Chop",
+    );
+    assert_old_chop_comes_back_at(&pads, &events, 100 + FADE_FRAMES, 400 + FADE_FRAMES);
+}
+
+#[test]
+fn issue_48_stealing_a_voice_that_plays_a_replaced_chop_lets_it_finish_its_fade() {
+    let pads = pads_at_distinct_levels();
+    let d16 = pad(Bank::D, 16);
+    let mut events = press_all_pads_from_d16();
+    // D16's Chop is replaced at frame 100, so its Voice (64) fades out with the old
+    // one; at frame 120 A1 needs a 65th Voice and steals it, the only one fading.
+    events.extend([
+        set_chop(d16, constant(0.5, 48_000), 100),
+        press(pad(Bank::A, 1), 120),
+    ]);
+
+    let output = render_offline(settings(400), &pads, &events)
+        .expect("rates match")
+        .audio;
+
+    assert_max_step(
+        &output,
+        100..400,
+        (64.0 / FADE_FRAMES as f32 + 1.0) / 4096.0,
+        "D16's Voice fading out with its old Chop",
+    );
+    assert_level(
+        &output,
+        100 + FADE_FRAMES..400,
+        2017.0 / 4096.0,
+        "after the fade",
+    );
+    assert_old_chop_comes_back_at(&pads, &events, 100 + FADE_FRAMES, 400);
+}
+
+#[test]
+fn issue_48_a_replaced_chop_comes_back_only_after_its_last_voice_has_faded() {
+    let pads = pads_at_distinct_levels();
+    let d16 = pad(Bank::D, 16);
+    let mut events = press_all_pads_from_d16();
+    // Pressing D16 again at frame 64 needs a 65th Voice: it steals D16's first Voice,
+    // which fades out with the old Chop over frames 64 to 160. D16's Chop is replaced
+    // 1 ms later, at frame 112, so its second Voice fades out over frames 112 to 208.
+    events.extend([press(d16, 64), set_chop(d16, constant(0.5, 48_000), 112)]);
+
+    let output = render_offline(settings(400), &pads, &events)
+        .expect("rates match")
+        .audio;
+
+    // From frame 65, past the second Voice's start, both of D16's Voices (64) fall by
+    // at most 1/96 of their level per frame.
+    assert_max_step(
+        &output,
+        65..400,
+        2.0 * 64.0 / FADE_FRAMES as f32 / 4096.0,
+        "D16's two Voices fading out",
+    );
+    assert_level(
+        &output,
+        112 + FADE_FRAMES..400,
+        (2080.0 - 64.0) / 4096.0,
+        "after both fades",
+    );
+    assert_old_chop_comes_back_at(&pads, &events, 112 + FADE_FRAMES, 400);
+}
+
+#[test]
+fn issue_48_taking_a_chop_away_under_sounding_voices_fades_them_within_2_ms() {
+    let emptied = pad(Bank::A, 1);
+    let mut pads = Pads::new();
+    pads[emptied].chop = Some(constant(0.25, 48_000));
+    pads[emptied].settings.voice_mode = VoiceMode::Poly;
+    let events = [
+        press(emptied, 0),
+        press(emptied, 0),
+        PadEvent::SetChop {
+            pad: emptied,
+            chop: None,
+            at: OutputFrame(100),
+        },
+        press(emptied, 300),
+    ];
+
+    let output = render_offline(settings(400), &pads, &events)
+        .expect("rates match")
+        .audio;
+
+    assert_level(&output, 0..100, 0.5, "two Voices of the Chop");
+    assert_max_step(
+        &output,
+        100..400,
+        0.5 / FADE_FRAMES as f32,
+        "the Chop fading out",
+    );
+    assert_level(
+        &output,
+        100 + FADE_FRAMES..400,
+        0.0,
+        "after the fade, and a press of the Pad without a Chop",
+    );
+    assert_old_chop_comes_back_at(&pads, &events, 100 + FADE_FRAMES, 400);
+}
+
+#[test]
+fn issue_48_a_pad_replaced_twice_during_one_fade_hands_back_each_chop_after_its_own_voices() {
+    let replaced = pad(Bank::A, 1);
+    let mut pads = Pads::new();
+    pads[replaced].chop = Some(constant(0.25, 48_000));
+    pads[replaced].settings.voice_mode = VoiceMode::Poly;
+    // The first Chop's Voice fades out over frames 100 to 196. The second Chop's
+    // Voice starts at frame 120 and fades out over frames 150 to 246, when the third
+    // Chop replaces it.
+    let events = [
+        press(replaced, 0),
+        set_chop(replaced, constant(0.125, 48_000), 100),
+        press(replaced, 120),
+        set_chop(replaced, constant(0.0625, 48_000), 150),
+        press(replaced, 300),
+    ];
+
+    let output = render_offline(settings(400), &pads, &events)
+        .expect("rates match")
+        .audio;
+
+    assert_level(&output, 0..100, 0.25, "the first Chop");
+    // From frame 121, past the second Chop's Voice's start, both Voices fall by at
+    // most 1/96 of their level per frame.
+    assert_max_step(
+        &output,
+        121..300,
+        (0.25 + 0.125) / FADE_FRAMES as f32,
+        "both Voices fading out",
+    );
+    assert_level(&output, 150 + FADE_FRAMES..300, 0.0, "after both fades");
+    assert_level(
+        &output,
+        300..400,
+        0.0625,
+        "a new press plays the third Chop",
+    );
+    let first_faded = 100 + FADE_FRAMES;
+    let second_faded = 150 + FADE_FRAMES;
+    assert_eq!(
+        released_by(&pads, &events, first_faded),
+        0,
+        "back too early"
+    );
+    assert_eq!(
+        released_by(&pads, &events, first_faded + 1),
+        1,
+        "the first Chop is not back once its Voice faded out"
+    );
+    assert_eq!(
+        released_by(&pads, &events, second_faded),
+        1,
+        "the second Chop is back before its Voice faded out"
+    );
+    assert_eq!(
+        released_by(&pads, &events, second_faded + 1),
+        2,
+        "the second Chop is not back once its Voice faded out"
+    );
+    assert_eq!(released_by(&pads, &events, 400), 2, "Chops back by the end");
 }
 
 /// A Chop of `length` frames of a sine at `frequency` Hz and amplitude 0.5, the same
@@ -348,7 +712,9 @@ fn render_one_press(
     let mut pads = Pads::new();
     pads[a1].chop = Some(chop);
     change(&mut pads[a1].settings);
-    render_offline(settings(length), &pads, &[press(a1, 0)]).expect("rates match")
+    render_offline(settings(length), &pads, &[press(a1, 0)])
+        .expect("rates match")
+        .audio
 }
 
 #[test]
@@ -501,7 +867,9 @@ fn m1_ac_14_release_during_the_attack_falls_from_the_level_reached() {
     pads[a1].settings.release = Duration::from_millis(10);
     let events = [press(a1, 0), release(a1, 240)];
 
-    let output = render_offline(settings(2000), &pads, &events).expect("rates match");
+    let output = render_offline(settings(2000), &pads, &events)
+        .expect("rates match")
+        .audio;
 
     // Half the attack is 0.25; half the release from there is 0.125.
     assert_level(&output, 240..241, 0.25, "the release starts");
@@ -527,7 +895,9 @@ fn m1_ac_14_release_matches_golden() {
     pads[a1].settings.release = Duration::from_millis(30);
     let events = [press(a1, 0), release(a1, 2400)];
 
-    let output = render_offline(settings(4800), &pads, &events).expect("rates match");
+    let output = render_offline(settings(4800), &pads, &events)
+        .expect("rates match")
+        .audio;
 
     assert_matches_golden("m1_ac_14_release", &output, 1e-5);
 }
@@ -645,7 +1015,9 @@ fn m1_ac_14_a_looping_gate_pad_loops_until_released_then_releases() {
     pads[a1].settings.release = Duration::from_millis(10);
     let events = [press(a1, 0), release(a1, 5000)];
 
-    let output = render_offline(settings(8000), &pads, &events).expect("rates match");
+    let output = render_offline(settings(8000), &pads, &events)
+        .expect("rates match")
+        .audio;
 
     // Passes after the first are 520 frames, from frame 1000 on, and cross into the
     // next pass in their last 480: frame 4130 is early in the eighth pass.
@@ -669,7 +1041,9 @@ fn m1_ac_14_a_looping_one_shot_pad_loops_past_its_release_until_stopped() {
         },
     ];
 
-    let output = render_offline(settings(12_000), &pads, &events).expect("rates match");
+    let output = render_offline(settings(12_000), &pads, &events)
+        .expect("rates match")
+        .audio;
 
     // Frame 9330 is early in the eighteenth pass, before its crossfade.
     assert_level(&output, 9330..9331, 0.5, "still looping, 17 passes in");
