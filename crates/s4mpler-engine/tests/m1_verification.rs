@@ -100,7 +100,9 @@ fn m1_ac_16_m1_ac_17_m1_ac_18_m1_ac_30_a_kit_across_banks_renders_as_the_sum_its
         press(a1, 6_000),
     ];
 
-    let output = render_offline(settings(9_000), &pads, &events).expect("rates match");
+    let output = render_offline(settings(9_000), &pads, &events)
+        .expect("rates match")
+        .audio;
 
     // (frames, sum of the steady Voices, what may still be fading out on top of it).
     let segments: [(std::ops::Range<usize>, f32, f32); 10] = [
@@ -163,7 +165,9 @@ fn m1_ac_14_m1_ac_15_tune_up_an_octave_and_reverse_play_a_ramp_backwards_at_doub
         ..PadSettings::default()
     };
 
-    let output = render_offline(settings(LENGTH), &pads, &[press(a1, 0)]).expect("rates match");
+    let output = render_offline(settings(LENGTH), &pads, &[press(a1, 0)])
+        .expect("rates match")
+        .audio;
 
     let sounding = output
         .frames()
@@ -217,7 +221,9 @@ fn m1_ac_16_m1_ac_20_a_held_gate_pad_loops_reversed_and_detuned_without_clicks_u
     };
     let events = [press(a1, 0), release(a1, HELD as u64)];
 
-    let output = render_offline(settings(HELD + 2 * RELEASE), &pads, &events).expect("rates match");
+    let output = render_offline(settings(HELD + 2 * RELEASE), &pads, &events)
+        .expect("rates match")
+        .audio;
     let left: Vec<f32> = output.frames().iter().map(|frame| frame[0]).collect();
 
     // At half speed the sine is at 220.5 Hz: it moves at most 0.5 · 2π · 220.5 / 48 000

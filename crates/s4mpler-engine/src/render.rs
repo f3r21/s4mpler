@@ -43,11 +43,21 @@ pub struct RenderSettings {
     pub length: FrameCount,
 }
 
+/// What an offline render produced.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OfflineRender {
+    /// The rendered frames.
+    pub audio: StereoBuffer,
+    /// How many Chops replaced by [`PadEvent::SetChop`] the engine handed back once
+    /// nothing played them.
+    pub released_chops: usize,
+}
+
 /// Renders `length` frames of `pads`, with `events` applied at their frames, through the
 /// same processing as the audio device.
 ///
-/// Events may come in any order. Chops the engine lets go of are dropped here, off
-/// its processing, as the audio device's caller does (ADR-0005).
+/// Events may come in any order. Chops the engine lets go of are counted and dropped
+/// here, off its processing, as the audio device's caller does (ADR-0005).
 ///
 /// # Panics
 ///
@@ -56,7 +66,7 @@ pub fn render_offline(
     settings: RenderSettings,
     pads: &Pads,
     events: &[PadEvent],
-) -> Result<StereoBuffer, EngineError> {
+) -> Result<OfflineRender, EngineError> {
     let (FrameCount(buffer_size), FrameCount(length)) = (settings.buffer_size, settings.length);
     assert!(buffer_size > 0, "buffer size must not be zero");
     let mut engine = Engine::new(settings.sample_rate, pads.clone())?;
@@ -80,13 +90,14 @@ pub fn render_offline(
     let mut events = events.into_iter().peekable();
 
     let mut out = vec![[0.0; 2]; length];
+    let mut released_chops = 0;
     for (index, buffer) in out.chunks_mut(buffer_size).enumerate() {
         let buffer_start = (index * buffer_size) as u64;
         // Events are sorted, so each one falls at or after `done` in this buffer.
         let mut done = 0;
         while let Some(event) = events.next_if(|e| e.at().0 < buffer_start + buffer.len() as u64) {
             let offset = (event.at().0 - buffer_start) as usize;
-            process(&mut engine, &mut buffer[done..offset]);
+            released_chops += process(&mut engine, &mut buffer[done..offset]);
             done = offset;
             match event {
                 PadEvent::Press { pad, .. } => engine.press_pad(pad),
@@ -95,15 +106,21 @@ pub fn render_offline(
                 PadEvent::SetChop { pad, chop, .. } => drop(engine.set_chop(pad, chop)),
             }
         }
-        process(&mut engine, &mut buffer[done..]);
+        released_chops += process(&mut engine, &mut buffer[done..]);
     }
-    Ok(StereoBuffer::new(settings.sample_rate, out))
+    Ok(OfflineRender {
+        audio: StereoBuffer::new(settings.sample_rate, out),
+        released_chops,
+    })
 }
 
-/// Renders `out` and drops the Chops the engine let go of.
-fn process(engine: &mut Engine, out: &mut [[f32; 2]]) {
+/// Renders `out`, then drops the Chops the engine let go of and returns how many.
+fn process(engine: &mut Engine, out: &mut [[f32; 2]]) -> usize {
     engine.process(out);
+    let mut released = 0;
     while let Some(old) = engine.released_chop() {
         drop(old);
+        released += 1;
     }
+    released
 }
