@@ -1284,3 +1284,80 @@ fn unsaved_changes_the_close_button_with_dont_save_closes_without_saving() {
     assert_eq!(script.borrow().save_dialogs, 0, "nothing is saved");
     assert!(!untitled.join("project.json").exists(), "nothing is saved");
 }
+
+#[test]
+fn save_as_from_an_untitled_project_removes_its_temporary_recovery_copy() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled.s4mpler");
+    let target = temp.path().join("Kicks.s4mpler");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, _) = start_with_unsaved_import(&device, &untitled, temp.path(), &script);
+    set_clock(&mut harness, 1_000.0);
+    set_clock(&mut harness, 1_060.0);
+    assert!(
+        untitled.join(".recovery/project.json").exists(),
+        "the untitled Project has a recovery copy"
+    );
+    script
+        .borrow_mut()
+        .save_locations
+        .push_back(Some(target.clone()));
+
+    press(
+        &mut harness,
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Key::S,
+    );
+
+    assert!(target.join("project.json").exists(), "the Project is saved");
+    assert!(
+        !untitled.join(".recovery").exists(),
+        "the saved edits leave nothing to restore in the temporary folder"
+    );
+}
+
+#[test]
+fn unsaved_changes_a_save_that_fails_cancels_the_action_and_keeps_everything() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled.s4mpler");
+    // A Project folder can't be made inside a file.
+    let blocker = temp.path().join("not a folder");
+    std::fs::write(&blocker, b"").expect("the file is written");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, edited) = start_with_unsaved_import(&device, &untitled, temp.path(), &script);
+    set_clock(&mut harness, 1_000.0);
+    set_clock(&mut harness, 1_060.0);
+    let recovery = untitled.join(".recovery/project.json");
+    let recovery_before = std::fs::read(&recovery).expect("a recovery copy");
+    {
+        let mut script = script.borrow_mut();
+        script.save_changes.push_back(SaveChanges::Save);
+        script
+            .save_locations
+            .push_back(Some(blocker.join("Kicks.s4mpler")));
+    }
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::N);
+
+    assert_eq!(script.borrow().save_changes_asked, ["Untitled"]);
+    assert!(
+        harness
+            .query_by_label_contains("Kicks.s4mpler can't be saved: ")
+            .is_some(),
+        "the message names the Project that can't be saved"
+    );
+    assert_eq!(harness.state().project(), &edited, "New is cancelled");
+    assert_eq!(
+        std::fs::read(&recovery).expect("the recovery copy"),
+        recovery_before,
+        "the recovery copy is unchanged"
+    );
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Z);
+    assert_eq!(
+        harness.state().project(),
+        &Project::new(),
+        "the history is kept: undo takes the import back"
+    );
+}

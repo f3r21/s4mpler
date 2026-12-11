@@ -1,7 +1,7 @@
 //! The open Project as a session: New, Open…, Save, Save As…, the recovery copy, and
 //! importing Sources with the memory warning.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eframe::egui;
@@ -21,7 +21,7 @@ impl App {
     /// reads its Sources and restarts audio with its Pads. A Source that can't be played
     /// is marked missing and named in a message, and its Chops stay silent.
     pub(crate) fn replace_project(&mut self, project: Project, folder: PathBuf, located: bool) {
-        self.discard_recovery_copy();
+        Self::discard_recovery_copy(&self.project_folder);
         self.loaded.clear();
         self.missing.clear();
         self.import_messages.clear();
@@ -100,13 +100,13 @@ impl App {
     /// The user agreed to quit: the app closes, its Project's changes saved or discarded.
     pub(crate) fn start_quitting(&mut self) {
         self.quitting = true;
-        self.discard_recovery_copy();
+        Self::discard_recovery_copy(&self.project_folder);
     }
 
-    /// Removes the open Project's recovery copy as the Project is closed: its changes
-    /// were saved, discarded or undone, so it holds nothing to restore.
-    fn discard_recovery_copy(&self) {
-        if let Err(err) = Project::discard_recovery(&self.project_folder) {
+    /// Removes the recovery copy in `folder` as the app leaves it: its changes were
+    /// saved, discarded or undone, so it holds nothing to restore.
+    fn discard_recovery_copy(folder: &Path) {
+        if let Err(err) = Project::discard_recovery(folder) {
             tracing::warn!("the recovery copy can't be removed: {err}");
         }
     }
@@ -190,7 +190,8 @@ impl App {
     }
 
     /// File > Save As…: saves the Project, with copies of its Sources, into a folder the
-    /// user picks, and keeps working there. Returns whether it saved.
+    /// user picks, and keeps working there. Returns whether it saved. Saving an untitled
+    /// Project removes the recovery copy in its temporary folder.
     pub(crate) fn save_project_as(&mut self) -> bool {
         let Some(folder) = (self.dialogs.pick_save_location)() else {
             return false;
@@ -206,7 +207,12 @@ impl App {
             self.save_failed(&folder, &err);
             return false;
         }
-        self.save_into(folder)
+        let untitled = (!self.project_located).then(|| self.project_folder.clone());
+        let saved = self.save_into(folder);
+        if saved && let Some(untitled) = untitled {
+            Self::discard_recovery_copy(&untitled);
+        }
+        saved
     }
 
     /// Writes the Project into `folder` and makes it the Project's folder. Returns
