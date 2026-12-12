@@ -1,10 +1,12 @@
 //! The s4mpler app: opens the main window on the default output device.
 
 use s4mpler_app::{
-    APP_NAME, App, IMPORT_EXTENSIONS, ProjectDialogs, SaveChanges, default_settings_path,
-    default_untitled_directory, install_menu_bar, move_to_trash, window_size,
+    APP_NAME, App, IMPORT_EXTENSIONS, ProjectDialogs, SaveChanges, default_log_path,
+    default_settings_path, default_untitled_directory, install_menu_bar, log_subscriber,
+    move_to_trash, show_in_finder, window_size,
 };
 use s4mpler_project::{PROJECT_EXTENSION, UNTITLED};
+use tracing_subscriber::util::SubscriberInitExt as _;
 
 /// The buttons of the offer to restore a recovery copy.
 const RESTORE: &str = "Restore";
@@ -15,6 +17,11 @@ const DONT_SAVE: &str = "Don't Save";
 const CANCEL: &str = "Cancel";
 
 fn main() -> eframe::Result {
+    let log_path = default_log_path();
+    if let Some(path) = &log_path {
+        // Panics only if logging was already set up, and nothing runs before this.
+        log_subscriber(path.clone()).init();
+    }
     let options = eframe::NativeOptions {
         viewport: eframe::egui::ViewportBuilder::default().with_inner_size(window_size()),
         ..eframe::NativeOptions::default()
@@ -22,7 +29,7 @@ fn main() -> eframe::Result {
     eframe::run_native(
         APP_NAME,
         options,
-        Box::new(|cc| {
+        Box::new(move |cc| {
             // The menu bar must live as long as the app, so it is leaked on purpose.
             std::mem::forget(install_menu_bar()?);
             let pick_sources = Box::new(|| {
@@ -80,17 +87,19 @@ fn main() -> eframe::Result {
                     }
                 }),
             };
-            Ok(Box::new(
-                App::new(
-                    cc,
-                    cpal::default_host(),
-                    default_settings_path(),
-                    default_untitled_directory(),
-                    pick_sources,
-                )?
-                .with_project_dialogs(dialogs)
-                .offer_untitled_restore(Box::new(move_to_trash)),
-            ))
+            let app = App::new(
+                cc,
+                cpal::default_host(),
+                default_settings_path(),
+                default_untitled_directory(),
+                pick_sources,
+            )?
+            .with_project_dialogs(dialogs)
+            .offer_untitled_restore(Box::new(move_to_trash));
+            Ok(Box::new(match log_path {
+                Some(path) => app.with_log_file(path, Box::new(show_in_finder)),
+                None => app,
+            }))
         }),
     )
 }

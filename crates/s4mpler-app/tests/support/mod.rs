@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use egui_kittest::{Harness, HarnessBuilder};
-use s4mpler_app::{App, MoveToTrash, ProjectDialogs, SourceAudio, window_size};
+use s4mpler_app::{App, MoveToTrash, ProjectDialogs, ShowInFinder, SourceAudio, window_size};
 use s4mpler_engine::test_sound;
 use s4mpler_project::{
     Bank, Channels, Chop, ContentHash, Edit, OpenProject, PadId, Project, Source, SourceFrames,
@@ -166,6 +166,21 @@ pub fn start_app_with_dialogs(
             app.with_project_dialogs(dialogs(&cc.egui_ctx))
                 .offer_untitled_restore(move_to_trash)
         })
+    })
+}
+
+/// The app as it starts, on `device`, with its log file at `log`; `show_in_finder` stands
+/// in for Finder.
+pub fn start_app_with_log(
+    device: &SimulatedDevice,
+    log: &Path,
+    show_in_finder: ShowInFinder,
+) -> Harness<'static, App> {
+    let host = device.host();
+    let log = log.to_owned();
+    start_app_with(Harness::builder(), move |cc| {
+        App::new(cc, host, None, never_written_folder(), Box::new(Vec::new))
+            .map(|app| app.with_log_file(log, show_in_finder))
     })
 }
 
