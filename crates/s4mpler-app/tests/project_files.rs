@@ -5,6 +5,7 @@ mod support;
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
@@ -1778,6 +1779,40 @@ fn untitled_recovery_copy_that_is_damaged_goes_to_the_trash_and_the_next_is_offe
     assert_eq!(script.borrow().restore_offers, ["Untitled"], "one offer");
     assert_eq!(harness.state().project(), &project, "the next newest one");
     assert!(oldest.exists(), "the oldest one waits for the next launch");
+}
+
+#[test]
+fn untitled_recovery_copy_that_may_not_be_read_goes_to_the_trash_and_the_next_is_offered() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let trash = temp.path().join("Trash");
+    let blocked = untitled.join("Untitled 2.s4mpler");
+    write_crashed_project(&blocked, "new.wav", Duration::ZERO);
+    let older = untitled.join("Untitled 1.s4mpler");
+    let project = write_crashed_project(&older, "old.wav", Duration::from_secs(60));
+    let allow = |folder: &Path, mode| {
+        std::fs::set_permissions(
+            folder.join(".recovery"),
+            std::fs::Permissions::from_mode(mode),
+        )
+        .expect("the permissions are set");
+    };
+    allow(&blocked, 0o000);
+    let script = restoring(true);
+    script.borrow_mut().trash = Some(trash.clone());
+
+    let harness = start(&SimulatedDevice::new(), &untitled, Vec::new(), &script);
+
+    assert!(
+        harness
+            .query_by_label_contains("Untitled 2.s4mpler can't be restored: it can't be read")
+            .is_some()
+    );
+    let trashed = trash.join("Untitled 2.s4mpler");
+    assert!(!blocked.exists() && trashed.join("sources/new.wav").exists());
+    assert_eq!(harness.state().project(), &project);
+    // So that the temporary folder can be deleted.
+    allow(&trashed, 0o700);
 }
 
 #[test]

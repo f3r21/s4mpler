@@ -134,6 +134,7 @@ impl App {
     #[must_use]
     pub fn offer_untitled_restore(mut self, move_to_trash: MoveToTrash) -> Self {
         match self.untitled.clean_up() {
+            Ok(folders) if folders.is_empty() => {}
             Ok(folders) => {
                 self.untitled_restore = Some(UntitledRestore {
                     folders,
@@ -175,7 +176,11 @@ impl App {
                     break;
                 }
                 Err(err) => {
-                    messages.push(restore_failed(folder, &err, &mut restore.move_to_trash));
+                    messages.push(set_aside_unreadable(
+                        folder,
+                        &err,
+                        &mut restore.move_to_trash,
+                    ));
                 }
             }
         }
@@ -429,7 +434,7 @@ impl App {
 /// Moves the folder of an untitled Project whose recovery copy failed to load with `err`
 /// to the Trash, unless a newer version of s4mpler wrote it. Returns the message that
 /// says why it can't be restored and where its folder is.
-fn restore_failed(
+fn set_aside_unreadable(
     folder: &Path,
     err: &ProjectFileError,
     move_to_trash: &mut MoveToTrash,

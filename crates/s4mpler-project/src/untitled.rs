@@ -160,7 +160,7 @@ fn delete_files(folder: &Path) -> io::Result<()> {
 }
 
 /// When the recovery copy of the untitled Project in `folder` was written; `None` when
-/// it has none, or when `folder` holds a saved Project.
+/// it has none, or when `folder` holds a saved Project. Now, when it can't be checked.
 fn untitled_recovery_time(folder: &Path) -> io::Result<Option<SystemTime>> {
     if folder.join(PROJECT_FILE).try_exists()? {
         return Ok(None);
@@ -168,6 +168,7 @@ fn untitled_recovery_time(folder: &Path) -> io::Result<Option<SystemTime>> {
     match fs::metadata(folder.join(RECOVERY_FOLDER).join(PROJECT_FILE)) {
         Ok(metadata) => metadata.modified().map(Some),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
+        // Counts as the newest, so the launch tells the user that it can't be read.
+        Err(_) => Ok(Some(SystemTime::now())),
     }
 }
