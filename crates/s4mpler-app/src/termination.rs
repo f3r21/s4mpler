@@ -72,14 +72,20 @@ pub fn termination_requests(
 }
 
 /// Shows the app, hidden or behind another one, and asks macOS to make it the active app,
-/// so that the user sees the dialog that is about to open. The window may show only once the
-/// run loop goes on, after the frame. Does nothing off the main thread, where the tests
-/// run the app.
+/// so that the user sees the question that is about to open on its window. Does nothing
+/// off the main thread, where the tests run the app.
 pub(crate) fn come_to_front() {
     if let Some(mtm) = MainThreadMarker::new() {
         let app = NSApplication::sharedApplication(mtm);
         app.unhideWithoutActivation();
         app.activate();
+        // macOS may not make the app active: the window comes forward all the same.
+        for window in app.windows() {
+            if window.canBecomeMainWindow() {
+                window.deminiaturize(None);
+                window.orderFrontRegardless();
+            }
+        }
     }
 }
 
@@ -94,6 +100,14 @@ extern "C-unwind" fn application_should_terminate(
     if app.modalWindow().is_some() {
         // A file dialog is open inside a frame: no other frame can run to reply until it
         // closes, and it can't close while AppKit waits for the reply.
+        return NSApplicationTerminateReply::TerminateCancel;
+    }
+    if app
+        .windows()
+        .iter()
+        .any(|window| window.attachedSheet().is_some())
+    {
+        // The question of an earlier request is still open.
         return NSApplicationTerminateReply::TerminateCancel;
     }
     let app = app.retain();

@@ -2,6 +2,7 @@
 //! Sources back with their hash check, and copying them for Save As.
 
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
@@ -28,7 +29,13 @@ pub struct ProjectDialogs {
     /// Asks whether to save the unsaved changes to the Project with this name before
     /// New, Open… or Quit discards them.
     pub ask_to_save_changes: Box<dyn FnMut(&str) -> SaveChanges>,
+    /// Opens the same question before macOS quits the app, without waiting for the answer:
+    /// the app goes on while it is open, so that its window can show behind it.
+    pub open_save_changes_question: Box<dyn FnMut(&str) -> SaveChangesAnswer>,
 }
+
+/// The answer to come to an open question whether to save unsaved changes.
+pub type SaveChangesAnswer = Pin<Box<dyn Future<Output = SaveChanges>>>;
 
 /// Moves a folder to the user's Trash.
 pub type MoveToTrash = Box<dyn FnMut(&Path) -> anyhow::Result<()>>;
@@ -69,6 +76,9 @@ impl Default for ProjectDialogs {
             pick_save_location: Box::new(|| unanswered("the Save As dialog")),
             offer_restore: Box::new(|_| unanswered("the offer to restore a recovery copy")),
             ask_to_save_changes: Box::new(|_| unanswered("the question whether to save changes")),
+            open_save_changes_question: Box::new(|_| {
+                unanswered("the question whether to save changes before macOS quits the app")
+            }),
         }
     }
 }

@@ -51,6 +51,10 @@ impl eframe::App for App {
         if !typing {
             menu_commands.extend(ui.input_mut(undo_keys));
         }
+        if self.termination_question.is_some() {
+            // Nothing else runs while the question is open on the window.
+            menu_commands.clear();
+        }
         for command in menu_commands {
             match command {
                 MenuCommand::OpenSettings => self.open_settings(),
@@ -80,7 +84,7 @@ impl eframe::App for App {
             }
         }
         if ctx.input(|input| input.viewport().close_requested()) && !self.quitting {
-            if self.resolve_unsaved_changes() {
+            if self.termination_question.is_none() && self.resolve_unsaved_changes() {
                 self.start_quitting();
             } else {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

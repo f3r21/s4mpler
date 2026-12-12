@@ -25,7 +25,7 @@ mod window;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use eframe::egui;
 use s4mpler_engine::{SampleRate, StereoBuffer};
@@ -46,7 +46,8 @@ pub use menu::install_menu_bar;
 use pad_area::PadArea;
 use project_files::MissingSource;
 pub use project_files::{
-    MoveToTrash, ProjectDialogs, SaveChanges, default_untitled_directory, move_to_trash,
+    MoveToTrash, ProjectDialogs, SaveChanges, SaveChangesAnswer, default_untitled_directory,
+    move_to_trash,
 };
 use settings::Settings;
 pub use settings::default_path as default_settings_path;
@@ -235,9 +236,8 @@ pub struct App {
     menu_commands: MenuCommands,
     /// The requests of macOS that the app quits, waiting for a reply.
     termination_requests: mpsc::Receiver<TerminationReply>,
-    /// The request taken from them that waits for the window to come to the front,
-    /// and when the app asks even if it hasn't.
-    waiting_termination: Option<(TerminationReply, Instant)>,
+    /// The request that the user is being asked about, and the answer to come.
+    termination_question: Option<(TerminationReply, SaveChangesAnswer)>,
     /// The user quit or closed the window, and agreed to discard unsaved changes.
     quitting: bool,
 }
@@ -364,7 +364,7 @@ impl App {
             log_file: None,
             menu_commands: MenuCommands::new(&cc.egui_ctx),
             termination_requests: mpsc::channel().1,
-            waiting_termination: None,
+            termination_question: None,
             quitting: false,
         };
         app.show_pad_chops(|_| true);
