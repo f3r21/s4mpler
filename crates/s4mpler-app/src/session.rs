@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use eframe::egui;
 use s4mpler_project::{
-    Edit, OpenProject, Project, ProjectFileError, SourceFrames, UNTITLED, UntitledProjects,
+    Edit, OpenProject, Project, ProjectFileError, RecoverableProject, SourceFrames, UNTITLED,
+    UntitledProjects,
 };
 
 use crate::audio::AudioOutput;
@@ -134,10 +135,10 @@ impl App {
     #[must_use]
     pub fn offer_untitled_restore(mut self, move_to_trash: MoveToTrash) -> Self {
         match self.untitled.clean_up() {
-            Ok(folders) if folders.is_empty() => {}
-            Ok(folders) => {
+            Ok(projects) if projects.is_empty() => {}
+            Ok(projects) => {
                 self.untitled_restore = Some(UntitledRestore {
-                    folders,
+                    projects,
                     move_to_trash,
                 });
             }
@@ -147,8 +148,9 @@ impl App {
     }
 
     /// Offers, once, to restore the newest untitled Project whose recovery copy can be
-    /// read, and says in a message why each newer one can't be restored. Discarding the
-    /// offered one deletes it, so the next launch offers an older one.
+    /// read, and says in a message why each newer one can't be restored; several are told
+    /// apart by when they were last edited. Discarding the offered one deletes it, so the
+    /// next launch offers an older one.
     pub(crate) fn restore_untitled(&mut self, ctx: &egui::Context) {
         if ctx.cumulative_frame_nr() == 0 {
             // eframe shows the window only once the first frame is painted.
@@ -162,26 +164,44 @@ impl App {
         if self.quitting || !self.resolve_unsaved_changes() {
             return;
         }
-        let mut messages = Vec::new();
-        for folder in &restore.folders {
-            match Project::load_recovery(folder) {
+        let mut unreadable = Vec::new();
+        let mut readable = None;
+        for RecoverableProject {
+            folder,
+            last_written,
+        } in restore.projects
+        {
+            match Project::load_recovery(&folder) {
                 Ok(project) => {
-                    if (self.dialogs.offer_restore)(UNTITLED) {
-                        self.view = View::Chop;
-                        self.replace_project(project, folder.clone(), false);
-                        self.saved = None;
-                    } else {
-                        Self::delete_untitled(folder);
-                    }
+                    readable = Some((project, folder));
                     break;
                 }
-                Err(err) => {
-                    messages.push(set_aside_unreadable(
-                        folder,
-                        &err,
-                        &mut restore.move_to_trash,
-                    ));
-                }
+                Err(err) => unreadable.push((folder, last_written, err)),
+            }
+        }
+        let several = unreadable.len() > 1;
+        let messages: Vec<String> = unreadable
+            .iter()
+            .map(|(folder, last_written, err)| {
+                let name = match last_written {
+                    Some(time) if several => {
+                        format!(
+                            "{UNTITLED} (last edited {})",
+                            project_files::day_and_time(*time)
+                        )
+                    }
+                    _ => UNTITLED.to_owned(),
+                };
+                set_aside_unreadable(folder, &name, err, &mut restore.move_to_trash)
+            })
+            .collect();
+        if let Some((project, folder)) = readable {
+            if (self.dialogs.offer_restore)(UNTITLED) {
+                self.view = View::Chop;
+                self.replace_project(project, folder, false);
+                self.saved = None;
+            } else {
+                Self::delete_untitled(&folder);
             }
         }
         if !messages.is_empty() {
@@ -435,13 +455,14 @@ impl App {
 
 /// Moves the folder of an untitled Project whose recovery copy failed to load with `err`
 /// to the Trash, unless a newer version of s4mpler wrote it. Returns the message that
-/// says why it can't be restored and where its folder is.
+/// says why the Project, called `name`, can't be restored and where its folder is. The
+/// user never chose the folder's own name, so only the log has it.
 fn set_aside_unreadable(
     folder: &Path,
+    name: &str,
     err: &ProjectFileError,
     move_to_trash: &mut MoveToTrash,
 ) -> String {
-    let name = project_files::display_name(folder);
     let message = if project_files::is_from_newer_version(err) {
         format!(
             "{name} can't be restored: a newer version of s4mpler wrote it. \
@@ -451,12 +472,17 @@ fn set_aside_unreadable(
         let outcome = match move_to_trash(folder) {
             Ok(()) => "Its folder was moved to the Trash.".to_owned(),
             Err(err) => {
+                // macOS names the folder, with or without its extension.
+                let err = err
+                    .to_string()
+                    .replace(&project_files::display_name(folder), UNTITLED)
+                    .replace(&project_files::project_name(folder), UNTITLED);
                 format!("Its folder was kept: it can't be moved to the Trash ({err}).")
             }
         };
         let reason = project_files::open_failure_reason(err);
         format!("{name} can't be restored: {reason}. {outcome}")
     };
-    tracing::warn!("{message}");
+    tracing::warn!("{}: {message}", folder.display());
     message
 }

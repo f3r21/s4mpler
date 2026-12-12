@@ -588,6 +588,12 @@ fn write_untitled(directory: &Path, name: &str, age: Duration) -> PathBuf {
     folder
 }
 
+/// The folders of the untitled Projects that a clean-up of `untitled` finds, in order.
+fn clean_up(mut untitled: UntitledProjects) -> Vec<PathBuf> {
+    let found = untitled.clean_up().expect("the directory is readable");
+    found.into_iter().map(|project| project.folder).collect()
+}
+
 #[test]
 fn untitled_clean_up_lists_the_newest_recovery_copy_first_whatever_the_folder_names() {
     let temp = tempfile::tempdir().expect("temporary folder");
@@ -596,12 +602,9 @@ fn untitled_clean_up_lists_the_newest_recovery_copy_first_whatever_the_folder_na
     let newest = write_untitled(temp.path(), "Untitled 1.s4mpler", minutes(1));
     let middle = write_untitled(temp.path(), "Untitled 2.s4mpler", minutes(2));
 
-    let found = UntitledProjects::new(temp.path().to_owned()).clean_up();
+    let found = clean_up(UntitledProjects::new(temp.path().to_owned()));
 
-    assert_eq!(
-        found.expect("the directory is readable"),
-        [newest, middle, oldest]
-    );
+    assert_eq!(found, [newest, middle, oldest]);
 }
 
 #[test]
@@ -616,12 +619,9 @@ fn untitled_clean_up_deletes_only_untitled_projects_without_a_recovery_copy() {
     let other = directory.join("Notes");
     std::fs::create_dir(&other).expect("create a folder");
 
-    let found = UntitledProjects::new(directory).clean_up();
+    let found = clean_up(UntitledProjects::new(directory));
 
-    assert_eq!(
-        found.expect("the directory is readable"),
-        std::slice::from_ref(&recoverable)
-    );
+    assert_eq!(found, std::slice::from_ref(&recoverable));
     assert!(recoverable.join("sources/break.wav").exists());
     assert!(!leftover.exists(), "no recovery copy: deleted");
     assert!(saved.join("project.json").exists(), "a saved Project stays");
@@ -652,8 +652,8 @@ fn untitled_clean_up_leaves_the_projects_of_another_running_app_alone() {
     assert!(importing.exists(), "open in the running app");
 
     drop((running, second));
-    let found = UntitledProjects::new(temp.path().to_owned()).clean_up();
-    assert_eq!(found.expect("the directory is readable"), [recoverable]);
+    let found = clean_up(UntitledProjects::new(temp.path().to_owned()));
+    assert_eq!(found, [recoverable]);
     assert!(!importing.exists(), "left by an app that no longer runs");
 }
 

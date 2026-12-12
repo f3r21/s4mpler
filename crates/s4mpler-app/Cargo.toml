@@ -12,7 +12,7 @@ anyhow = "1.0.105"
 cpal = "0.18.2"
 eframe = { version = "0.38.0", default-features = false, features = ["wgpu", "accesskit"] }
 muda = { version = "0.22.2", default-features = false }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSFileManager", "NSURL", "NSError", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSCalendar", "NSDate", "NSDateFormatter", "NSError", "NSFileManager", "NSFormatter", "NSLocale", "NSString", "NSURL"] }
 rfd = { version = "0.18.0", default-features = false }
 rtrb = "0.4.1"
 s4mpler-engine.workspace = true
