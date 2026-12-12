@@ -8,19 +8,23 @@ use std::collections::{BTreeMap, VecDeque};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
 use eframe::egui;
 use eframe::egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
-use s4mpler_app::{App, MoveToTrash, ProjectDialogs, SaveChanges};
+use s4mpler_app::{App, MoveToTrash, ProjectDialogs, SaveChanges, TerminationReply};
 use s4mpler_project::{
     Attack, Bank, Cents, Channels, ChokeGroup, Chop, ContentHash, Cutoff, Edit, Filter, FilterType,
     OpenProject, PadId, PadSettings, Pan, Project, Release, Resonance, Semitones, Source,
     SourceFrames, SourceId, TriggerMode, VoiceMode, Volume,
 };
-use support::{SimulatedDevice, start_app_with_dialogs, untitled_folder, untitled_folders};
+use support::{
+    SimulatedDevice, start_app_with_dialogs, start_app_with_termination_requests, untitled_folder,
+    untitled_folders,
+};
 
 /// What the app's dialogs answer, in order, and what they were asked.
 #[derive(Default)]
@@ -41,6 +45,8 @@ struct Script {
     save_changes_asked: Vec<String>,
     /// The folder that stands in for the user's Trash; moving there fails without one.
     trash: Option<PathBuf>,
+    /// Asks the app started last to quit, as macOS does.
+    terminate: Option<mpsc::Sender<TerminationReply>>,
 }
 
 /// A move to the Trash that moves the folder into the one `script` names.
@@ -105,7 +111,9 @@ fn start(
     script: &Rc<RefCell<Script>>,
 ) -> Harness<'static, App> {
     let (dialogs, trash) = (dialogs(script), move_to_trash(script));
-    start_app_with_dialogs(device, untitled, picked, |_| dialogs, trash)
+    let (terminate, requests) = mpsc::channel();
+    script.borrow_mut().terminate = Some(terminate);
+    start_app_with_termination_requests(device, untitled, picked, |_| dialogs, trash, requests)
 }
 
 fn press(harness: &mut Harness<'_, App>, modifiers: egui::Modifiers, key: egui::Key) {
@@ -843,6 +851,240 @@ fn unsaved_changes_quit_and_close_without_unsaved_changes_dont_ask() {
 
     assert!(script.borrow().save_changes_asked.is_empty());
     assert!(harness.state().is_quitting());
+}
+
+/// Sends the app the request macOS makes for Quit in the Dock menu, logout, restart and
+/// shutdown. Returns where its replies land: `true` lets macOS quit the app.
+fn request_termination(script: &Rc<RefCell<Script>>) -> Rc<RefCell<Vec<bool>>> {
+    let replies = Rc::new(RefCell::new(Vec::new()));
+    let reply = Rc::clone(&replies);
+    script
+        .borrow()
+        .terminate
+        .as_ref()
+        .expect("the app was started")
+        .send(Box::new(move |quit| reply.borrow_mut().push(quit)))
+        .expect("the app is running");
+    replies
+}
+
+#[test]
+fn unsaved_changes_a_termination_request_asks_and_cancel_stops_it() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, edited) =
+        start_with_unsaved_import(&device, &temp.path().join("Untitled"), temp.path(), &script);
+    script
+        .borrow_mut()
+        .save_changes
+        .extend([SaveChanges::Cancel, SaveChanges::DontSave]);
+
+    let replies = request_termination(&script);
+    harness.run();
+
+    assert_eq!(script.borrow().save_changes_asked, ["Untitled"]);
+    assert_eq!(*replies.borrow(), [false], "macOS is told not to quit");
+    assert!(!harness.state().is_quitting());
+    assert_eq!(harness.state().project(), &edited);
+
+    // The next request asks again.
+    let replies = request_termination(&script);
+    harness.run();
+    assert_eq!(script.borrow().save_changes_asked.len(), 2);
+    assert_eq!(*replies.borrow(), [true]);
+}
+
+#[test]
+fn unsaved_changes_a_termination_request_with_dont_save_leaves_no_recovery_copy() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let folder = temp.path().join("Beat.s4mpler");
+    let saved = write_project(&folder, &[("break.wav", 4_410)]);
+    let files = tempfile::tempdir().expect("a temporary folder");
+    let wav = files.path().join("snare.wav");
+    std::fs::write(&wav, wav_bytes(4_410, 0.5)).expect("the WAV is written");
+    let recovery = folder.join(".recovery/project.json");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(&device, &temp.path().join("Untitled"), vec![wav], &script);
+    set_clock(&mut harness, 1_000.0);
+    open(&mut harness, &script, &folder);
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
+    set_clock(&mut harness, 1_060.0);
+    assert!(recovery.exists(), "the edit has a recovery copy");
+    script
+        .borrow_mut()
+        .save_changes
+        .push_back(SaveChanges::DontSave);
+
+    let replies = request_termination(&script);
+    harness.run();
+
+    assert_eq!(script.borrow().save_changes_asked, ["Beat"]);
+    assert_eq!(*replies.borrow(), [true], "macOS goes on");
+    assert!(harness.state().is_quitting());
+    // Frames until macOS ends the app, past the next recovery copy's time, write none.
+    set_clock(&mut harness, 1_200.0);
+    assert!(!recovery.exists(), "the recovery copy is removed");
+    assert_eq!(
+        OpenProject::load(&folder)
+            .expect("the Project loads")
+            .project(),
+        &saved,
+        "nothing is saved"
+    );
+}
+
+#[test]
+fn unsaved_changes_a_termination_request_with_save_saves_as_then_quits() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let target = temp.path().join("Kicks.s4mpler");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, edited) =
+        start_with_unsaved_import(&device, &temp.path().join("Untitled"), temp.path(), &script);
+    {
+        let mut script = script.borrow_mut();
+        script.save_changes.push_back(SaveChanges::Save);
+        script.save_locations.push_back(Some(target.clone()));
+    }
+
+    let replies = request_termination(&script);
+    harness.run();
+
+    assert_eq!(script.borrow().save_dialogs, 1, "Save acts as Save As");
+    assert_eq!(*replies.borrow(), [true], "macOS goes on");
+    assert!(harness.state().is_quitting());
+    assert_eq!(
+        OpenProject::load(&target)
+            .expect("the saved Project loads")
+            .project(),
+        &edited
+    );
+}
+
+#[test]
+fn unsaved_changes_a_cancelled_save_as_or_a_failed_save_stops_a_termination_request() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let file = temp.path().join("file");
+    std::fs::write(&file, "not a folder").expect("the file is written");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, edited) =
+        start_with_unsaved_import(&device, &temp.path().join("Untitled"), temp.path(), &script);
+    // The Save As dialog is cancelled, then picks a place where no folder can be made.
+    for location in [None, Some(file.join("Kicks.s4mpler"))] {
+        {
+            let mut script = script.borrow_mut();
+            script.save_changes.push_back(SaveChanges::Save);
+            script.save_locations.push_back(location.clone());
+        }
+
+        let replies = request_termination(&script);
+        harness.run();
+
+        assert_eq!(*replies.borrow(), [false], "saving to {location:?}");
+        assert!(!harness.state().is_quitting());
+        assert_eq!(harness.state().project(), &edited);
+    }
+    assert_eq!(script.borrow().save_dialogs, 2);
+}
+
+#[test]
+fn unsaved_changes_a_termination_request_with_save_on_an_opened_project_saves_in_place() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let folder = temp.path().join("Beat.s4mpler");
+    let saved = write_project(&folder, &[("break.wav", 4_410)]);
+    let files = tempfile::tempdir().expect("a temporary folder");
+    let wav = files.path().join("snare.wav");
+    std::fs::write(&wav, wav_bytes(4_410, 0.5)).expect("the WAV is written");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(&device, &temp.path().join("Untitled"), vec![wav], &script);
+    open(&mut harness, &script, &folder);
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
+    let edited = harness.state().project().clone();
+    script
+        .borrow_mut()
+        .save_changes
+        .extend([SaveChanges::Save, SaveChanges::Save]);
+    let on_disk = || {
+        OpenProject::load(&folder)
+            .expect("the Project loads")
+            .project()
+            .clone()
+    };
+    let allow = |mode| {
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode))
+            .expect("the permissions are set");
+    };
+
+    // The save fails in a folder that can't be written: macOS is told not to quit.
+    allow(0o500);
+    let replies = request_termination(&script);
+    harness.run();
+    allow(0o700);
+
+    assert_eq!(*replies.borrow(), [false], "a failed save stops the quit");
+    assert!(!harness.state().is_quitting());
+    assert!(
+        harness
+            .query_by_label_contains("Beat.s4mpler can't be saved: ")
+            .is_some(),
+        "the message names the Project that can't be saved"
+    );
+    assert_eq!(harness.state().project(), &edited, "the edit is kept");
+    assert_eq!(on_disk(), saved, "nothing is saved");
+
+    // The next request asks again, and the save succeeds.
+    let replies = request_termination(&script);
+    harness.run();
+
+    assert_eq!(*replies.borrow(), [true], "macOS goes on");
+    assert!(harness.state().is_quitting());
+    assert_eq!(on_disk(), edited);
+    assert_eq!(script.borrow().save_changes_asked, ["Beat", "Beat"]);
+    assert_eq!(script.borrow().save_dialogs, 0, "Save doesn't ask where");
+}
+
+#[test]
+fn unsaved_changes_a_termination_request_without_unsaved_changes_doesnt_ask() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(&device, &temp.path().join("Untitled"), Vec::new(), &script);
+
+    let replies = request_termination(&script);
+    harness.run();
+
+    assert!(script.borrow().save_changes_asked.is_empty());
+    assert_eq!(*replies.borrow(), [true]);
+    assert!(harness.state().is_quitting());
+}
+
+/// eframe runs no `ui` for a minimized or covered window, only `logic`: a logout must not
+/// wait there for an answer.
+#[test]
+fn unsaved_changes_a_termination_request_asks_while_the_window_is_hidden() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, _) =
+        start_with_unsaved_import(&device, &temp.path().join("Untitled"), temp.path(), &script);
+    script
+        .borrow_mut()
+        .save_changes
+        .push_back(SaveChanges::Cancel);
+
+    let replies = request_termination(&script);
+    let ctx = harness.ctx.clone();
+    let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| {
+        let mut frame = eframe::Frame::_new_kittest();
+        eframe::App::logic(harness.state_mut(), ctx, &mut frame);
+    });
+
+    assert_eq!(script.borrow().save_changes_asked, ["Untitled"]);
+    assert_eq!(*replies.borrow(), [false]);
 }
 
 #[test]

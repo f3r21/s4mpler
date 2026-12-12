@@ -3,7 +3,7 @@
 use s4mpler_app::{
     APP_NAME, App, IMPORT_EXTENSIONS, ProjectDialogs, SaveChanges, default_log_path,
     default_settings_path, default_untitled_directory, install_menu_bar, log_subscriber,
-    move_to_trash, show_in_finder, window_size,
+    move_to_trash, show_in_finder, termination_requests, window_size,
 };
 use s4mpler_project::{PROJECT_EXTENSION, UNTITLED};
 use tracing_subscriber::util::SubscriberInitExt as _;
@@ -95,6 +95,7 @@ fn main() -> eframe::Result {
                 pick_sources,
             )?
             .with_project_dialogs(dialogs)
+            .with_termination_requests(termination_requests(&cc.egui_ctx)?)
             .offer_untitled_restore(Box::new(move_to_trash));
             Ok(Box::new(match log_path {
                 Some(path) => app.with_log_file(path, Box::new(show_in_finder)),

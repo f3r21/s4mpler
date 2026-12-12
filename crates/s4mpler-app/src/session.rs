@@ -17,7 +17,7 @@ use crate::project_files::{self, MoveToTrash, SaveChanges};
 use crate::transport::first_source;
 use crate::{
     App, LoadedSource, RECOVERY_INTERVAL, SOURCES_MEMORY_WARNING, Transport, UntitledRestore, View,
-    import,
+    import, termination,
 };
 
 impl App {
@@ -101,6 +101,23 @@ impl App {
         if !self.quitting && self.resolve_unsaved_changes() {
             self.start_quitting();
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    /// Quit in the Dock menu, logout, restart and shutdown: lets macOS quit the app once
+    /// the user agrees to discard unsaved changes, and stops it otherwise. They can come
+    /// while the app is hidden or behind another one, so it comes to the front to ask.
+    pub(crate) fn answer_termination_requests(&mut self) {
+        while let Ok(reply) = self.termination_requests.try_recv() {
+            if !self.quitting {
+                if self.has_unsaved_changes() {
+                    termination::come_to_front();
+                }
+                if self.resolve_unsaved_changes() {
+                    self.start_quitting();
+                }
+            }
+            reply(self.quitting);
         }
     }
 
