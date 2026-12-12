@@ -17,7 +17,6 @@ use s4mpler_project::{
 };
 use support::{
     BUFFER_FRAMES, SimulatedDevice, start_app_with_project, start_app_with_project_rendered,
-    wait_for_waveforms,
 };
 
 const RATE: u64 = 48_000;
@@ -87,7 +86,6 @@ fn project() -> (Project, SourceAudio) {
 fn chop_view(device: &SimulatedDevice) -> Harness<'static, App> {
     let (project, sources) = project();
     let mut harness = start_app_with_project(device, project, sources);
-    wait_for_waveforms(&mut harness);
     press(&mut harness, Key::Tab);
     harness
 }
@@ -190,7 +188,6 @@ fn tab_switches_between_the_play_view_and_the_chop_view() {
     assert!(harness.query_by_label("Overview").is_none());
     assert!(harness.query_by_label("SOURCES").is_none());
 
-    wait_for_waveforms(&mut harness);
     press(&mut harness, Key::Tab);
     assert!(shows_view(&harness, "CHOP"), "Tab shows the Chop View");
     harness.get_by_label("Overview");
@@ -401,7 +398,6 @@ fn m1_chop_view_matches_the_approved_snapshot() {
     let device = SimulatedDevice::new();
     let (project, sources) = project();
     let mut harness = start_app_with_project_rendered(&device, project, sources);
-    wait_for_waveforms(&mut harness);
     press(&mut harness, Key::Tab);
 
     harness.snapshot("m1_chop_view");
@@ -412,7 +408,6 @@ fn m1_chop_view_move_to_pad_matches_the_approved_snapshot() {
     let device = SimulatedDevice::new();
     let (project, sources) = project();
     let mut harness = start_app_with_project_rendered(&device, project, sources);
-    wait_for_waveforms(&mut harness);
     press(&mut harness, Key::Tab);
     harness.get_by_label("Chop A5, 1.00 s").click();
     harness.run();
@@ -659,7 +654,6 @@ fn m1_ac_10_with_all_64_pads_holding_chops_a_new_chop_fails_with_a_message() {
     }
     let device = SimulatedDevice::new();
     let mut harness = start_app_with_project(&device, full.project().clone(), sources);
-    wait_for_waveforms(&mut harness);
     press(&mut harness, Key::Tab);
     let before = harness.state().project().clone();
     let inner = overview_inner(&harness);
@@ -841,7 +835,6 @@ fn m1_ac_31_dragging_a_large_pad_onto_a_pad_with_a_chop_swaps_them_in_one_undoab
     let (project, sources) = project();
     // The app starts in the Play View, with the large Pads.
     let mut harness = start_app_with_project(&device, project, sources);
-    wait_for_waveforms(&mut harness);
     let before = harness.state().project().clone();
     let (a2, a5) = (pad(Bank::A, 2), pad(Bank::A, 5));
 

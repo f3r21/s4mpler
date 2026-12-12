@@ -15,7 +15,7 @@ use s4mpler_project::{
     Bank, Channels, Chop, ContentHash, Edit, OpenProject, PadId, Project, Source, SourceFrames,
     SourceId,
 };
-use support::{BUFFER_FRAMES, SimulatedDevice, start_app_with_project, wait_for_waveforms};
+use support::{BUFFER_FRAMES, SimulatedDevice, start_app_with_project};
 
 const RATE: u64 = 48_000;
 /// The Source lasts 1 s.
@@ -84,7 +84,6 @@ fn project() -> (Project, SourceAudio) {
 fn chop_view(device: &SimulatedDevice) -> Harness<'static, App> {
     let (project, sources) = project();
     let mut harness = start_app_with_project(device, project, sources);
-    wait_for_waveforms(&mut harness);
     press(&mut harness, Key::Tab);
     harness
 }
