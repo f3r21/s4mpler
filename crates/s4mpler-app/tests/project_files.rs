@@ -48,7 +48,10 @@ fn move_to_trash(script: &Rc<RefCell<Script>>) -> MoveToTrash {
     let script = Rc::clone(script);
     Box::new(move |folder: &Path| {
         let Some(trash) = script.borrow().trash.clone() else {
-            anyhow::bail!("the volume has no Trash");
+            // macOS quotes the folder's name, with or without its extension.
+            let name = folder.file_name().expect("the folder has a name").display();
+            let stem = folder.file_stem().expect("the folder has a name").display();
+            anyhow::bail!("“{name}” can’t be moved because “{stem}” is locked");
         };
         std::fs::create_dir_all(&trash)?;
         let name = folder.file_name().expect("the folder has a name");
@@ -1526,13 +1529,44 @@ fn write_crashed_project(folder: &Path, source: &str, age: Duration) -> Project 
     project
         .save_recovery(folder)
         .expect("the recovery copy is written");
+    date_recovery_copy(folder, SystemTime::now() - age);
+    project
+}
+
+/// Makes the recovery copy in `folder` one last written at `time`.
+fn date_recovery_copy(folder: &Path, time: SystemTime) {
     std::fs::File::options()
         .write(true)
         .open(folder.join(".recovery/project.json"))
-        .and_then(|copy| copy.set_modified(SystemTime::now() - age))
+        .and_then(|copy| copy.set_modified(time))
         .expect("the recovery copy is dated");
-    project
 }
+
+/// The time that macOS's `date` gives for `arguments`, which are in local time.
+fn local_time(arguments: &[&str]) -> SystemTime {
+    let output = std::process::Command::new("/bin/date")
+        .arg("-j")
+        .args(arguments)
+        .arg("+%s")
+        .output()
+        .expect("date runs");
+    let seconds = String::from_utf8(output.stdout).expect("date prints text");
+    let seconds = seconds.trim().parse().expect("date prints seconds");
+    SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+}
+
+/// 7:53 AM today, local time.
+fn today_7_53_am() -> SystemTime {
+    local_time(&["-v7H", "-v53M"])
+}
+
+/// 4:05 PM on March 4, 2025, local time.
+fn march_4_2025_4_05_pm() -> SystemTime {
+    local_time(&["-f", "%Y-%m-%d %H:%M:%S", "2025-03-04 16:05:00"])
+}
+
+/// Longer ago than [`march_4_2025_4_05_pm`].
+const YEARS: Duration = Duration::from_secs(20 * 365 * 24 * 60 * 60);
 
 /// A script whose offers to restore a recovery copy are answered with `restore`.
 fn restoring(restore: bool) -> Rc<RefCell<Script>> {
@@ -1783,11 +1817,7 @@ fn write_unreadable_project(untitled: &Path, name: &str, age: Duration, json: &s
     write_crashed_project(&folder, "break.wav", age);
     let copy = folder.join(".recovery/project.json");
     std::fs::write(&copy, json).expect("the recovery copy is replaced");
-    std::fs::File::options()
-        .write(true)
-        .open(&copy)
-        .and_then(|copy| copy.set_modified(SystemTime::now() - age))
-        .expect("the recovery copy is dated");
+    date_recovery_copy(&folder, SystemTime::now() - age);
     folder
 }
 
@@ -1796,20 +1826,24 @@ fn untitled_recovery_copy_that_is_damaged_goes_to_the_trash_and_the_next_is_offe
     let temp = tempfile::tempdir().expect("a temporary folder");
     let untitled = temp.path().join("Untitled");
     let trash = temp.path().join("Trash");
-    let minutes = |n: u64| Duration::from_secs(60 * n);
-    let newest = write_unreadable_project(&untitled, "Untitled 4.s4mpler", minutes(0), "{");
-    let second = write_unreadable_project(&untitled, "Untitled 3.s4mpler", minutes(1), "");
+    let newest = write_unreadable_project(&untitled, "Untitled 4.s4mpler", Duration::ZERO, "{");
+    date_recovery_copy(&newest, today_7_53_am());
+    let second = write_unreadable_project(&untitled, "Untitled 3.s4mpler", Duration::ZERO, "");
+    date_recovery_copy(&second, march_4_2025_4_05_pm());
     let third = untitled.join("Untitled 1.s4mpler");
-    let project = write_crashed_project(&third, "old.wav", minutes(2));
+    let project = write_crashed_project(&third, "old.wav", YEARS);
     let oldest = untitled.join("Untitled 2.s4mpler");
-    write_crashed_project(&oldest, "older.wav", minutes(3));
+    write_crashed_project(&oldest, "older.wav", 2 * YEARS);
     let left = [contents(&newest).len(), contents(&second).len()];
     let script = restoring(true);
     script.borrow_mut().trash = Some(trash.clone());
 
     let harness = start(&SimulatedDevice::new(), &untitled, Vec::new(), &script);
 
-    for name in ["Untitled 4.s4mpler", "Untitled 3.s4mpler"] {
+    for name in [
+        "Untitled (last edited today 7:53 AM)",
+        "Untitled (last edited Mar 4, 2025 4:05 PM)",
+    ] {
         let message = format!(
             "{name} can't be restored: its project.json is damaged. \
              Its folder was moved to the Trash."
@@ -1828,6 +1862,51 @@ fn untitled_recovery_copy_that_is_damaged_goes_to_the_trash_and_the_next_is_offe
     assert_eq!(script.borrow().restore_offers, ["Untitled"], "one offer");
     assert_eq!(harness.state().project(), &project, "the next newest one");
     assert!(oldest.exists(), "the oldest one waits for the next launch");
+}
+
+#[test]
+fn untitled_projects_kept_in_one_launch_are_told_apart_by_when_they_were_last_edited() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let blocked = untitled.join("Untitled 3.s4mpler");
+    write_crashed_project(&blocked, "new.wav", Duration::ZERO);
+    let json = r#"{"schema_version": 2, "patterns": []}"#;
+    let newer = write_unreadable_project(&untitled, "Untitled 2.s4mpler", Duration::ZERO, json);
+    date_recovery_copy(&newer, today_7_53_am());
+    let damaged = write_unreadable_project(&untitled, "Untitled 1.s4mpler", Duration::ZERO, "{");
+    date_recovery_copy(&damaged, march_4_2025_4_05_pm());
+    let allow = |mode| {
+        std::fs::set_permissions(
+            blocked.join(".recovery"),
+            std::fs::Permissions::from_mode(mode),
+        )
+        .expect("the permissions are set");
+    };
+    // Hides when the recovery copy was written, too.
+    allow(0o000);
+    // With no Trash, every folder is kept.
+    let script = restoring(true);
+
+    let harness = start(&SimulatedDevice::new(), &untitled, Vec::new(), &script);
+    // So that the temporary folder can be deleted.
+    allow(0o700);
+
+    assert!(
+        harness
+            .query_by_label_contains("Untitled can't be restored: it can't be read")
+            .is_some(),
+        "no time that isn't known"
+    );
+    for message in [
+        "Untitled (last edited today 7:53 AM) can't be restored: \
+         a newer version of s4mpler wrote it. Its folder was kept.",
+        "Untitled (last edited Mar 4, 2025 4:05 PM) can't be restored: \
+         its project.json is damaged. Its folder was kept: it can't be moved to the Trash \
+         (“Untitled” can’t be moved because “Untitled” is locked).",
+    ] {
+        assert!(label_exists(&harness, message), "{message}");
+    }
+    assert!(blocked.exists() && newer.exists() && damaged.exists());
 }
 
 #[test]
@@ -1854,7 +1933,7 @@ fn untitled_recovery_copy_that_may_not_be_read_goes_to_the_trash_and_the_next_is
 
     assert!(
         harness
-            .query_by_label_contains("Untitled 2.s4mpler can't be restored: it can't be read")
+            .query_by_label_contains("Untitled can't be restored: it can't be read")
             .is_some()
     );
     let trashed = trash.join("Untitled 2.s4mpler");
@@ -1878,8 +1957,9 @@ fn untitled_project_that_cant_go_to_the_trash_is_kept_and_the_next_is_offered() 
 
     assert!(label_exists(
         &harness,
-        "Untitled 2.s4mpler can't be restored: its project.json is damaged. \
-         Its folder was kept: it can't be moved to the Trash (the volume has no Trash)."
+        "Untitled can't be restored: its project.json is damaged. \
+         Its folder was kept: it can't be moved to the Trash \
+         (“Untitled” can’t be moved because “Untitled” is locked)."
     ));
     assert!(contents(&damaged) == before, "the folder is unchanged");
     assert_eq!(script.borrow().restore_offers, ["Untitled"]);
@@ -1903,7 +1983,7 @@ fn untitled_recovery_copy_of_a_newer_version_is_kept_and_the_next_is_offered() {
 
     assert!(label_exists(
         &harness,
-        "Untitled 2.s4mpler can't be restored: a newer version of s4mpler wrote it. \
+        "Untitled can't be restored: a newer version of s4mpler wrote it. \
          Its folder was kept."
     ));
     assert!(contents(&newer) == before, "the folder is unchanged");

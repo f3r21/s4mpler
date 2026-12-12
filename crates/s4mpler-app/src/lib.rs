@@ -29,7 +29,8 @@ use eframe::egui;
 use s4mpler_engine::{SampleRate, StereoBuffer};
 use s4mpler_media::{PeakPyramid, PendingPeaks};
 use s4mpler_project::{
-    Chop, OpenProject, PadId, PadSettings, Project, SourceFrames, SourceId, UntitledProjects,
+    Chop, OpenProject, PadId, PadSettings, Project, RecoverableProject, SourceFrames, SourceId,
+    UntitledProjects,
 };
 
 use audio::{AudioOutput, OutputChoices};
@@ -139,8 +140,8 @@ type FramedOn = (SourceId, Option<PadId>);
 
 /// The untitled Projects that a crash left with a recovery copy.
 struct UntitledRestore {
-    /// Their folders, the one whose recovery copy was written last first.
-    folders: Vec<PathBuf>,
+    /// In the order of [`UntitledProjects::clean_up`].
+    projects: Vec<RecoverableProject>,
     /// Where the folder of one whose recovery copy can't be read goes.
     move_to_trash: MoveToTrash,
 }

@@ -19,4 +19,4 @@ pub use project::{Edit, EditError, Project, ProjectFileError, SCHEMA_VERSION};
 pub use source::{
     Channels, Chop, ContentHash, Source, SourceFrames, SourceId, UnsupportedChannels,
 };
-pub use untitled::{PROJECT_EXTENSION, UNTITLED, UntitledProjects};
+pub use untitled::{PROJECT_EXTENSION, RecoverableProject, UNTITLED, UntitledProjects};

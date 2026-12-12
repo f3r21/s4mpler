@@ -17,6 +17,14 @@ pub const PROJECT_EXTENSION: &str = "s4mpler";
 /// doesn't take the Projects open in it for ones left by a crash.
 const LOCK_FILE: &str = ".lock";
 
+/// An untitled Project that a crash left with a recovery copy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecoverableProject {
+    pub folder: PathBuf,
+    /// When the recovery copy was last written; `None` when that can't be read.
+    pub last_written: Option<SystemTime>,
+}
+
 /// The directory that keeps the folders of untitled Projects.
 #[derive(Debug)]
 pub struct UntitledProjects {
@@ -66,14 +74,14 @@ impl UntitledProjects {
     }
 
     /// On launch: deletes the untitled Projects that have no recovery copy, and returns
-    /// the folders of the others, the one whose recovery copy was written last first.
-    /// While another running app uses the directory, deletes and returns nothing: the
-    /// Projects may be open there.
+    /// the others, the one whose recovery copy was written last first, after those whose
+    /// time can't be read. While another running app uses the directory, deletes and
+    /// returns nothing: the Projects may be open there.
     ///
     /// # Errors
     ///
     /// When the directory can't be created, locked or listed.
-    pub fn clean_up(&mut self) -> Result<Vec<PathBuf>, ProjectFileError> {
+    pub fn clean_up(&mut self) -> Result<Vec<RecoverableProject>, ProjectFileError> {
         let path = self.directory.join(LOCK_FILE);
         let failed = |error| ProjectFileError::io(&path, error);
         fs::create_dir_all(&self.directory).map_err(failed)?;
@@ -93,12 +101,12 @@ impl UntitledProjects {
         recoverable
     }
 
-    /// Deletes the untitled Projects that have no recovery copy and returns the folders
-    /// of the others, the one whose recovery copy was written last first. A folder that
-    /// can't be checked or deleted is logged and left for the next launch.
-    fn delete_without_recovery(&self) -> Result<Vec<PathBuf>, ProjectFileError> {
+    /// Deletes the untitled Projects that have no recovery copy and returns the others,
+    /// in the order of [`Self::clean_up`]. A folder that can't be checked or deleted is
+    /// logged and left for the next launch.
+    fn delete_without_recovery(&self) -> Result<Vec<RecoverableProject>, ProjectFileError> {
         let failed = |error| ProjectFileError::io(&self.directory, error);
-        let mut recoverable: Vec<(SystemTime, PathBuf)> = Vec::new();
+        let mut recoverable = Vec::new();
         for entry in fs::read_dir(&self.directory).map_err(failed)? {
             let entry = entry.map_err(failed)?;
             let folder = entry.path();
@@ -109,8 +117,8 @@ impl UntitledProjects {
             if !is_project {
                 continue;
             }
-            match untitled_recovery_time(&folder) {
-                Ok(Some(time)) => recoverable.push((time, folder)),
+            match recoverable_project(&folder) {
+                Ok(Some(project)) => recoverable.push(project),
                 Ok(None) => {
                     if let Err(err) = Self::delete(&folder) {
                         tracing::warn!("an untitled Project can't be deleted: {err}");
@@ -119,8 +127,15 @@ impl UntitledProjects {
                 Err(err) => tracing::warn!("{} can't be checked: {err}", folder.display()),
             }
         }
-        recoverable.sort_by_key(|(time, _)| Reverse(*time));
-        Ok(recoverable.into_iter().map(|(_, folder)| folder).collect())
+        // One with no known time comes first, so the launch tells the user that it can't
+        // be read.
+        recoverable.sort_by_key(|project| {
+            (
+                project.last_written.is_some(),
+                Reverse(project.last_written),
+            )
+        });
+        Ok(recoverable)
     }
 
     /// Deletes the untitled Project in `folder`, if the folder exists: its recovery copy
@@ -162,16 +177,19 @@ fn delete_files(folder: &Path) -> io::Result<()> {
     }
 }
 
-/// When the recovery copy of the untitled Project in `folder` was written; `None` when
-/// it has none, or when `folder` holds a saved Project. Now, when it can't be checked.
-fn untitled_recovery_time(folder: &Path) -> io::Result<Option<SystemTime>> {
+/// The untitled Project in `folder`; `None` when it has no recovery copy, or when
+/// `folder` holds a saved Project.
+fn recoverable_project(folder: &Path) -> io::Result<Option<RecoverableProject>> {
     if folder.join(PROJECT_FILE).try_exists()? {
         return Ok(None);
     }
-    match fs::metadata(folder.join(RECOVERY_FOLDER).join(PROJECT_FILE)) {
-        Ok(metadata) => metadata.modified().map(Some),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        // Counts as the newest, so the launch tells the user that it can't be read.
-        Err(_) => Ok(Some(SystemTime::now())),
-    }
+    let copy = folder.join(RECOVERY_FOLDER).join(PROJECT_FILE);
+    let last_written = match fs::metadata(copy).and_then(|metadata| metadata.modified()) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        time => time.ok(),
+    };
+    Ok(Some(RecoverableProject {
+        folder: folder.to_owned(),
+        last_written,
+    }))
 }

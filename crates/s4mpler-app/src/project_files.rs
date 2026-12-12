@@ -2,9 +2,12 @@
 //! Sources back with their hash check, and copying them for Save As.
 
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
-use objc2_foundation::{NSFileManager, NSURL};
+use objc2_foundation::{
+    NSCalendar, NSDate, NSDateFormatter, NSFileManager, NSLocale, NSString, NSURL,
+};
 use s4mpler_engine::{SampleRate, StereoBuffer};
 use s4mpler_media::SourceAudio;
 use s4mpler_project::{PROJECT_EXTENSION, ProjectFileError, SCHEMA_VERSION, Source, UNTITLED};
@@ -99,6 +102,28 @@ pub fn display_name(path: &Path) -> String {
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     )
+}
+
+/// `time` in local time, as messages write it: "today 7:53 AM", or with the date,
+/// "Mar 4, 2025 4:05 PM", on another day.
+pub fn day_and_time(time: SystemTime) -> String {
+    let seconds = match time.duration_since(UNIX_EPOCH) {
+        Ok(since) => since.as_secs_f64(),
+        Err(before) => -before.duration().as_secs_f64(),
+    };
+    let date = NSDate::dateWithTimeIntervalSince1970(seconds);
+    let format = if NSCalendar::currentCalendar().isDateInToday(&date) {
+        "'today' h:mm a"
+    } else {
+        "MMM d, yyyy h:mm a"
+    };
+    let formatter = NSDateFormatter::new();
+    // The app is in English only; this locale also ignores the user's 24-hour setting.
+    formatter.setLocale(Some(&NSLocale::localeWithLocaleIdentifier(
+        &NSString::from_str("en_US_POSIX"),
+    )));
+    formatter.setDateFormat(Some(&NSString::from_str(format)));
+    formatter.stringFromDate(&date).to_string()
 }
 
 /// Whether `a` and `b` are the same folder, reached through a symlink or not.
