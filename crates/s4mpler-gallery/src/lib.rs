@@ -14,7 +14,7 @@ use s4mpler_ui::{
 
 /// Room a KeyLegend story is drawn in: the Chop View's keys, the most a view lists, in
 /// one row, plus padding. A gallery canvas, not a design value.
-const KEY_LEGEND_STORY_SIZE: egui::Vec2 = egui::vec2(720.0, 48.0);
+const KEY_LEGEND_STORY_SIZE: egui::Vec2 = egui::vec2(800.0, 48.0);
 
 /// Room a Pad or KeyCap story is drawn in: one compact Pad of the Chop View's 4 × 4 grid,
 /// plus padding. A gallery canvas, not a design value.
@@ -49,6 +49,9 @@ pub struct Story {
     pub name: &'static str,
     /// The component's guideline, `design/components/<component>.md`.
     pub component: &'static str,
+    /// The accessible name of the part the snapshot test gives keyboard focus, for a
+    /// widget whose inputs hold no [`Interaction`]. In the gallery app, the user does it.
+    pub focus: Option<&'static str>,
     /// The widget's inputs, editable in the gallery.
     pub input: StoryInput,
 }
@@ -328,6 +331,7 @@ fn button_stories() -> Vec<Story> {
     let story = |name, input| Story {
         name,
         component: "Button",
+        focus: None,
         input: StoryInput::Button(input),
     };
     let transport = ButtonStory {
@@ -456,6 +460,49 @@ fn story_waveform() -> Arc<[[f32; 2]]> {
 /// Every story, in gallery order.
 #[must_use]
 pub fn stories() -> Vec<Story> {
+    let mut stories = unfocused_stories();
+    let focused = [
+        ("pad_focused", "pad_filled", "Pad A5, key Q, Chop 3.17 s"),
+        (
+            "pad_large_focused",
+            "pad_large_filled",
+            "Pad A5, key Q, Chop 3.17 s",
+        ),
+        (
+            "source_item_focused",
+            "source_item_other",
+            "Drum take 07.flac, 1:05 · 48 kHz · stereo · 3 Chops",
+        ),
+        (
+            "select_option_focused",
+            "select_open",
+            "MacBook Pro Speakers",
+        ),
+        (
+            "select_chosen_option_focused",
+            "select_open",
+            "Studio Display Speakers",
+        ),
+        ("readout_focused", "readout_showing", "CUTOFF"),
+        ("overview_focused", "overview", "Overview"),
+        ("zoom_focused", "zoom", "Zoom"),
+        ("zoom_edge_focused", "zoom", "Chop A4 start"),
+        ("chop_strip_focused", "chop_strip", "Chop A2, 800 ms"),
+    ]
+    .map(|(name, of, focus)| {
+        let story = stories.iter().find(|story| story.name == of);
+        Story {
+            name,
+            focus: Some(focus),
+            ..story.expect("the story at rest exists").clone()
+        }
+    });
+    stories.extend(focused);
+    stories
+}
+
+/// The stories whose inputs say all there is to their state.
+fn unfocused_stories() -> Vec<Story> {
     let position = |number| PadPosition::new(number).expect("story Pads are positions 1 to 16");
     let filled = |name: &str, key: &str, number| PadState {
         chop: Some("3.17 s".to_owned()),
@@ -523,6 +570,7 @@ pub fn stories() -> Vec<Story> {
     let pad = |name, state, size| Story {
         name,
         component: "Pad",
+        focus: None,
         input: StoryInput::Pad(state, size),
     };
     let compact = pad_states
@@ -537,11 +585,13 @@ pub fn stories() -> Vec<Story> {
             Story {
                 name: "keycap",
                 component: "KeyCap",
+                focus: None,
                 input: StoryInput::KeyCap("Q".to_owned()),
             },
             Story {
                 name: "key_legend",
                 component: "KeyLegend",
+                focus: None,
                 input: StoryInput::KeyLegend(
                     [
                         ("Space", "PLAY"),
@@ -551,6 +601,7 @@ pub fn stories() -> Vec<Story> {
                         ("⇧ + key", "STOP PAD"),
                         ("← →", "BANK"),
                         ("⌘Z", "UNDO"),
+                        ("⌘1 ⌘2", "VIEW"),
                     ]
                     .map(|(cap, action)| (cap.to_owned(), action.to_owned()))
                     .to_vec(),
@@ -610,6 +661,7 @@ pub fn stories() -> Vec<Story> {
                     interaction: Interaction::Focus,
                 },
                 component: "Segmented",
+                focus: None,
             },
             select("select", false),
             select("select_open", true),
@@ -642,46 +694,55 @@ pub fn stories() -> Vec<Story> {
             Story {
                 name: "overview",
                 component: "Overview",
+                focus: None,
                 input: StoryInput::Overview(story_overview(None)),
             },
             Story {
                 name: "overview_range_selected",
                 component: "Overview",
+                focus: None,
                 input: StoryInput::Overview(story_overview(Some(story_range()))),
             },
             Story {
                 name: "zoom",
                 component: "Zoom",
+                focus: None,
                 input: StoryInput::Zoom(story_zoom(true, None)),
             },
             Story {
                 name: "zoom_no_selection",
                 component: "Zoom",
+                focus: None,
                 input: StoryInput::Zoom(story_zoom(false, None)),
             },
             Story {
                 name: "zoom_range_selected",
                 component: "Zoom",
+                focus: None,
                 input: StoryInput::Zoom(story_zoom(true, Some(story_range()))),
             },
             Story {
                 name: "zoom_samples",
                 component: "Zoom",
+                focus: None,
                 input: StoryInput::Zoom(story_zoom_samples()),
             },
             Story {
                 name: "chop_strip",
                 component: "ChopStrip",
+                focus: None,
                 input: StoryInput::ChopStrip(strip_entries(None)),
             },
             Story {
                 name: "chop_strip_playing",
                 component: "ChopStrip",
+                focus: None,
                 input: StoryInput::ChopStrip(strip_entries(Some(1.9))),
             },
             Story {
                 name: "chop_strip_empty",
                 component: "ChopStrip",
+                focus: None,
                 input: StoryInput::ChopStrip(Vec::new()),
             },
         ])
@@ -692,6 +753,7 @@ fn fader(name: &'static str, setting: FaderSetting, value: f32, focused: bool) -
     Story {
         name,
         component: "Fader",
+        focus: None,
         input: StoryInput::Fader {
             setting,
             value,
@@ -705,6 +767,7 @@ fn readout(name: &'static str, typing: Option<(&str, bool)>) -> Story {
     Story {
         name,
         component: "Readout",
+        focus: None,
         input: StoryInput::Readout {
             value: 3500.0,
             typing: typing.map(|(text, invalid)| (text.to_owned(), invalid)),
@@ -716,6 +779,7 @@ fn led_toggle(name: &'static str, label: &str, on: bool, enabled: bool, focused:
     Story {
         name,
         component: "LedToggle",
+        focus: None,
         input: StoryInput::LedToggle {
             label: label.to_owned(),
             on,
@@ -739,6 +803,7 @@ fn source_item(name: &'static str, state: SourceItemState) -> Story {
     Story {
         name,
         component: "SourceItem",
+        focus: None,
         input: StoryInput::SourceItem(state),
     }
 }
@@ -747,6 +812,7 @@ fn segmented(name: &'static str, choices: Vec<Choice<String>>, value: &str) -> S
     Story {
         name,
         component: "Segmented",
+        focus: None,
         input: StoryInput::Segmented {
             choices,
             value: value.to_owned(),
@@ -774,6 +840,7 @@ fn select_with(name: &'static str, open: bool, enabled: bool, interaction: Inter
     Story {
         name,
         component: "Select",
+        focus: None,
         input: StoryInput::Select {
             choices: vec![
                 device("MacBook Pro Speakers"),
@@ -793,6 +860,9 @@ impl Story {
     /// widget it does it to; `None` for a widget at rest.
     #[must_use]
     pub fn interaction(&self) -> Option<(Interaction, String)> {
+        if let Some(target) = self.focus {
+            return Some((Interaction::Focus, target.to_owned()));
+        }
         let (interaction, target) = match &self.input {
             StoryInput::Button(story) => (story.interaction, story.label.clone()),
             StoryInput::Segmented {

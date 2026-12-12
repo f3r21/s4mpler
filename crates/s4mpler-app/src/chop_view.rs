@@ -14,6 +14,7 @@ use s4mpler_ui::{
 use crate::audio::PadCommand;
 use crate::import::format_time;
 use crate::pad_area::{PadArea, bank_name, format_seconds, pad_name, pad_of, position};
+use crate::panels::at_right;
 
 /// The Source the Chop View shows, with its peaks once they are built.
 pub(crate) struct ShownSource<'a> {
@@ -278,19 +279,21 @@ pub(crate) fn show(
                     let shown = format_seconds(seconds, ms_decimals, 2);
                     ui.add(Readout::new("Zoom length", shown).fit());
                     let middle = (zoom[0].0 + zoom[1].0) as f64 / 2.0;
-                    for (name, glyph, factor) in [
-                        ("Zoom in", Glyph::Plus, 0.5),
-                        ("Zoom out", Glyph::Minus, 2.0),
-                    ] {
-                        if ui.add(Button::icon(name, glyph)).clicked() {
-                            let view = zoomed(zoom, factor, middle, length);
-                            input.zoom = Some(view.map(source_frame));
+                    at_right(ui, |ui| {
+                        let make_chop = Button::new("MAKE CHOP")
+                            .shortcut("Return")
+                            .enabled(range.is_some_and(|[start, end]| start < end));
+                        input.make_chop = ui.add(make_chop).clicked();
+                        for (name, glyph, factor) in [
+                            ("Zoom out", Glyph::Minus, 2.0),
+                            ("Zoom in", Glyph::Plus, 0.5),
+                        ] {
+                            if ui.add(Button::icon(name, glyph)).clicked() {
+                                let view = zoomed(zoom, factor, middle, length);
+                                input.zoom = Some(view.map(source_frame));
+                            }
                         }
-                    }
-                    let make_chop = Button::new("MAKE CHOP")
-                        .shortcut("Return")
-                        .enabled(range.is_some_and(|[start, end]| start < end));
-                    input.make_chop = ui.add(make_chop).clicked();
+                    });
                 });
             });
             ui.add_space(tokens.space.s2);
@@ -442,6 +445,10 @@ fn move_to_pad(ui: &egui::Ui, button: &egui::Response, pad: PadId) -> Option<Pad
                         if ui.add(Button::new(&name).enabled(target != pad)).clicked() {
                             chosen = Some(target);
                             ui.close();
+                            if ui.memory(|memory| memory.focused().is_some()) {
+                                // The focused Pad goes with the list.
+                                button.request_focus();
+                            }
                         }
                         if index % 4 == 3 {
                             ui.end_row();

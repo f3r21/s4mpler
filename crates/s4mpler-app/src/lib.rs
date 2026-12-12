@@ -118,7 +118,7 @@ impl LoadedSource {
     }
 }
 
-/// The two screens of the main window; Tab switches between them.
+/// The two screens of the main window; ⌘1 and ⌘2 show them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum View {
     Chop,

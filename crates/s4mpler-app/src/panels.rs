@@ -3,7 +3,29 @@
 use eframe::egui;
 use s4mpler_ui::{Button, Choice, Glyph, KeyCap, Readout, Segmented, SourceItem, SourceItemState};
 
+use crate::shortcuts::VIEW_KEYS;
 use crate::{App, Transport, View, import, pad_settings};
+
+/// Draws `add`'s controls in a row against the right of the room left in `ui`, from left to
+/// right, so Tab visits them in reading order: in a right-to-left layout it would run
+/// backwards. Their width is the one they had last time; when it changes, egui lays the
+/// window out again before showing it.
+pub(crate) fn at_right(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    let id = ui.unique_id().with("width at the right");
+    let width = ui.data(|data| data.get_temp::<f32>(id)).unwrap_or(0.0);
+    let mut room = ui.available_rect_before_wrap();
+    room.min.x = room.max.x - width;
+    let row = egui::UiBuilder::new()
+        .max_rect(room)
+        .layout(egui::Layout::left_to_right(egui::Align::Center));
+    let drawn = ui.scope_builder(row, add).response.rect.width();
+    // Not exactly equal: the same row elsewhere may round differently.
+    if (drawn - width).abs() > 0.01 {
+        ui.data_mut(|data| data.insert_temp(id, drawn));
+        ui.ctx()
+            .request_discard("the controls at the right changed width");
+    }
+}
 
 impl App {
     /// The Pad Settings panel of the selected Pad, right of the Pad area: an edit takes
@@ -60,7 +82,12 @@ impl App {
                 Choice::new(View::Play, "PLAY"),
             ];
             ui.add(Segmented::new("View", &mut self.view, &views));
-            ui.add(KeyCap::new("Tab"));
+            // In the order of the tabs.
+            for choice in &views {
+                for (_, cap, _) in VIEW_KEYS.iter().filter(|key| key.2 == choice.value) {
+                    ui.add(KeyCap::new(cap));
+                }
+            }
             if self.view != View::Chop {
                 return;
             }
@@ -75,7 +102,22 @@ impl App {
                 import::format_time(source.length.0, source.sample_rate)
             );
             let time = import::format_time(self.playhead.0, source.sample_rate);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            at_right(ui, |ui| {
+                let playing = self.transport == Transport::Playing;
+                let button = if playing {
+                    Button::icon("Stop", Glyph::Stop)
+                } else {
+                    Button::icon("Play", Glyph::Play)
+                };
+                if ui.add(button.shortcut("Space").live(playing)).clicked() {
+                    self.toggle_source();
+                }
+                // As wide as its text, so the toolbar stays compact.
+                ui.add(Readout::new("Playhead", time).suffix(length).fit());
+                let tap = Button::new("TAP CHOP").shortcut("T").enabled(playing);
+                if ui.add(tap).clicked() {
+                    self.tap();
+                }
                 let snap = ui
                     .add(Button::new("SNAP").latched(self.snap))
                     .on_hover_text(
@@ -84,21 +126,6 @@ impl App {
                     );
                 if snap.clicked() {
                     self.snap = !self.snap;
-                }
-                let playing = self.transport == Transport::Playing;
-                let tap = Button::new("TAP CHOP").shortcut("T").enabled(playing);
-                if ui.add(tap).clicked() {
-                    self.tap();
-                }
-                // As wide as its text, so it sits at the right of the toolbar.
-                ui.add(Readout::new("Playhead", time).suffix(length).fit());
-                let button = if playing {
-                    Button::icon("Stop", Glyph::Stop)
-                } else {
-                    Button::icon("Play", Glyph::Play)
-                };
-                if ui.add(button.shortcut("Space").live(playing)).clicked() {
-                    self.toggle_source();
                 }
             });
         });

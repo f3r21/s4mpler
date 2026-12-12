@@ -16,7 +16,8 @@ use s4mpler_project::{
     SourceFrames, SourceId,
 };
 use support::{
-    BUFFER_FRAMES, SimulatedDevice, start_app_with_project, start_app_with_project_rendered,
+    BUFFER_FRAMES, SimulatedDevice, show_chop_view, show_play_view, start_app_with_project,
+    start_app_with_project_rendered,
 };
 
 const RATE: u64 = 48_000;
@@ -86,7 +87,7 @@ fn project() -> (Project, SourceAudio) {
 fn chop_view(device: &SimulatedDevice) -> Harness<'static, App> {
     let (project, sources) = project();
     let mut harness = start_app_with_project(device, project, sources);
-    press(&mut harness, Key::Tab);
+    show_chop_view(&mut harness);
     harness
 }
 
@@ -177,7 +178,7 @@ fn overview_inner(harness: &Harness<'static, App>) -> Rect {
 }
 
 #[test]
-fn tab_switches_between_the_play_view_and_the_chop_view() {
+fn command_1_and_2_switch_between_the_play_view_and_the_chop_view() {
     let device = SimulatedDevice::new();
     let (project, sources) = project();
     let mut harness = start_app_with_project(&device, project, sources);
@@ -188,18 +189,15 @@ fn tab_switches_between_the_play_view_and_the_chop_view() {
     assert!(harness.query_by_label("Overview").is_none());
     assert!(harness.query_by_label("SOURCES").is_none());
 
-    press(&mut harness, Key::Tab);
-    assert!(shows_view(&harness, "CHOP"), "Tab shows the Chop View");
+    show_chop_view(&mut harness);
+    assert!(shows_view(&harness, "CHOP"), "⌘2 shows the Chop View");
     harness.get_by_label("Overview");
     harness.get_by_label("Zoom");
     harness.get_by_label("SOURCES");
     harness.get_by_label("Pad A1, key 1, Chop 1.00 s");
 
-    press(&mut harness, Key::Tab);
-    assert!(
-        shows_view(&harness, "PLAY"),
-        "Tab shows the Play View again"
-    );
+    show_play_view(&mut harness);
+    assert!(shows_view(&harness, "PLAY"), "⌘1 shows the Play View again");
     assert!(harness.query_by_label("Overview").is_none());
 }
 
@@ -398,7 +396,7 @@ fn m1_chop_view_matches_the_approved_snapshot() {
     let device = SimulatedDevice::new();
     let (project, sources) = project();
     let mut harness = start_app_with_project_rendered(&device, project, sources);
-    press(&mut harness, Key::Tab);
+    show_chop_view(&mut harness);
 
     harness.snapshot("m1_chop_view");
 }
@@ -408,7 +406,7 @@ fn m1_chop_view_move_to_pad_matches_the_approved_snapshot() {
     let device = SimulatedDevice::new();
     let (project, sources) = project();
     let mut harness = start_app_with_project_rendered(&device, project, sources);
-    press(&mut harness, Key::Tab);
+    show_chop_view(&mut harness);
     harness.get_by_label("Chop A5, 1.00 s").click();
     harness.run();
     harness
@@ -654,7 +652,7 @@ fn m1_ac_10_with_all_64_pads_holding_chops_a_new_chop_fails_with_a_message() {
     }
     let device = SimulatedDevice::new();
     let mut harness = start_app_with_project(&device, full.project().clone(), sources);
-    press(&mut harness, Key::Tab);
+    show_chop_view(&mut harness);
     let before = harness.state().project().clone();
     let inner = overview_inner(&harness);
     let x = |seconds: f32| inner.left() + inner.width() * seconds / 6.0;

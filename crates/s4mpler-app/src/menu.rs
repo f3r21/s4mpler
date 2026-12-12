@@ -6,7 +6,7 @@ use eframe::egui;
 use muda::accelerator::{Accelerator, Code, Modifiers};
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 
-use crate::APP_NAME;
+use crate::{APP_NAME, View};
 
 /// The id of File > Import….
 const IMPORT: &str = "import";
@@ -23,6 +23,10 @@ const QUIT: &str = "quit";
 const UNDO: &str = "undo";
 /// The id of Edit > Redo.
 const REDO: &str = "redo";
+
+/// The ids of View > Play View and Chop View.
+const PLAY_VIEW: &str = "play-view";
+const CHOP_VIEW: &str = "chop-view";
 
 /// What a menu item asks of the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +49,8 @@ pub enum MenuCommand {
     Undo,
     /// Redo the last Project edit undone (⇧⌘Z).
     Redo,
+    /// Show this view (⌘1 the Play View, ⌘2 the Chop View).
+    Show(View),
 }
 
 impl MenuCommand {
@@ -60,6 +66,8 @@ impl MenuCommand {
             QUIT => Some(Self::Quit),
             UNDO => Some(Self::Undo),
             REDO => Some(Self::Redo),
+            PLAY_VIEW => Some(Self::Show(View::Play)),
+            CHOP_VIEW => Some(Self::Show(View::Chop)),
             _ => None,
         }
     }
@@ -129,7 +137,15 @@ pub fn install_menu_bar() -> anyhow::Result<Menu> {
             &item(REDO, "Redo", Modifiers::META | Modifiers::SHIFT, Code::KeyZ),
         ],
     )?;
-    let menu = Menu::with_items(&[&app, &file, &edit])?;
+    let view = Submenu::with_items(
+        "View",
+        true,
+        &[
+            &item(PLAY_VIEW, "Play View", Modifiers::META, Code::Digit1),
+            &item(CHOP_VIEW, "Chop View", Modifiers::META, Code::Digit2),
+        ],
+    )?;
+    let menu = Menu::with_items(&[&app, &file, &edit, &view])?;
     menu.init_for_nsapp();
     Ok(menu)
 }

@@ -143,10 +143,13 @@ fn shows_view(harness: &Harness<'static, App>, view: &str) -> bool {
         == Some(Toggled::True)
 }
 
-/// Switches to `view` (`CHOP` or `PLAY`) with Tab unless it is already shown.
+/// Switches to `view` (`CHOP` or `PLAY`) with ⌘1 or ⌘2 unless it is already shown.
 fn show_view(harness: &mut Harness<'static, App>, view: &str) {
     if !shows_view(harness, view) {
-        press(harness, Key::Tab);
+        match view {
+            "CHOP" => support::show_chop_view(harness),
+            _ => support::show_play_view(harness),
+        }
     }
     assert!(shows_view(harness, view), "the {view} view is shown");
 }

@@ -3,8 +3,8 @@
 //! look their parts share (`design/components/Button.md`).
 
 use egui::{
-    Align2, Color32, Frame, Key, Popup, Pos2, Rect, Response, Role, Sense, Shape, Stroke,
-    StrokeKind, Ui, Widget, WidgetInfo, accesskit, pos2, vec2,
+    Align2, Color32, EventFilter, Frame, Key, Popup, Pos2, Rect, Response, Role, Sense, Shape,
+    Stroke, StrokeKind, Ui, Widget, WidgetInfo, accesskit, pos2, vec2,
 };
 
 use crate::active_kit;
@@ -129,6 +129,14 @@ pub(crate) fn paint_focus(ui: &Ui, rect: Rect, response: &Response, kit: &Kit, t
     }
 }
 
+/// While `response` has keyboard focus, gives it the arrow keys of `filter`, which would
+/// move the focus otherwise.
+pub(crate) fn keep_arrows(ui: &Ui, response: &Response, filter: EventFilter) {
+    if response.has_focus() {
+        ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
+    }
+}
+
 /// Gives the [`Ui`] `ui` the accessible `role` and `name`, so its widgets form a group.
 fn name_group(ui: &Ui, role: accesskit::Role, name: &str) {
     ui.ctx().accesskit_node_builder(ui.unique_id(), |node| {
@@ -149,8 +157,9 @@ fn step_choice<T>(choices: &[Choice<T>], from: Option<usize>, step: isize) -> Op
 }
 
 /// A set of latching buttons of which exactly one is on
-/// (`design/components/Segmented.md`). Clicking an enabled option turns it on; the
-/// arrow keys move the choice while one of the buttons has focus.
+/// (`design/components/Segmented.md`). Clicking an enabled option turns it on. Tab stops
+/// at it once, on the option that is on; the arrow keys then move the choice, and the
+/// focus with it.
 pub struct Segmented<'a, T> {
     name: &'a str,
     value: &'a mut T,
@@ -184,6 +193,12 @@ impl<T: Clone + PartialEq> Widget for Segmented<'_, T> {
             name_group(ui, accesskit::Role::RadioGroup, name);
             ui.spacing_mut().item_spacing.x = tokens.space.s1;
             let on = choices.iter().position(|choice| choice.value == *value);
+            // Focus stops at the option that is on, or the first enabled one when that
+            // one is disabled. Its id is the group's, so focus follows the choice.
+            let stop = on
+                .filter(|&index| choices[index].enabled)
+                .or_else(|| choices.iter().position(|choice| choice.enabled));
+            let stop_id = ui.unique_id().with("stop");
             let mut chosen = None;
             for (index, choice) in choices.iter().enumerate() {
                 let style = choice.style(tokens);
@@ -191,18 +206,27 @@ impl<T: Clone + PartialEq> Widget for Segmented<'_, T> {
                     fonts.layout_job(style.job(&choice.label, Color32::PLACEHOLDER))
                 });
                 let width = (galley.size().x + 2.0 * tokens.space.s2).max(tokens.size.control_h);
-                let sense = if choice.enabled {
-                    Sense::click()
+                let is_stop = stop == Some(index);
+                let sense = if choice.enabled && !is_stop {
+                    Sense::CLICK
                 } else {
                     Sense::hover()
                 };
-                let (rect, response) =
+                let (rect, mut response) =
                     ui.allocate_exact_size(vec2(width, tokens.size.control_h), sense);
+                if is_stop {
+                    response = ui.interact(rect, stop_id, Sense::click());
+                }
                 let is_on = on == Some(index);
                 if choice.enabled && response.clicked() {
                     chosen = Some(index);
                 }
                 if response.has_focus() {
+                    let horizontal = EventFilter {
+                        horizontal_arrows: true,
+                        ..EventFilter::default()
+                    };
+                    keep_arrows(ui, &response, horizontal);
                     let step = ui.input(|input| {
                         if input.key_pressed(Key::ArrowRight) {
                             1
@@ -295,6 +319,11 @@ impl<T: Clone + PartialEq> Widget for Select<'_, T> {
 
         let mut chosen = None;
         if response.has_focus() {
+            let vertical = EventFilter {
+                vertical_arrows: true,
+                ..EventFilter::default()
+            };
+            keep_arrows(ui, &response, vertical);
             let step = ui.input(|input| {
                 if input.key_pressed(Key::ArrowDown) {
                     1
@@ -353,6 +382,11 @@ impl<T: Clone + PartialEq> Widget for Select<'_, T> {
                     let is_on = on == Some(index);
                     if choice.enabled && row_response.clicked() {
                         chosen = Some(index);
+                        ui.close();
+                        if row_response.has_focus() {
+                            // The row goes with the list.
+                            response.request_focus();
+                        }
                     }
                     let (fill, legend) = if is_on {
                         (Some(kit.caps.latched), kit.caps.latched_legend)
@@ -377,6 +411,20 @@ impl<T: Clone + PartialEq> Widget for Select<'_, T> {
                         )
                         .min;
                     ui.painter().galley(text, galley, legend);
+                    if row_response.has_focus() {
+                        // Inside the row: the rows touch each other and the list's edge.
+                        let ring = if is_on {
+                            kit.caps.latched_legend
+                        } else {
+                            colors.text
+                        };
+                        ui.painter().rect_stroke(
+                            row,
+                            corner(tokens.radius.r1),
+                            Stroke::new(tokens.size.stroke_strong, ring),
+                            StrokeKind::Inside,
+                        );
+                    }
                     row_response.widget_info(|| {
                         WidgetInfo::selected(
                             Role::ListBoxOption,

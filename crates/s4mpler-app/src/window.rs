@@ -7,7 +7,7 @@ use s4mpler_ui::PadSize;
 
 use crate::chop_view::{self, ChopViewState, ShownSource, SourceWaveform};
 use crate::menu::MenuCommand;
-use crate::shortcuts::{CHOP_VIEW_KEYS, ChopKey, UNDO};
+use crate::shortcuts::{CHOP_VIEW_KEYS, ChopKey, UNDO, VIEW_KEYS};
 use crate::{App, Transport, View};
 
 impl eframe::App for App {
@@ -36,9 +36,10 @@ impl eframe::App for App {
         }
         self.restore_untitled(&ctx);
         // A text field takes every key, its own undo included; a focused control takes
-        // the arrows.
+        // the arrows, and Space and Return if it can be pressed.
         let typing = ui.ctx().text_edit_focused();
         let control_focused = ui.ctx().memory(|memory| memory.focused().is_some());
+        let focus_uses_press_keys = s4mpler_ui::focus_uses_press_keys(ui.ctx());
         let mut menu_commands: Vec<MenuCommand> = self.menu_commands.pending().collect();
         menu_commands.extend(ui.input_mut(key_commands));
         if !typing {
@@ -62,6 +63,13 @@ impl eframe::App for App {
                 MenuCommand::Quit => self.quit(&ctx),
                 MenuCommand::Undo => self.undo_or_redo(false),
                 MenuCommand::Redo => self.undo_or_redo(true),
+                MenuCommand::Show(view) => {
+                    if self.view != view {
+                        // The focused control may go with the old view.
+                        ctx.memory_mut(egui::Memory::stop_text_input);
+                    }
+                    self.view = view;
+                }
             }
         }
         if ctx.input(|input| input.viewport().close_requested()) && !self.quitting {
@@ -82,19 +90,13 @@ impl eframe::App for App {
         self.import(&dropped);
         self.keep_recovery_copy(ui.ctx());
 
-        if !typing && ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Tab))
-        {
-            // Tab switches the view rather than moving keyboard focus.
-            ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::None));
-            self.view = match self.view {
-                View::Chop => View::Play,
-                View::Play => View::Chop,
-            };
-        }
         self.follow_playback(&ctx);
         // After following playback, so a tap lands where the Source has played to.
         if self.view == View::Chop && !typing {
             for (key, _, _, action) in CHOP_VIEW_KEYS {
+                if focus_uses_press_keys && matches!(key, egui::Key::Space | egui::Key::Enter) {
+                    continue;
+                }
                 if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key)) {
                     match action {
                         ChopKey::PlaySource => self.toggle_source(),
@@ -238,6 +240,11 @@ impl eframe::App for App {
 /// in tests. ⇧⌘S is matched before ⌘S, which would also match it.
 fn key_commands(input: &mut egui::InputState) -> Vec<MenuCommand> {
     let command = egui::Modifiers::COMMAND;
+    let view_keys: Vec<MenuCommand> = VIEW_KEYS
+        .into_iter()
+        .filter(|&(key, ..)| input.consume_key(command, key))
+        .map(|(_, _, view)| MenuCommand::Show(view))
+        .collect();
     [
         (command, egui::Key::Comma, MenuCommand::OpenSettings),
         (
@@ -254,6 +261,7 @@ fn key_commands(input: &mut egui::InputState) -> Vec<MenuCommand> {
     .into_iter()
     .filter(|&(modifiers, key, _)| input.consume_key(modifiers, key))
     .map(|(_, _, command)| command)
+    .chain(view_keys)
     .collect()
 }
 

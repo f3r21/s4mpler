@@ -193,6 +193,66 @@ fn the_key_legend_story_shows_every_key() {
     }
 }
 
+/// Every rectangle the last frame of `harness` strokes: the stroke's colour and the
+/// rectangle.
+fn strokes(harness: &Harness<'_>) -> Vec<(egui::Color32, egui::Rect)> {
+    rects(harness)
+        .filter(|rect| rect.stroke.width > 0.0)
+        .map(|rect| (rect.stroke.color, rect.rect))
+        .collect()
+}
+
+/// The colours the last frame of `harness` fills exactly `rect` with.
+fn fills(harness: &Harness<'_>, rect: egui::Rect) -> Vec<egui::Color32> {
+    rects(harness)
+        .filter(|shape| shape.rect == rect && shape.fill.a() > 0)
+        .map(|shape| shape.fill)
+        .collect()
+}
+
+fn rects<'a>(harness: &'a Harness<'_>) -> impl Iterator<Item = &'a egui::epaint::RectShape> {
+    harness
+        .output()
+        .shapes
+        .iter()
+        .filter_map(|clipped| match &clipped.shape {
+            egui::Shape::Rect(rect) => Some(rect),
+            _ => None,
+        })
+}
+
+/// Every story given keyboard focus shows it: focus lands on the widget named, which
+/// then paints more than at rest.
+#[test]
+fn every_focused_story_paints_its_focus() {
+    let mut checked = 0;
+    for story in stories() {
+        let Some((Interaction::Focus, target)) = story.interaction() else {
+            continue;
+        };
+        let mut harness = lay_out(&story);
+        let at_rest = strokes(&harness);
+        harness.get_by_label(&target).focus();
+        harness.run();
+        assert!(
+            harness.get_by_label(&target).is_focused(),
+            "{}: {target} takes the focus",
+            story.name
+        );
+        let focused = strokes(&harness);
+        assert!(
+            focused
+                .iter()
+                .any(|(stroke, rect)| !at_rest.contains(&(*stroke, *rect))
+                    && !fills(&harness, *rect).contains(stroke)),
+            "{}: a ring is drawn in another colour than what is under it",
+            story.name
+        );
+        checked += 1;
+    }
+    assert!(checked >= 12, "every focused story is checked: {checked}");
+}
+
 /// In the Sources list's width, the shown Source's name and details are not elided
 /// (`design/components/SourceItem.md`).
 #[test]

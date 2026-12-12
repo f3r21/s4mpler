@@ -84,7 +84,7 @@ fn project() -> (Project, SourceAudio) {
 fn chop_view(device: &SimulatedDevice) -> Harness<'static, App> {
     let (project, sources) = project();
     let mut harness = start_app_with_project(device, project, sources);
-    press(&mut harness, Key::Tab);
+    support::show_chop_view(&mut harness);
     harness
 }
 
