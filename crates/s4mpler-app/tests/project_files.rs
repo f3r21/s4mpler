@@ -1273,6 +1273,89 @@ fn save_as_a_symlink_to_the_projects_own_folder_saves_in_place() {
     assert_opens_whole(&folder, &project);
 }
 
+/// The app with the saved Project in `folder` open, its one unsaved edit, the import of
+/// `snare.wav` from `files`, held in a recovery copy there.
+fn start_with_recovery_copy(
+    folder: &Path,
+    files: &Path,
+    untitled: &Path,
+    script: &Rc<RefCell<Script>>,
+) -> Harness<'static, App> {
+    let wav = files.join("snare.wav");
+    std::fs::write(&wav, wav_bytes(4_410, 0.5)).expect("the WAV is written");
+    let mut harness = start(&SimulatedDevice::new(), untitled, vec![wav], script);
+    set_clock(&mut harness, 1_000.0);
+    open(&mut harness, script, folder);
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
+    set_clock(&mut harness, 1_060.0);
+    assert!(
+        folder.join(".recovery/project.json").exists(),
+        "the edit has a recovery copy"
+    );
+    harness
+}
+
+#[test]
+fn save_as_from_a_saved_project_leaves_no_restore_to_offer_in_the_old_folder() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let old = temp.path().join("Beat.s4mpler");
+    let saved = write_project(&old, &[("break.wav", 4_410)]);
+    let target = temp.path().join("Beat 2.s4mpler");
+    let script = Rc::new(RefCell::new(Script::default()));
+    let untitled = temp.path().join("Untitled");
+    let mut harness = start_with_recovery_copy(&old, temp.path(), &untitled, &script);
+    let edited = harness.state().project().clone();
+
+    save_as(&mut harness, &script, &target);
+    drop(harness);
+
+    let reopened = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(&SimulatedDevice::new(), &untitled, Vec::new(), &reopened);
+    open(&mut harness, &reopened, &old);
+    assert!(
+        reopened.borrow().restore_offers.is_empty(),
+        "no restore is offered"
+    );
+    assert_eq!(harness.state().project(), &saved, "the old Project");
+    assert_opens_whole(&target, &edited);
+}
+
+#[test]
+fn save_as_succeeds_when_the_old_recovery_copy_cant_be_deleted() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let old = temp.path().join("Beat.s4mpler");
+    write_project(&old, &[("break.wav", 4_410)]);
+    let target = temp.path().join("Beat 2.s4mpler");
+    let script = Rc::new(RefCell::new(Script::default()));
+    let untitled = temp.path().join("Untitled");
+    let mut harness = start_with_recovery_copy(&old, temp.path(), &untitled, &script);
+    let edited = harness.state().project().clone();
+    let recovery = old.join(".recovery");
+    let allow = |mode| {
+        std::fs::set_permissions(&recovery, std::fs::Permissions::from_mode(mode))
+            .expect("the permissions are set");
+    };
+    allow(0o500);
+
+    save_as(&mut harness, &script, &target);
+    // So that the temporary folder can be deleted.
+    allow(0o700);
+
+    assert!(
+        recovery.join("project.json").exists(),
+        "the recovery copy couldn't be deleted"
+    );
+    assert!(
+        harness.query_by_label_contains("can't be saved").is_none(),
+        "no failure is shown"
+    );
+    assert_opens_whole(&target, &edited);
+    // The app works in the new folder, with nothing left to save: Quit doesn't ask.
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Q);
+    assert!(harness.state().is_quitting());
+    assert!(script.borrow().save_changes_asked.is_empty());
+}
+
 #[test]
 fn untitled_save_as_a_symlink_to_its_own_folder_saves_in_place() {
     let temp = tempfile::tempdir().expect("a temporary folder");
@@ -1406,6 +1489,64 @@ fn save_as_onto_another_untitled_projects_folder_is_refused() {
         assert!(label_exists(&harness, &message), "{message}");
         assert!(contents(&untitled) == before, "nothing written or deleted");
         assert_eq!(harness.state().project(), &edited, "still open");
+    }
+}
+
+#[test]
+fn save_as_into_the_old_projects_recovery_folder_is_refused() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let old = temp.path().join("Beat.s4mpler");
+    write_project(&old, &[("break.wav", 4_410)]);
+    let script = Rc::new(RefCell::new(Script::default()));
+    let untitled = temp.path().join("Untitled");
+    let mut harness = start_with_recovery_copy(&old, temp.path(), &untitled, &script);
+    let edited = harness.state().project().clone();
+    let recovery = old.join(".recovery");
+    let link = temp.path().join("Link.s4mpler");
+    std::os::unix::fs::symlink(&recovery, &link).expect("the symlink is made");
+    let before = contents(&old);
+
+    for target in [
+        recovery.join("Beat 2.s4mpler"),
+        recovery.join("Takes/Beat 3.s4mpler"),
+        link.join("Beat 4.s4mpler"),
+        link,
+    ] {
+        support::show_play_view(&mut harness);
+
+        save_as(&mut harness, &script, &target);
+
+        let name = target.file_name().expect("a name").to_string_lossy();
+        let message = format!(
+            "{name} can't be saved: it would be inside .recovery, \
+             the folder of Beat.s4mpler's recovery copy."
+        );
+        assert!(label_exists(&harness, &message), "{message}");
+        assert!(contents(&old) == before, "nothing written or deleted");
+        assert_eq!(harness.state().project(), &edited, "still open");
+    }
+}
+
+#[test]
+fn save_as_into_a_recovery_folder_not_made_yet_is_refused() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let old = temp.path().join("Beat.s4mpler");
+    write_project(&old, &[("break.wav", 4_410)]);
+    let script = Rc::new(RefCell::new(Script::default()));
+    let untitled = temp.path().join("Untitled");
+    let mut harness = start(&SimulatedDevice::new(), &untitled, Vec::new(), &script);
+    open(&mut harness, &script, &old);
+    let before = contents(&old);
+
+    // The Mac's disk ignores case: this is the same folder.
+    for folder in [".recovery", ".Recovery"] {
+        save_as(
+            &mut harness,
+            &script,
+            &old.join(folder).join("Beat 2.s4mpler"),
+        );
+
+        assert!(contents(&old) == before, "{folder}: nothing written");
     }
 }
 
