@@ -34,6 +34,7 @@ impl eframe::App for App {
                 .collect();
             self.show_pad_chops(|pad| pads.contains(&pad));
         }
+        self.restore_untitled(&ctx);
         // A text field takes every key, its own undo included; a focused control takes
         // the arrows.
         let typing = ui.ctx().text_edit_focused();

@@ -211,11 +211,13 @@ fn build_and_save(files: &Path, untitled: &Path, saved: &Path) -> Project {
     write_wav(&drums_path, 2, |n| drums_frame(n).to_vec());
     write_wav(&bass_path, 1, |n| vec![bass(n)]);
     let device = SimulatedDevice::new();
+    let dialogs = dialogs(None, Some(saved.to_owned()));
     let mut harness = start_app_with_dialogs(
         &device,
         untitled,
         vec![drums_path.clone(), bass_path.clone()],
-        dialogs(None, Some(saved.to_owned())),
+        |_| dialogs,
+        Box::new(|_| unreachable!("no untitled Project is damaged")),
     );
 
     // Import both Sources with ⌘I.
@@ -430,11 +432,13 @@ fn m1_verification_two_sources_chopped_saved_reopened_and_played_sound_as_the_sp
 
     // Reopen in a fresh app on a fresh device with ⌘O.
     let device = SimulatedDevice::new();
+    let dialogs = dialogs(Some(saved_folder.clone()), None);
     let mut harness = start_app_with_dialogs(
         &device,
         &temp.path().join("Other"),
         Vec::new(),
-        dialogs(Some(saved_folder.clone()), None),
+        |_| dialogs,
+        Box::new(|_| unreachable!("no untitled Project is damaged")),
     );
     press_with(&mut harness, Modifiers::COMMAND, Key::O);
     wait_until_loaded(&mut harness);

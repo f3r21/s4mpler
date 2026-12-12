@@ -2,8 +2,9 @@
 
 use s4mpler_app::{
     APP_NAME, App, IMPORT_EXTENSIONS, ProjectDialogs, SaveChanges, WINDOW_SIZE,
-    default_settings_path, default_untitled_directory, install_menu_bar,
+    default_settings_path, default_untitled_directory, install_menu_bar, move_to_trash,
 };
+use s4mpler_project::{PROJECT_EXTENSION, UNTITLED};
 
 /// The buttons of the offer to restore a recovery copy.
 const RESTORE: &str = "Restore";
@@ -40,7 +41,7 @@ fn main() -> eframe::Result {
                 pick_save_location: Box::new(|| {
                     rfd::FileDialog::new()
                         .set_title("Save Project")
-                        .set_file_name("Untitled.s4mpler")
+                        .set_file_name(format!("{UNTITLED}.{PROJECT_EXTENSION}"))
                         .save_file()
                 }),
                 offer_restore: Box::new(|name: &str| {
@@ -88,7 +89,7 @@ fn main() -> eframe::Result {
                     pick_sources,
                 )?
                 .with_project_dialogs(dialogs)
-                .offer_untitled_restore(),
+                .offer_untitled_restore(Box::new(move_to_trash)),
             ))
         }),
     )

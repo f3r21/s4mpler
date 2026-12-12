@@ -39,7 +39,9 @@ use menu::MenuCommands;
 pub use menu::install_menu_bar;
 use pad_area::PadArea;
 use project_files::MissingSource;
-pub use project_files::{ProjectDialogs, SaveChanges, default_untitled_directory};
+pub use project_files::{
+    MoveToTrash, ProjectDialogs, SaveChanges, default_untitled_directory, move_to_trash,
+};
 use settings::Settings;
 pub use settings::default_path as default_settings_path;
 
@@ -135,6 +137,14 @@ enum Transport {
 /// Chop of that Source.
 type FramedOn = (SourceId, Option<PadId>);
 
+/// The untitled Projects that a crash left with a recovery copy.
+struct UntitledRestore {
+    /// Their folders, the one whose recovery copy was written last first.
+    folders: Vec<PathBuf>,
+    /// Where the folder of one whose recovery copy can't be read goes.
+    move_to_trash: MoveToTrash,
+}
+
 /// The running app.
 pub struct App {
     host: cpal::Host,
@@ -152,6 +162,8 @@ pub struct App {
     draft: Option<(PadId, PadSettings)>,
     /// Keeps the folders of untitled Projects.
     untitled: UntitledProjects,
+    /// What a crash left to restore, until it is offered.
+    untitled_restore: Option<UntitledRestore>,
     project_folder: PathBuf,
     /// The user chose `project_folder` by opening or saving; an untitled Project's
     /// folder is one of `untitled`.
@@ -313,6 +325,7 @@ impl App {
             draft: None,
             project_folder: untitled.new_folder(),
             untitled,
+            untitled_restore: None,
             project_located: false,
             recovery_due: None,
             loaded,

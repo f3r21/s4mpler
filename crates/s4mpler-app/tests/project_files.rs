@@ -4,7 +4,8 @@
 mod support;
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
@@ -13,7 +14,7 @@ use eframe::egui;
 use eframe::egui::accesskit::Role;
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
-use s4mpler_app::{App, ProjectDialogs, SaveChanges};
+use s4mpler_app::{App, MoveToTrash, ProjectDialogs, SaveChanges};
 use s4mpler_project::{
     Attack, Bank, Cents, Channels, ChokeGroup, Chop, ContentHash, Cutoff, Edit, Filter, FilterType,
     OpenProject, PadId, PadSettings, Pan, Project, Release, Resonance, Semitones, Source,
@@ -38,6 +39,21 @@ struct Script {
     save_changes: VecDeque<SaveChanges>,
     /// The Project names the app asked to save changes to.
     save_changes_asked: Vec<String>,
+    /// The folder that stands in for the user's Trash; moving there fails without one.
+    trash: Option<PathBuf>,
+}
+
+/// A move to the Trash that moves the folder into the one `script` names.
+fn move_to_trash(script: &Rc<RefCell<Script>>) -> MoveToTrash {
+    let script = Rc::clone(script);
+    Box::new(move |folder: &Path| {
+        let Some(trash) = script.borrow().trash.clone() else {
+            anyhow::bail!("the volume has no Trash");
+        };
+        std::fs::create_dir_all(&trash)?;
+        let name = folder.file_name().expect("the folder has a name");
+        Ok(std::fs::rename(folder, trash.join(name))?)
+    })
 }
 
 /// Dialogs that answer from `script` and record what they were asked in it.
@@ -85,7 +101,8 @@ fn start(
     picked: Vec<PathBuf>,
     script: &Rc<RefCell<Script>>,
 ) -> Harness<'static, App> {
-    start_app_with_dialogs(device, untitled, picked, dialogs(script))
+    let (dialogs, trash) = (dialogs(script), move_to_trash(script));
+    start_app_with_dialogs(device, untitled, picked, |_| dialogs, trash)
 }
 
 fn press(harness: &mut Harness<'_, App>, modifiers: egui::Modifiers, key: egui::Key) {
@@ -1230,29 +1247,181 @@ fn assert_opens_whole(folder: &Path, project: &Project) {
 }
 
 #[test]
-fn untitled_save_as_inside_the_untitled_folder_keeps_the_saved_project() {
+fn save_as_a_symlink_to_the_projects_own_folder_saves_in_place() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let folder = temp.path().join("Kicks.s4mpler");
+    let project = write_project(&folder, &[("break.wav", 4_410), ("hat.wav", 2_205)]);
+    let link = temp.path().join("Link.s4mpler");
+    std::os::unix::fs::symlink(&folder, &link).expect("the symlink is made");
+    let script = Rc::new(RefCell::new(Script::default()));
+    let untitled = temp.path().join("Untitled");
+    let mut harness = start(&SimulatedDevice::new(), &untitled, Vec::new(), &script);
+    open(&mut harness, &script, &folder);
+
+    save_as(&mut harness, &script, &link);
+
+    for (name, frames) in [("break.wav", 4_410), ("hat.wav", 2_205)] {
+        let file = std::fs::read(folder.join("sources").join(name));
+        assert!(
+            file.expect("the Source is readable") == wav_bytes(frames, 1.0),
+            "{name} is unchanged"
+        );
+    }
+    assert_opens_whole(&folder, &project);
+}
+
+#[test]
+fn untitled_save_as_a_symlink_to_its_own_folder_saves_in_place() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, edited) =
+        start_with_unsaved_import(&SimulatedDevice::new(), &untitled, temp.path(), &script);
+    let folder = untitled_folder(&untitled);
+    let link = temp.path().join("Link.s4mpler");
+    std::os::unix::fs::symlink(&folder, &link).expect("the symlink is made");
+
+    save_as(&mut harness, &script, &link);
+
+    assert_opens_whole(&folder, &edited);
+}
+
+/// Every file under `folder` with its bytes, and every folder, by path.
+fn contents(folder: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut found = BTreeMap::new();
+    for entry in std::fs::read_dir(folder).expect("the folder is readable") {
+        let path = entry.expect("the folder is readable").path();
+        if path.is_dir() {
+            found.extend(contents(&path));
+            found.insert(path, None);
+        } else {
+            let bytes = std::fs::read(&path).expect("the file is readable");
+            found.insert(path, Some(bytes));
+        }
+    }
+    found
+}
+
+#[test]
+fn save_as_inside_the_open_untitled_projects_folder_is_refused() {
     for through_symlink in [false, true] {
         let temp = tempfile::tempdir().expect("a temporary folder");
         let untitled = temp.path().join("Untitled");
-        let device = SimulatedDevice::new();
         let script = Rc::new(RefCell::new(Script::default()));
         let (mut harness, edited) =
-            start_with_unsaved_import(&device, &untitled, temp.path(), &script);
-        let mut parent = untitled_folder(&untitled);
+            start_with_unsaved_import(&SimulatedDevice::new(), &untitled, temp.path(), &script);
+        let folder = untitled_folder(&untitled);
+        let mut parent = folder.join("sources");
         if through_symlink {
             let link = temp.path().join("Link");
             std::os::unix::fs::symlink(&parent, &link).expect("the symlink is made");
             parent = link;
         }
-        let target = parent.join("Kicks.s4mpler");
+        let before = contents(&untitled);
+        press(&mut harness, egui::Modifiers::NONE, egui::Key::Tab);
+
+        save_as(&mut harness, &script, &parent.join("Kicks.s4mpler"));
+
+        let name = folder.file_name().expect("a name").to_string_lossy();
+        assert!(
+            label_exists(
+                &harness,
+                &format!(
+                    "Kicks.s4mpler can't be saved: it would be inside {name}, \
+                     the folder of an untitled Project."
+                )
+            ),
+            "the message names the folder, from the Play View too"
+        );
+        assert!(contents(&untitled) == before, "nothing written or deleted");
+        assert_eq!(harness.state().project(), &edited, "still open");
+        script
+            .borrow_mut()
+            .save_changes
+            .push_back(SaveChanges::Cancel);
+        press(&mut harness, egui::Modifiers::COMMAND, egui::Key::N);
+        assert_eq!(
+            script.borrow().save_changes_asked,
+            ["Untitled"],
+            "still an untitled Project with unsaved changes"
+        );
+    }
+}
+
+#[test]
+fn save_as_inside_another_untitled_projects_folder_is_refused() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let other = temp.path().join("Beat.s4mpler");
+    write_project(&other, &[("break.wav", 4_410)]);
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(&SimulatedDevice::new(), &untitled, Vec::new(), &script);
+    open(&mut harness, &script, &other);
+    // Another running app's, made after this one started.
+    let folder = untitled.join("Untitled 1.s4mpler");
+    write_crashed_project(&folder, "old.wav", Duration::ZERO);
+    let before = contents(temp.path());
+
+    save_as(&mut harness, &script, &folder.join("Kicks.s4mpler"));
+
+    assert!(label_exists(
+        &harness,
+        "Kicks.s4mpler can't be saved: it would be inside Untitled 1.s4mpler, \
+         the folder of an untitled Project."
+    ));
+    assert!(
+        contents(temp.path()) == before,
+        "nothing written or deleted"
+    );
+}
+
+#[test]
+fn save_as_onto_another_untitled_projects_folder_is_refused() {
+    for through_symlink in [false, true] {
+        let temp = tempfile::tempdir().expect("a temporary folder");
+        let untitled = temp.path().join("Untitled");
+        let script = Rc::new(RefCell::new(Script::default()));
+        let (mut harness, edited) =
+            start_with_unsaved_import(&SimulatedDevice::new(), &untitled, temp.path(), &script);
+        // Another running app's, made after this one started.
+        let folder = untitled.join("Untitled 1.s4mpler");
+        write_crashed_project(&folder, "kick.wav", Duration::ZERO);
+        let mut target = folder;
+        if through_symlink {
+            let link = temp.path().join("Link.s4mpler");
+            std::os::unix::fs::symlink(&target, &link).expect("the symlink is made");
+            target = link;
+        }
+        let before = contents(&untitled);
 
         save_as(&mut harness, &script, &target);
-        press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Q);
-        drop(harness);
 
-        assert_next_launch_offers_nothing(&untitled);
-        assert_opens_whole(&target, &edited);
+        let name = target.file_name().expect("a name").to_string_lossy();
+        let message = format!(
+            "{name} can't be saved: Untitled 1.s4mpler is the folder of another untitled Project."
+        );
+        assert!(label_exists(&harness, &message), "{message}");
+        assert!(contents(&untitled) == before, "nothing written or deleted");
+        assert_eq!(harness.state().project(), &edited, "still open");
     }
+}
+
+#[test]
+fn save_as_beside_the_untitled_projects_is_allowed() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, edited) =
+        start_with_unsaved_import(&SimulatedDevice::new(), &untitled, temp.path(), &script);
+    let target = untitled.join("Kicks.s4mpler");
+
+    save_as(&mut harness, &script, &target);
+    // Onto the saved Project, from another one.
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::N);
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
+    save_as(&mut harness, &script, &target);
+
+    assert_opens_whole(&target, &edited);
 }
 
 #[test]
@@ -1574,6 +1743,26 @@ fn untitled_folders_without_a_recovery_copy_are_deleted_on_launch() {
     assert!(untitled_folders(&untitled).is_empty());
 }
 
+/// Versions that didn't refuse a Save As there left such Projects.
+#[test]
+fn untitled_folder_deleted_on_launch_keeps_a_project_saved_inside_it() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let folder = untitled.join("Untitled 1.s4mpler");
+    let saved = folder.join("Kicks.s4mpler");
+    write_crashed_project(&folder, "old.wav", Duration::ZERO);
+    std::fs::remove_dir_all(folder.join(".recovery")).expect("the recovery copy is removed");
+    let project = write_project(&saved, &[("kick.wav", 4_410)]);
+
+    assert_next_launch_offers_nothing(&untitled);
+
+    assert!(
+        !folder.join("sources").exists(),
+        "the untitled Project is deleted"
+    );
+    assert_opens_whole(&saved, &project);
+}
+
 #[test]
 fn untitled_project_open_in_another_running_app_is_neither_offered_nor_deleted() {
     let temp = tempfile::tempdir().expect("a temporary folder");
@@ -1587,25 +1776,174 @@ fn untitled_project_open_in_another_running_app_is_neither_offered_nor_deleted()
     assert!(untitled_folder(&untitled).join("sources/kick.wav").exists());
 }
 
+/// Writes an untitled Project into `untitled` that a crash left `age` ago, with `json` as
+/// its recovery copy. Returns its folder.
+fn write_unreadable_project(untitled: &Path, name: &str, age: Duration, json: &str) -> PathBuf {
+    let folder = untitled.join(name);
+    write_crashed_project(&folder, "break.wav", age);
+    let copy = folder.join(".recovery/project.json");
+    std::fs::write(&copy, json).expect("the recovery copy is replaced");
+    std::fs::File::options()
+        .write(true)
+        .open(&copy)
+        .and_then(|copy| copy.set_modified(SystemTime::now() - age))
+        .expect("the recovery copy is dated");
+    folder
+}
+
 #[test]
-fn untitled_recovery_copy_that_is_damaged_is_named_in_a_message_and_kept() {
+fn untitled_recovery_copy_that_is_damaged_goes_to_the_trash_and_the_next_is_offered() {
     let temp = tempfile::tempdir().expect("a temporary folder");
     let untitled = temp.path().join("Untitled");
-    let folder = untitled.join("Untitled 1.s4mpler");
-    write_crashed_project(&folder, "break.wav", Duration::ZERO);
-    std::fs::write(folder.join(".recovery/project.json"), b"{").expect("the copy is damaged");
+    let trash = temp.path().join("Trash");
+    let minutes = |n: u64| Duration::from_secs(60 * n);
+    let newest = write_unreadable_project(&untitled, "Untitled 4.s4mpler", minutes(0), "{");
+    let second = write_unreadable_project(&untitled, "Untitled 3.s4mpler", minutes(1), "");
+    let third = untitled.join("Untitled 1.s4mpler");
+    let project = write_crashed_project(&third, "old.wav", minutes(2));
+    let oldest = untitled.join("Untitled 2.s4mpler");
+    write_crashed_project(&oldest, "older.wav", minutes(3));
+    let left = [contents(&newest).len(), contents(&second).len()];
+    let script = restoring(true);
+    script.borrow_mut().trash = Some(trash.clone());
 
-    let harness = start(
-        &SimulatedDevice::new(),
-        &untitled,
-        Vec::new(),
-        &restoring(true),
+    let harness = start(&SimulatedDevice::new(), &untitled, Vec::new(), &script);
+
+    for name in ["Untitled 4.s4mpler", "Untitled 3.s4mpler"] {
+        let message = format!(
+            "{name} can't be restored: its project.json is damaged. \
+             Its folder was moved to the Trash."
+        );
+        assert!(label_exists(&harness, &message), "{message}");
+    }
+    assert!(!newest.exists() && !second.exists(), "both are moved");
+    assert_eq!(
+        [
+            contents(&trash.join("Untitled 4.s4mpler")).len(),
+            contents(&trash.join("Untitled 3.s4mpler")).len()
+        ],
+        left,
+        "nothing in them is deleted"
     );
+    assert_eq!(script.borrow().restore_offers, ["Untitled"], "one offer");
+    assert_eq!(harness.state().project(), &project, "the next newest one");
+    assert!(oldest.exists(), "the oldest one waits for the next launch");
+}
+
+#[test]
+fn untitled_recovery_copy_that_may_not_be_read_goes_to_the_trash_and_the_next_is_offered() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let trash = temp.path().join("Trash");
+    let blocked = untitled.join("Untitled 2.s4mpler");
+    write_crashed_project(&blocked, "new.wav", Duration::ZERO);
+    let older = untitled.join("Untitled 1.s4mpler");
+    let project = write_crashed_project(&older, "old.wav", Duration::from_secs(60));
+    let allow = |folder: &Path, mode| {
+        std::fs::set_permissions(
+            folder.join(".recovery"),
+            std::fs::Permissions::from_mode(mode),
+        )
+        .expect("the permissions are set");
+    };
+    allow(&blocked, 0o000);
+    let script = restoring(true);
+    script.borrow_mut().trash = Some(trash.clone());
+
+    let harness = start(&SimulatedDevice::new(), &untitled, Vec::new(), &script);
+
+    assert!(
+        harness
+            .query_by_label_contains("Untitled 2.s4mpler can't be restored: it can't be read")
+            .is_some()
+    );
+    let trashed = trash.join("Untitled 2.s4mpler");
+    assert!(!blocked.exists() && trashed.join("sources/new.wav").exists());
+    assert_eq!(harness.state().project(), &project);
+    // So that the temporary folder can be deleted.
+    allow(&trashed, 0o700);
+}
+
+#[test]
+fn untitled_project_that_cant_go_to_the_trash_is_kept_and_the_next_is_offered() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let damaged = write_unreadable_project(&untitled, "Untitled 2.s4mpler", Duration::ZERO, "{");
+    let older = untitled.join("Untitled 1.s4mpler");
+    let project = write_crashed_project(&older, "old.wav", Duration::from_secs(60));
+    let before = contents(&damaged);
+    let script = restoring(true);
+
+    let harness = start(&SimulatedDevice::new(), &untitled, Vec::new(), &script);
 
     assert!(label_exists(
         &harness,
-        "Untitled 1.s4mpler can't be opened: its project.json is damaged."
+        "Untitled 2.s4mpler can't be restored: its project.json is damaged. \
+         Its folder was kept: it can't be moved to the Trash (the volume has no Trash)."
     ));
+    assert!(contents(&damaged) == before, "the folder is unchanged");
+    assert_eq!(script.borrow().restore_offers, ["Untitled"]);
+    assert_eq!(harness.state().project(), &project);
+}
+
+#[test]
+fn untitled_recovery_copy_of_a_newer_version_is_kept_and_the_next_is_offered() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let json = r#"{"schema_version": 2, "patterns": []}"#;
+    let newer = write_unreadable_project(&untitled, "Untitled 2.s4mpler", Duration::ZERO, json);
+    let older = untitled.join("Untitled 1.s4mpler");
+    write_crashed_project(&older, "old.wav", Duration::from_secs(60));
+    let before = contents(&newer);
+    // Discarded: the message stays when no Project is restored after it.
+    let script = restoring(false);
+    script.borrow_mut().trash = Some(temp.path().join("Trash"));
+
+    let harness = start(&SimulatedDevice::new(), &untitled, Vec::new(), &script);
+
+    assert!(label_exists(
+        &harness,
+        "Untitled 2.s4mpler can't be restored: a newer version of s4mpler wrote it. \
+         Its folder was kept."
+    ));
+    assert!(contents(&newer) == before, "the folder is unchanged");
+    assert!(!temp.path().join("Trash").exists(), "nothing in the Trash");
+    assert_eq!(script.borrow().restore_offers, ["Untitled"]);
     assert_eq!(harness.state().project(), &Project::new());
-    assert!(folder.join("sources/break.wav").exists());
+    assert!(!older.exists(), "the offered one was discarded");
+}
+
+/// eframe shows the window once its first frame is painted.
+#[test]
+fn untitled_restore_is_offered_after_the_first_frame() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    write_crashed_project(
+        &untitled.join("Untitled 1.s4mpler"),
+        "old.wav",
+        Duration::ZERO,
+    );
+    let frames_before_offer = Rc::new(RefCell::new(Vec::new()));
+    let offers = Rc::clone(&frames_before_offer);
+    let script = restoring(true);
+    let dialogs = dialogs(&script);
+
+    let _harness = start_app_with_dialogs(
+        &SimulatedDevice::new(),
+        &untitled,
+        Vec::new(),
+        move |ctx| {
+            let ctx = ctx.clone();
+            ProjectDialogs {
+                offer_restore: Box::new(move |_| {
+                    offers.borrow_mut().push(ctx.cumulative_frame_nr());
+                    true
+                }),
+                ..dialogs
+            }
+        },
+        move_to_trash(&script),
+    );
+
+    assert_eq!(*frames_before_offer.borrow(), [1]);
 }

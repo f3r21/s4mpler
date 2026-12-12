@@ -3,9 +3,11 @@
 
 use std::path::{Path, PathBuf};
 
+use anyhow::Context as _;
+use objc2_foundation::{NSFileManager, NSURL};
 use s4mpler_engine::{SampleRate, StereoBuffer};
 use s4mpler_media::SourceAudio;
-use s4mpler_project::{PROJECT_EXTENSION, ProjectFileError, Source, UNTITLED};
+use s4mpler_project::{PROJECT_EXTENSION, ProjectFileError, SCHEMA_VERSION, Source, UNTITLED};
 
 use crate::{APP_NAME, default_settings_path};
 
@@ -23,6 +25,24 @@ pub struct ProjectDialogs {
     /// Asks whether to save the unsaved changes to the Project with this name before
     /// New, Open… or Quit discards them.
     pub ask_to_save_changes: Box<dyn FnMut(&str) -> SaveChanges>,
+}
+
+/// Moves a folder to the user's Trash.
+pub type MoveToTrash = Box<dyn FnMut(&Path) -> anyhow::Result<()>>;
+
+/// [`MoveToTrash`] as the shipped app does it.
+///
+/// # Errors
+///
+/// When macOS can't move `folder` there; it stays where it is.
+pub fn move_to_trash(folder: &Path) -> anyhow::Result<()> {
+    let url = NSURL::from_directory_path(folder).context("its path is not valid")?;
+    NSFileManager::defaultManager()
+        .trashItemAtURL_resultingItemURL_error(&url, None)
+        .map_err(|error| {
+            // The app's message ends the sentence itself.
+            anyhow::anyhow!("{}", error.to_string().trim_end_matches('.'))
+        })
 }
 
 /// The answer to whether to save unsaved changes before they are discarded.
@@ -115,6 +135,11 @@ pub fn open_failure_reason(error: &ProjectFileError) -> String {
             "its project.json is damaged".to_owned()
         }
     }
+}
+
+/// Whether a newer version of s4mpler wrote the Project that failed to load with `error`.
+pub fn is_from_newer_version(error: &ProjectFileError) -> bool {
+    matches!(error, ProjectFileError::UnsupportedSchemaVersion(version) if *version > SCHEMA_VERSION)
 }
 
 /// Why a Source of a Project can't be played.
