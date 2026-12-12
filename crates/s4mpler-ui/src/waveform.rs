@@ -5,8 +5,8 @@
 //! [`WaveFrame`]s here and the app converts them.
 
 use egui::{
-    Align2, Color32, CursorIcon, Event, Mesh, MouseWheelUnit, Painter, Pos2, Rect, Response, Role,
-    Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
+    Align2, Color32, Context, CursorIcon, Event, Id, Mesh, MouseWheelUnit, Painter, Pos2, Rect,
+    Response, Role, Sense, Shape, Stroke, StrokeKind, Ui, WidgetInfo, pos2, vec2,
 };
 
 use crate::active_kit;
@@ -76,6 +76,28 @@ impl ChopMark {
     fn contains(&self, frame: f64) -> bool {
         (self.start.at()..self.end.at()).contains(&frame)
     }
+}
+
+/// Where egui's memory keeps the waveform view, or edge tab, that last had keyboard focus.
+fn focused_view_id() -> Id {
+    Id::unique("focused waveform view")
+}
+
+/// Notes that `response`, a waveform view or an edge tab, has keyboard focus if it does.
+fn note_focus(ui: &Ui, response: &Response) {
+    if response.has_focus() {
+        ui.data_mut(|data| data.insert_temp(focused_view_id(), response.id));
+    }
+}
+
+/// Whether the control with keyboard focus uses Space and Return itself, so they must not
+/// act on anything else. The Overview, the Zoom and its edge tabs don't: a key press says
+/// no place in them.
+#[must_use]
+pub fn focus_uses_press_keys(ctx: &Context) -> bool {
+    let focused = ctx.memory(|memory| memory.focused());
+    let view = ctx.data(|data| data.get_temp::<Id>(focused_view_id()));
+    focused.is_some() && focused != view
 }
 
 /// What a click or a drag on the Overview or the Zoom did.
@@ -342,6 +364,7 @@ impl<'a> Overview<'a> {
         let state = self.state;
         let size = vec2(ui.available_width(), OVERVIEW_HEIGHT);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
+        note_focus(ui, &response);
         let span = (0.0, state.length.at());
         if ui.is_rect_visible(rect) {
             let painter = ui.painter_at(rect);
@@ -558,6 +581,10 @@ impl<'a> Zoom<'a> {
             .into_iter()
             .flatten()
             .collect();
+        note_focus(ui, &response);
+        for (_, _, tab) in &tabs {
+            note_focus(ui, tab);
+        }
         if ui.is_rect_visible(rect) {
             self.paint_ruler(ui, ruler, &kit, tokens);
             let painter = ui.painter_at(well);

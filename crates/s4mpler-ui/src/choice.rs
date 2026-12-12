@@ -413,10 +413,15 @@ impl<T: Clone + PartialEq> Widget for Select<'_, T> {
                     ui.painter().galley(text, galley, legend);
                     if row_response.has_focus() {
                         // Inside the row: the rows touch each other and the list's edge.
+                        let ring = if is_on {
+                            kit.caps.latched_legend
+                        } else {
+                            colors.text
+                        };
                         ui.painter().rect_stroke(
                             row,
                             corner(tokens.radius.r1),
-                            Stroke::new(tokens.size.stroke_strong, colors.text),
+                            Stroke::new(tokens.size.stroke_strong, ring),
                             StrokeKind::Inside,
                         );
                     }

@@ -36,9 +36,10 @@ impl eframe::App for App {
         }
         self.restore_untitled(&ctx);
         // A text field takes every key, its own undo included; a focused control takes
-        // Space, Return and the arrows.
+        // the arrows, and Space and Return if it can be pressed.
         let typing = ui.ctx().text_edit_focused();
         let control_focused = ui.ctx().memory(|memory| memory.focused().is_some());
+        let focus_uses_press_keys = s4mpler_ui::focus_uses_press_keys(ui.ctx());
         let mut menu_commands: Vec<MenuCommand> = self.menu_commands.pending().collect();
         menu_commands.extend(ui.input_mut(key_commands));
         if !typing {
@@ -93,7 +94,7 @@ impl eframe::App for App {
         // After following playback, so a tap lands where the Source has played to.
         if self.view == View::Chop && !typing {
             for (key, _, _, action) in CHOP_VIEW_KEYS {
-                if control_focused && matches!(key, egui::Key::Space | egui::Key::Enter) {
+                if focus_uses_press_keys && matches!(key, egui::Key::Space | egui::Key::Enter) {
                     continue;
                 }
                 if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key)) {

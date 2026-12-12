@@ -478,6 +478,11 @@ pub fn stories() -> Vec<Story> {
             "select_open",
             "MacBook Pro Speakers",
         ),
+        (
+            "select_chosen_option_focused",
+            "select_open",
+            "Studio Display Speakers",
+        ),
         ("readout_focused", "readout_showing", "CUTOFF"),
         ("overview_focused", "overview", "Overview"),
         ("zoom_focused", "zoom", "Zoom"),

@@ -547,3 +547,47 @@ fn return_on_a_focused_control_does_not_make_a_chop() {
         "Return makes the Chop again: {chop:?}"
     );
 }
+
+/// The waveform views use neither Space nor Return themselves, so there the two keys keep
+/// playing the Source from the playhead and making Chops.
+#[test]
+fn space_and_return_keep_their_actions_on_the_waveform_views() {
+    // The Chop made is selected, so its edge tabs replace those of A1.
+    for (role, name, then) in [
+        (Role::Image, "Overview", "Overview"),
+        (Role::Image, "Zoom", "Zoom"),
+        (Role::Button, "Chop A1 start", "Chop A2 start"),
+    ] {
+        let device = SimulatedDevice::new();
+        let mut harness = start_app_with_test_sound(&device);
+        show_chop_view(&mut harness);
+        let zoom = harness.get_by_label("Zoom").rect();
+        harness.drag_at(zoom.center());
+        harness.step();
+        harness.hover_at(zoom.center() + vec2(100.0, 0.0));
+        harness.step();
+        harness.drop_at(zoom.center() + vec2(100.0, 0.0));
+        harness.run();
+
+        tab_to(&mut harness, role, name);
+        press(&mut harness, Key::Enter);
+        let a2 = PadId::new(Bank::A, 2).expect("2 is a Pad number");
+        assert!(
+            harness.state().project().pad(a2).chop.is_some(),
+            "Return makes the Chop on {name}"
+        );
+
+        let time = |harness: &Harness<'static, App>| {
+            harness
+                .get_by_role_and_label(Role::TextInput, "Playhead")
+                .accesskit_node()
+                .value()
+        };
+        assert_eq!(time(&harness).as_deref(), Some("0:00.000"), "on {name}");
+        tab_to(&mut harness, role, then);
+        harness.key_press(Key::Space);
+        harness.step();
+        harness.step();
+        assert!(sounds(&device), "Space plays the Source on {name}");
+    }
+}
