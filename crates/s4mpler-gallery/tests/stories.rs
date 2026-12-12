@@ -193,6 +193,31 @@ fn the_key_legend_story_shows_every_key() {
     }
 }
 
+/// Every story given keyboard focus shows it: focus lands on the widget named, which
+/// then paints more than at rest.
+#[test]
+fn every_focused_story_paints_its_focus() {
+    let mut checked = 0;
+    for story in stories() {
+        let Some((Interaction::Focus, target)) = story.interaction() else {
+            continue;
+        };
+        let mut harness = lay_out(&story);
+        let at_rest = harness.output().shapes.len();
+        harness.get_by_label(&target).focus();
+        harness.run();
+        assert!(
+            harness.get_by_label(&target).is_focused(),
+            "{}: {target} takes the focus",
+            story.name
+        );
+        let shapes = harness.output().shapes.len();
+        assert!(shapes > at_rest, "{}: a ring is drawn", story.name);
+        checked += 1;
+    }
+    assert!(checked >= 12, "every focused story is checked: {checked}");
+}
+
 /// In the Sources list's width, the shown Source's name and details are not elided
 /// (`design/components/SourceItem.md`).
 #[test]

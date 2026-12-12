@@ -8,6 +8,7 @@ use egui::{
 };
 
 use crate::active_kit;
+use crate::choice::paint_focus;
 use crate::kit::{Kit, PadPosition, PadTone};
 use crate::tokens::{
     PAD_BAR_HEIGHT, PAD_DROP_DASH, PAD_DROP_GAP, PAD_H_LARGE, PAD_WAVEFORM_HEIGHT, Tokens, tokens,
@@ -412,6 +413,7 @@ impl Widget for Pad<'_> {
         let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
         if ui.is_rect_visible(rect) {
             self.paint(ui, rect, &kit, tokens);
+            paint_focus(ui, rect, &response, &kit, tokens);
         }
         let state = self.state;
         response.widget_info(|| {

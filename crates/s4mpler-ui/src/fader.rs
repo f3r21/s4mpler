@@ -9,6 +9,7 @@ use egui::{
 };
 
 use crate::active_kit;
+use crate::choice::keep_arrows;
 use crate::readout::{Readout, ReadoutAlign};
 use crate::tokens::{
     FADER_LABEL_WIDTH, FADER_READOUT_WIDTH, FADER_THUMB_HEIGHT, FADER_TICK_HEIGHT, tokens,
@@ -297,18 +298,12 @@ impl Widget for Fader<'_> {
             *self.value = self.default;
         }
 
-        if response.has_focus() {
-            ui.memory_mut(|memory| {
-                memory.set_focus_lock_filter(
-                    id,
-                    EventFilter {
-                        horizontal_arrows: true,
-                        vertical_arrows: true,
-                        ..EventFilter::default()
-                    },
-                );
-            });
-        }
+        let arrows = EventFilter {
+            horizontal_arrows: true,
+            vertical_arrows: true,
+            ..EventFilter::default()
+        };
+        keep_arrows(ui, &response, arrows);
         let steps = requested_steps(ui, &response);
         if steps != 0.0 {
             *self.value = self.stepped(steps);

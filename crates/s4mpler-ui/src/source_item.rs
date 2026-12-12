@@ -3,6 +3,7 @@
 use egui::{Align2, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, Widget, WidgetInfo, vec2};
 
 use crate::active_kit;
+use crate::choice::paint_focus;
 use crate::tokens::tokens;
 use crate::widgets::corner;
 
@@ -102,6 +103,7 @@ impl Widget for SourceItem<'_> {
                 details,
                 details_color,
             );
+            paint_focus(ui, rect, &response, &kit, tokens);
         }
         response.widget_info(|| {
             WidgetInfo::selected(Role::ListItem, true, state.shown, state.accessible_name())

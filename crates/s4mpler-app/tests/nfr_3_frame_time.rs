@@ -84,8 +84,7 @@ fn m1_ac_27_ui_frame_time_with_a_15_minute_source_playing() {
     let device = SimulatedDevice::new();
     let (project, sources) = fifteen_minute_project();
     let mut harness = start_app_with_project(&device, project, sources);
-    harness.key_press(Key::Tab);
-    harness.run();
+    support::show_chop_view(&mut harness);
     harness.key_press(Key::Space);
     harness.run();
 

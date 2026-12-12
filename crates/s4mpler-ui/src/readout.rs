@@ -24,6 +24,8 @@ struct Typing {
     invalid: bool,
     /// The text field has had focus, so losing it now ends the edit.
     focused: bool,
+    /// A key began the typing, so focus goes back to the Readout when Return confirms.
+    from_key: bool,
 }
 
 /// Where the text sits in the box.
@@ -72,8 +74,8 @@ impl<'a> Readout<'a> {
         }
     }
 
-    /// A Readout named `name` showing `value` in `unit`. Double-click it to type a value:
-    /// Return confirms, clamped to `range`; Esc cancels.
+    /// A Readout named `name` showing `value` in `unit`. Double-click it, or press Space or
+    /// Return while it has focus, to type a value: Return confirms, clamped to `range`; Esc cancels.
     #[must_use]
     pub fn editable(
         name: &'a str,
@@ -127,6 +129,11 @@ impl<'a> Readout<'a> {
     /// text that Return could not confirm. Does nothing while it already edits. For
     /// gallery stories.
     pub fn begin_typing(ctx: &egui::Context, id: Id, text: &str, invalid: bool) {
+        Self::begin(ctx, id, text, invalid, false);
+    }
+
+    /// [`Readout::begin_typing`], begun by a key when `from_key`.
+    fn begin(ctx: &egui::Context, id: Id, text: &str, invalid: bool, from_key: bool) {
         if ctx.data(|data| data.get_temp::<Typing>(id)).is_some() {
             return;
         }
@@ -142,6 +149,7 @@ impl<'a> Readout<'a> {
             text: text.to_owned(),
             invalid,
             focused: false,
+            from_key,
         };
         ctx.data_mut(|data| data.insert_temp(id, typing));
         ctx.request_repaint();
@@ -160,7 +168,13 @@ impl Widget for Readout<'_> {
             ui.available_width()
         };
         let size = vec2(width, tokens.size.control_h);
-        let (rect, mut response) = ui.allocate_exact_size(size, Sense::click());
+        // One that only shows a value is no control, so keyboard focus passes it by.
+        let sense = if self.editable.is_some() {
+            Sense::click()
+        } else {
+            Sense::hover()
+        };
+        let (rect, mut response) = ui.allocate_exact_size(size, sense);
         let id = response.id;
         let Self {
             name,
@@ -220,6 +234,12 @@ impl Widget for Readout<'_> {
             Self::begin_typing(ui.ctx(), id, &unit.bare(*value), false);
         }
         let typing = ui.data(|data| data.get_temp::<Typing>(id));
+        let pressed_key = response.has_focus()
+            && ui.input(|input| input.key_pressed(Key::Space) || input.key_pressed(Key::Enter));
+        if typing.is_none() && pressed_key {
+            // The text field shows from the next frame on, so this key isn't typed into it.
+            Self::begin(ui.ctx(), id, &unit.bare(*value), false, true);
+        }
 
         if let Some(mut state) = typing {
             let border = if state.invalid {
@@ -255,6 +275,9 @@ impl Widget for Readout<'_> {
                         Some(typed) => {
                             changed |= set(value, typed);
                             done = true;
+                            if state.from_key {
+                                response.request_focus();
+                            }
                         }
                         None => {
                             state.invalid = true;
@@ -277,7 +300,8 @@ impl Widget for Readout<'_> {
                 ui.ctx().request_repaint();
             }
         } else if ui.is_rect_visible(rect) {
-            paint_box(ui, rect, kit.display.edge, None, &kit, tokens);
+            let focus = response.has_focus().then_some(kit.colors.text);
+            paint_box(ui, rect, kit.display.edge, focus, &kit, tokens);
             paint_text(
                 ui,
                 rect,
@@ -305,7 +329,7 @@ impl Widget for Readout<'_> {
     }
 }
 
-/// The recessed box with a `border`, and a focus ring of `focus` when editing.
+/// The recessed box with a `border`, and a focus ring of `focus` when it has one.
 fn paint_box(
     ui: &Ui,
     rect: Rect,

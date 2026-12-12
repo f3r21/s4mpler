@@ -246,6 +246,18 @@ fn never_written_folder() -> PathBuf {
     std::env::temp_dir().join("s4mpler-tests-never-written")
 }
 
+/// Shows the Play View with ⌘1.
+pub fn show_play_view(harness: &mut Harness<'static, App>) {
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Num1);
+    harness.run();
+}
+
+/// Shows the Chop View with ⌘2.
+pub fn show_chop_view(harness: &mut Harness<'static, App>) {
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Num2);
+    harness.run();
+}
+
 /// The folders of the untitled Projects kept in `directory`, by name: oldest first.
 pub fn untitled_folders(directory: &Path) -> Vec<PathBuf> {
     let Ok(entries) = std::fs::read_dir(directory) else {

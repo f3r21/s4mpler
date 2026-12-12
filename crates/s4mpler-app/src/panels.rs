@@ -3,6 +3,7 @@
 use eframe::egui;
 use s4mpler_ui::{Button, Choice, Glyph, KeyCap, Readout, Segmented, SourceItem, SourceItemState};
 
+use crate::shortcuts::VIEW_KEYS;
 use crate::{App, Transport, View, import, pad_settings};
 
 impl App {
@@ -60,7 +61,12 @@ impl App {
                 Choice::new(View::Play, "PLAY"),
             ];
             ui.add(Segmented::new("View", &mut self.view, &views));
-            ui.add(KeyCap::new("Tab"));
+            // In the order of the tabs.
+            for choice in &views {
+                for (_, cap, _) in VIEW_KEYS.iter().filter(|key| key.2 == choice.value) {
+                    ui.add(KeyCap::new(cap));
+                }
+            }
             if self.view != View::Chop {
                 return;
             }

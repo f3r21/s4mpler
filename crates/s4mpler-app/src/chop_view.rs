@@ -442,6 +442,10 @@ fn move_to_pad(ui: &egui::Ui, button: &egui::Response, pad: PadId) -> Option<Pad
                         if ui.add(Button::new(&name).enabled(target != pad)).clicked() {
                             chosen = Some(target);
                             ui.close();
+                            if ui.memory(|memory| memory.focused().is_some()) {
+                                // The focused Pad goes with the list.
+                                button.request_focus();
+                            }
                         }
                         if index % 4 == 3 {
                             ui.end_row();

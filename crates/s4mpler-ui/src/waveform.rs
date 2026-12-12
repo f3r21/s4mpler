@@ -10,6 +10,7 @@ use egui::{
 };
 
 use crate::active_kit;
+use crate::choice::paint_focus;
 use crate::kit::{Kit, PadPosition, PadTone};
 use crate::tokens::{
     CHOP_STRIP_ENTRY_MAX_WIDTH, CHOP_STRIP_HEIGHT, OVERVIEW_HEIGHT, OVERVIEW_MARKER_HEIGHT,
@@ -391,6 +392,7 @@ impl<'a> Overview<'a> {
                 let x = x_of(playhead.at(), inner, span.0, span.1);
                 paint_playhead(&painter, inner, x, &kit, tokens);
             }
+            paint_focus(ui, rect, &response, &kit, tokens);
         }
         response.widget_info(|| WidgetInfo::labeled(Role::Image, true, "Overview"));
         let inner = rect.shrink(tokens.space.s1);
@@ -605,6 +607,10 @@ impl<'a> Zoom<'a> {
             if let Some(playhead) = state.playhead {
                 let x = x_of(playhead.at(), well, span.0, span.1);
                 paint_playhead(&painter, well, x, &kit, tokens);
+            }
+            paint_focus(ui, well, &response, &kit, tokens);
+            for (_, tab, response) in &tabs {
+                paint_focus(ui, *tab, response, &kit, tokens);
             }
         }
         let rate = f64::from(state.sample_rate.max(1));
@@ -840,6 +846,7 @@ impl<'a> ChopStrip<'a> {
             }
             if ui.is_rect_visible(rect) {
                 self.paint_entry(ui, rect, entry, &kit, tokens);
+                paint_focus(ui, rect, &response, &kit, tokens);
             }
             response.widget_info(|| {
                 WidgetInfo::selected(

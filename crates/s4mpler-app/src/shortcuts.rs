@@ -29,6 +29,11 @@ pub(crate) const CHOP_VIEW_KEYS: [(Key, &str, &str, ChopKey); 3] = [
 /// Undo; with ⇧ as well, redo.
 pub(crate) const UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
 
+/// The keys that show each view, from either of them and while a text field has focus:
+/// the key, pressed with ⌘, its cap, and the view.
+pub(crate) const VIEW_KEYS: [(Key, &str, View); 2] =
+    [(Key::Num1, "⌘1", View::Play), (Key::Num2, "⌘2", View::Chop)];
+
 /// The keys the shortcut bar names in `view`, each its cap and what it does.
 fn shortcuts(view: View) -> Vec<(String, &'static str)> {
     let mut keys = Vec::new();
@@ -49,6 +54,7 @@ fn shortcuts(view: View) -> Vec<(String, &'static str)> {
     let bank: Vec<&str> = BANK_KEYS.iter().map(|&(_, cap, _)| cap).collect();
     keys.push((bank.join(" "), "BANK"));
     keys.push((UNDO.format(&ModifierNames::SYMBOLS, true), "UNDO"));
+    keys.push((VIEW_KEYS.map(|(_, cap, _)| cap).join(" "), "VIEW"));
     keys
 }
 

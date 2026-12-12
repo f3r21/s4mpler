@@ -1321,7 +1321,7 @@ fn save_as_inside_the_open_untitled_projects_folder_is_refused() {
             parent = link;
         }
         let before = contents(&untitled);
-        press(&mut harness, egui::Modifiers::NONE, egui::Key::Tab);
+        support::show_play_view(&mut harness);
 
         save_as(&mut harness, &script, &parent.join("Kicks.s4mpler"));
 

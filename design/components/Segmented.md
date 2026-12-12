@@ -6,7 +6,7 @@ A set of latching buttons of which exactly one is on: view tabs, Trigger Mode, V
 
 **States.** As `Button`. Exactly one option is on; clicking the one that is on does nothing.
 
-**Behaviour.** Arrow keys move the choice when the group has focus. Bank also answers ← and → anywhere in the app; the view tabs answer Tab.
+**Behaviour.** Tab stops at the group once, on the option that is on. ← and → then move the choice, and the focus ring with it. Bank also answers ← and → while no control has focus; the view tabs answer ⌘1 (Play View) and ⌘2 (Chop View), shown as key caps beside them in the order of the tabs.
 
 **Use.** Two to nine options. Short labels in capitals; numbers centred in square buttons (`control-h` wide).
 
