@@ -3,8 +3,6 @@
 
 mod support;
 
-use std::time::{Duration, Instant};
-
 use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::{Key, Modifiers, Pos2, Rect};
 use egui_kittest::Harness;
@@ -15,7 +13,7 @@ use s4mpler_project::{
     Bank, Channels, Chop, ContentHash, Edit, OpenProject, PadId, Project, Source, SourceFrames,
     SourceId,
 };
-use support::{SimulatedDevice, start_app_with_project};
+use support::{SimulatedDevice, start_app_with_project, wait_for_waveforms};
 
 const RATE: u64 = 48_000;
 /// The Source lasts 1 s.
@@ -85,14 +83,8 @@ fn project() -> (Project, SourceAudio) {
 fn chop_view(device: &SimulatedDevice) -> Harness<'static, App> {
     let (project, sources) = project();
     let mut harness = start_app_with_project(device, project, sources);
+    wait_for_waveforms(&mut harness);
     press(&mut harness, Key::Tab);
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !harness.state().waveforms_ready() {
-        assert!(Instant::now() < deadline, "the peaks are built within 30 s");
-        std::thread::sleep(Duration::from_millis(5));
-        harness.step();
-    }
-    harness.run();
     harness
 }
 

@@ -5,8 +5,6 @@
 
 mod support;
 
-use std::time::{Duration, Instant};
-
 use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::{Color32, Key, Pos2, Rect, epaint::Primitive};
 use egui_kittest::Harness;
@@ -19,6 +17,7 @@ use s4mpler_project::{
 };
 use support::{
     BUFFER_FRAMES, SimulatedDevice, start_app_with_project, start_app_with_project_rendered,
+    wait_for_waveforms,
 };
 
 const RATE: u64 = 48_000;
@@ -88,20 +87,9 @@ fn project() -> (Project, SourceAudio) {
 fn chop_view(device: &SimulatedDevice) -> Harness<'static, App> {
     let (project, sources) = project();
     let mut harness = start_app_with_project(device, project, sources);
-    press(&mut harness, Key::Tab);
     wait_for_waveforms(&mut harness);
+    press(&mut harness, Key::Tab);
     harness
-}
-
-/// Steps the app until it has built the peaks of every Source.
-fn wait_for_waveforms(harness: &mut Harness<'static, App>) {
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while !harness.state().waveforms_ready() {
-        assert!(Instant::now() < deadline, "the peaks are built within 30 s");
-        std::thread::sleep(Duration::from_millis(5));
-        harness.step();
-    }
-    harness.run();
 }
 
 fn press(harness: &mut Harness<'static, App>, key: Key) {
@@ -202,6 +190,7 @@ fn tab_switches_between_the_play_view_and_the_chop_view() {
     assert!(harness.query_by_label("Overview").is_none());
     assert!(harness.query_by_label("SOURCES").is_none());
 
+    wait_for_waveforms(&mut harness);
     press(&mut harness, Key::Tab);
     assert!(shows_view(&harness, "CHOP"), "Tab shows the Chop View");
     harness.get_by_label("Overview");
@@ -412,8 +401,8 @@ fn m1_chop_view_matches_the_approved_snapshot() {
     let device = SimulatedDevice::new();
     let (project, sources) = project();
     let mut harness = start_app_with_project_rendered(&device, project, sources);
-    press(&mut harness, Key::Tab);
     wait_for_waveforms(&mut harness);
+    press(&mut harness, Key::Tab);
 
     harness.snapshot("m1_chop_view");
 }
@@ -423,8 +412,8 @@ fn m1_chop_view_move_to_pad_matches_the_approved_snapshot() {
     let device = SimulatedDevice::new();
     let (project, sources) = project();
     let mut harness = start_app_with_project_rendered(&device, project, sources);
-    press(&mut harness, Key::Tab);
     wait_for_waveforms(&mut harness);
+    press(&mut harness, Key::Tab);
     harness.get_by_label("Chop A5, 1.00 s").click();
     harness.run();
     harness
@@ -670,8 +659,8 @@ fn m1_ac_10_with_all_64_pads_holding_chops_a_new_chop_fails_with_a_message() {
     }
     let device = SimulatedDevice::new();
     let mut harness = start_app_with_project(&device, full.project().clone(), sources);
-    press(&mut harness, Key::Tab);
     wait_for_waveforms(&mut harness);
+    press(&mut harness, Key::Tab);
     let before = harness.state().project().clone();
     let inner = overview_inner(&harness);
     let x = |seconds: f32| inner.left() + inner.width() * seconds / 6.0;
@@ -852,6 +841,7 @@ fn m1_ac_31_dragging_a_large_pad_onto_a_pad_with_a_chop_swaps_them_in_one_undoab
     let (project, sources) = project();
     // The app starts in the Play View, with the large Pads.
     let mut harness = start_app_with_project(&device, project, sources);
+    wait_for_waveforms(&mut harness);
     let before = harness.state().project().clone();
     let (a2, a5) = (pad(Bank::A, 2), pad(Bank::A, 5));
 
