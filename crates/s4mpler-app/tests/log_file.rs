@@ -14,7 +14,8 @@ use egui_kittest::kittest::Queryable as _;
 use muda::{MenuEvent, MenuId};
 use s4mpler_app::{App, ProjectDialogs, log_subscriber};
 use support::{
-    SimulatedDevice, show_play_view, start_app, start_app_with_dialogs, start_app_with_log,
+    SimulatedDevice, show_play_view, start_app, start_app_on, start_app_with_dialogs,
+    start_app_with_log,
 };
 use tempfile::TempDir;
 use tracing_subscriber::util::SubscriberInitExt as _;
@@ -191,15 +192,38 @@ fn help_show_log_in_finder_shows_the_log_file() {
 }
 
 #[test]
-fn help_show_log_in_finder_says_when_there_is_no_log_file() {
+fn log_file_says_why_audio_cant_start_at_launch() {
     let temp = TempDir::new().expect("create a temporary folder");
+    let log = temp.path().join("s4mpler.log");
+    let _logging = log_subscriber(log.clone()).set_default();
     let _menu = own_menu();
-    let (mut harness, shown) = start_with_log(&temp.path().join("s4mpler.log"));
+
+    let start = || start_app_on(SimulatedDevice::host_of(&[]), None);
+    let started = std::panic::catch_unwind(start);
+
+    assert!(started.is_err(), "the app has no device to play on");
+    let log = read(&log);
+    assert!(log.contains("there is no output device"), "{log}");
+}
+
+#[test]
+fn help_show_log_in_finder_says_while_there_is_no_log_file() {
+    let temp = TempDir::new().expect("create a temporary folder");
+    let log = temp.path().join("s4mpler.log");
+    let _menu = own_menu();
+    let (mut harness, shown) = start_with_log(&log);
 
     pick_show_log(&mut harness);
+    pick_show_log(&mut harness);
 
-    assert!(harness.query_by_label(NO_LOG).is_some());
+    assert_eq!(harness.query_all_by_label(NO_LOG).count(), 1, "said once");
     assert!(shown.borrow().is_empty());
+
+    std::fs::write(&log, "a message").expect("the log file is written");
+    pick_show_log(&mut harness);
+
+    assert!(harness.query_by_label(NO_LOG).is_none());
+    assert_eq!(*shown.borrow(), [log]);
 }
 
 #[test]

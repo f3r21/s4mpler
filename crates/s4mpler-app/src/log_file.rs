@@ -64,7 +64,7 @@ impl Write for LogFile {
     fn write(&mut self, message: &[u8]) -> io::Result<usize> {
         let held = std::fs::metadata(&self.path).map_or(0, |file| file.len());
         if held > 0 && held + message.len() as u64 > MAX_BYTES {
-            set_aside(&self.path)?;
+            rotate(&self.path)?;
         }
         if let Some(folder) = self.path.parent() {
             std::fs::create_dir_all(folder)?;
@@ -83,7 +83,7 @@ impl Write for LogFile {
 }
 
 /// Makes the log file at `path` the newest old one, and the oldest one go.
-fn set_aside(path: &Path) -> io::Result<()> {
+fn rotate(path: &Path) -> io::Result<()> {
     let old = |age: usize| path.with_extension(format!("{age}.log"));
     for age in (1..OLD_FILES).rev() {
         match std::fs::rename(old(age), old(age + 1)) {

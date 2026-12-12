@@ -73,6 +73,9 @@ pub type SourceAudio = HashMap<SourceId, StereoBuffer>;
 /// user cancels.
 pub type PickSources = Box<dyn FnMut() -> Vec<PathBuf>>;
 
+/// What Help > Show Log in Finder says when there is no log file.
+const NO_LOG_FILE: &str = "The log can't be shown: there is no log file.";
+
 /// How far a boundary moves to snap to a zero crossing (M1-AC-08).
 const SNAP_DISTANCE: Duration = Duration::from_millis(5);
 
@@ -312,7 +315,8 @@ impl App {
                 loaded.insert(id, LoadedSource::new(audio, playback, &cc.egui_ctx));
             }
             engine_pads_at(&project, &mut loaded, rate)
-        })?;
+        })
+        .inspect_err(|err| tracing::error!("audio can't start: {err:#}"))?;
         let mut app = Self {
             range: None,
             engine_chops: chops_of(&project),
@@ -377,13 +381,15 @@ impl App {
     /// Help > Show Log in Finder: shows the log file selected in Finder, or says in a
     /// message that there is none.
     fn show_log(&mut self) {
+        // The answer to an earlier pick may not hold any more.
+        self.project_messages
+            .retain(|message| message != NO_LOG_FILE);
         match &mut self.log_file {
             Some((path, show_in_finder)) if path.is_file() => show_in_finder(path),
             _ => {
                 // The Chop View shows the message. It is not logged: that could create the file.
                 self.view = View::Chop;
-                self.project_messages
-                    .push("The log can't be shown: there is no log file.".to_owned());
+                self.project_messages.push(NO_LOG_FILE.to_owned());
             }
         }
     }
