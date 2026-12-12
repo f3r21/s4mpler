@@ -8,7 +8,7 @@ These are the coding standards that `code-review` checks. Agents and humans foll
 - `cargo fmt` with default settings; `cargo clippy --all-targets -- -D warnings` must pass.
 - Library crates return typed errors (`thiserror`); the app and `xtask` may use `anyhow`.
 - `unwrap()` and `expect()` appear only in tests, in `xtask`, and where a failure is a bug that cannot happen at runtime; in that last case, `expect` states the invariant.
-- `unsafe` appears only in the `s4mpler-stretch` crate and in audio-device glue. Every `unsafe` block starts with a `// SAFETY:` comment.
+- `unsafe` appears only in the `s4mpler-stretch` crate, in audio-device glue and in `s4mpler-app`'s macOS termination module (`crates/s4mpler-app/src/termination.rs`). Every `unsafe` block starts with a `// SAFETY:` comment.
 - Log with `tracing`, and never from the audio thread (ADR-0005).
 
 ## Domain and units

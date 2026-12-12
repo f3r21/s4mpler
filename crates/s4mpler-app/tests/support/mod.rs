@@ -11,11 +11,14 @@ pub mod simulated_device;
 pub mod wav;
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
 use egui_kittest::{Harness, HarnessBuilder};
-use s4mpler_app::{App, MoveToTrash, ProjectDialogs, ShowInFinder, SourceAudio, window_size};
+use s4mpler_app::{
+    App, MoveToTrash, ProjectDialogs, ShowInFinder, SourceAudio, TerminationReply, window_size,
+};
 use s4mpler_engine::test_sound;
 use s4mpler_project::{
     Bank, Channels, Chop, ContentHash, Edit, OpenProject, PadId, Project, Source, SourceFrames,
@@ -159,12 +162,34 @@ pub fn start_app_with_dialogs(
     dialogs: impl FnOnce(&egui::Context) -> ProjectDialogs + 'static,
     move_to_trash: MoveToTrash,
 ) -> Harness<'static, App> {
+    let (_, no_requests) = mpsc::channel();
+    start_app_with_termination_requests(
+        device,
+        untitled,
+        picked,
+        dialogs,
+        move_to_trash,
+        no_requests,
+    )
+}
+
+/// [`start_app_with_dialogs`] with `requests` standing in for those of macOS that the app
+/// quits: Quit in the Dock menu, logout, restart and shutdown.
+pub fn start_app_with_termination_requests(
+    device: &SimulatedDevice,
+    untitled: &Path,
+    picked: Vec<PathBuf>,
+    dialogs: impl FnOnce(&egui::Context) -> ProjectDialogs + 'static,
+    move_to_trash: MoveToTrash,
+    requests: mpsc::Receiver<TerminationReply>,
+) -> Harness<'static, App> {
     let host = device.host();
     let untitled = untitled.to_owned();
     start_app_with(Harness::builder(), move |cc| {
         App::new(cc, host, None, untitled, Box::new(move || picked.clone())).map(|app| {
             app.with_project_dialogs(dialogs(&cc.egui_ctx))
                 .offer_untitled_restore(move_to_trash)
+                .with_termination_requests(requests)
         })
     })
 }

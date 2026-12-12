@@ -18,12 +18,13 @@ mod session;
 mod settings;
 mod settings_window;
 mod shortcuts;
+mod termination;
 mod transport;
 mod window;
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 use eframe::egui;
@@ -49,6 +50,7 @@ pub use project_files::{
 };
 use settings::Settings;
 pub use settings::default_path as default_settings_path;
+pub use termination::{TerminationReply, termination_requests};
 
 /// Bytes of Source memory above which the app warns (NFR-5): 2 GB.
 const SOURCES_MEMORY_WARNING: u64 = 2_000_000_000;
@@ -231,6 +233,8 @@ pub struct App {
     /// The log file and what shows it in Finder; `None` when the app has none.
     log_file: Option<(PathBuf, ShowInFinder)>,
     menu_commands: MenuCommands,
+    /// The requests of macOS that the app quits, waiting for a reply.
+    termination_requests: mpsc::Receiver<TerminationReply>,
     /// The user quit or closed the window, and agreed to discard unsaved changes.
     quitting: bool,
 }
@@ -356,6 +360,7 @@ impl App {
             dialogs: ProjectDialogs::default(),
             log_file: None,
             menu_commands: MenuCommands::new(&cc.egui_ctx),
+            termination_requests: mpsc::channel().1,
             quitting: false,
         };
         app.show_pad_chops(|_| true);
@@ -375,6 +380,14 @@ impl App {
     #[must_use]
     pub fn with_log_file(mut self, path: PathBuf, show_in_finder: ShowInFinder) -> Self {
         self.log_file = Some((path, show_in_finder));
+        self
+    }
+
+    /// Answers `requests`, those of macOS that the app quits, as it answers Quit; without
+    /// it, the app gets none.
+    #[must_use]
+    pub fn with_termination_requests(mut self, requests: mpsc::Receiver<TerminationReply>) -> Self {
+        self.termination_requests = requests;
         self
     }
 
