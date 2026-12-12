@@ -25,7 +25,7 @@ mod window;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, mpsc};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use s4mpler_engine::{SampleRate, StereoBuffer};
@@ -235,6 +235,9 @@ pub struct App {
     menu_commands: MenuCommands,
     /// The requests of macOS that the app quits, waiting for a reply.
     termination_requests: mpsc::Receiver<TerminationReply>,
+    /// The request taken from them that waits for the window to come to the front,
+    /// and when the app asks even if it hasn't.
+    waiting_termination: Option<(TerminationReply, Instant)>,
     /// The user quit or closed the window, and agreed to discard unsaved changes.
     quitting: bool,
 }
@@ -361,6 +364,7 @@ impl App {
             log_file: None,
             menu_commands: MenuCommands::new(&cc.egui_ctx),
             termination_requests: mpsc::channel().1,
+            waiting_termination: None,
             quitting: false,
         };
         app.show_pad_chops(|_| true);

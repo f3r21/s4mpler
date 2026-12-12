@@ -11,10 +11,10 @@ use crate::shortcuts::{CHOP_VIEW_KEYS, ChopKey, UNDO, VIEW_KEYS};
 use crate::{App, Transport, View};
 
 impl eframe::App for App {
-    fn logic(&mut self, _ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         // Not in `ui`, which eframe skips while the window is minimized or covered: a
         // logout would wait for the answer until the window shows again.
-        self.answer_termination_requests();
+        self.answer_termination_requests(ctx);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

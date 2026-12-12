@@ -72,8 +72,9 @@ pub fn termination_requests(
 }
 
 /// Shows the app, hidden or behind another one, and asks macOS to make it the active app,
-/// so that the user sees the dialog that is about to open. Does nothing off the main
-/// thread, where the tests run the app.
+/// so that the user sees the dialog that is about to open. Both happen only once the run
+/// loop goes on, after the frame. Does nothing off the main thread, where the tests run
+/// the app.
 pub(crate) fn come_to_front() {
     if let Some(mtm) = MainThreadMarker::new() {
         let app = NSApplication::sharedApplication(mtm);
@@ -83,7 +84,7 @@ pub(crate) fn come_to_front() {
 }
 
 /// `-[NSApplicationDelegate applicationShouldTerminate:]`: hands the request to the app,
-/// which replies in its next frame. Until then AppKit keeps the run loop, and so the
+/// which replies in a later frame. Until then AppKit keeps the run loop, and so the
 /// app's frames, going.
 extern "C-unwind" fn application_should_terminate(
     _delegate: &AnyObject,

@@ -2,7 +2,7 @@
 //! importing Sources with the memory warning.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use eframe::egui;
 use s4mpler_project::{
@@ -19,6 +19,10 @@ use crate::{
     App, LoadedSource, RECOVERY_INTERVAL, SOURCES_MEMORY_WARNING, Transport, UntitledRestore, View,
     import, termination,
 };
+
+/// How long a request of macOS that the app quits waits for the window to come to the
+/// front before the app asks anyway: on a locked screen, it never comes.
+const FRONT_TIMEOUT: Duration = Duration::from_secs(1);
 
 impl App {
     /// Replaces the open Project with `project`, kept in `folder`, with an empty history,
@@ -106,16 +110,30 @@ impl App {
 
     /// Quit in the Dock menu, logout, restart and shutdown: lets macOS quit the app once
     /// the user agrees to discard unsaved changes, and stops it otherwise. They can come
-    /// while the app is hidden or behind another one, so it comes to the front to ask.
-    pub(crate) fn answer_termination_requests(&mut self) {
-        while let Ok(reply) = self.termination_requests.try_recv() {
-            if !self.quitting {
-                if self.has_unsaved_changes() {
+    /// while the app is hidden or behind another one, so it comes to the front to ask. The
+    /// question blocks the app, so it opens only in a frame that finds the window there, or
+    /// after [`FRONT_TIMEOUT`].
+    pub(crate) fn answer_termination_requests(&mut self, ctx: &egui::Context) {
+        loop {
+            let (reply, ask_by) = if let Some(waiting) = self.waiting_termination.take() {
+                waiting
+            } else if let Ok(reply) = self.termination_requests.try_recv() {
+                if !self.quitting && self.has_unsaved_changes() {
                     termination::come_to_front();
                 }
-                if self.resolve_unsaved_changes() {
-                    self.start_quitting();
-                }
+                (reply, Instant::now() + FRONT_TIMEOUT)
+            } else {
+                return;
+            };
+            let left = ask_by.saturating_duration_since(Instant::now());
+            if !self.quitting && self.has_unsaved_changes() && !is_in_front(ctx) && !left.is_zero()
+            {
+                self.waiting_termination = Some((reply, ask_by));
+                ctx.request_repaint_after(left);
+                return;
+            }
+            if !self.quitting && self.resolve_unsaved_changes() {
+                self.start_quitting();
             }
             reply(self.quitting);
         }
@@ -512,4 +530,12 @@ fn set_aside_unreadable(
     };
     tracing::warn!("{}: {message}", folder.display());
     message
+}
+
+/// Whether the window shows and has the focus; a state that isn't known counts as yes.
+fn is_in_front(ctx: &egui::Context) -> bool {
+    ctx.input(|input| {
+        let window = input.viewport();
+        window.visible() != Some(false) && window.focused != Some(false)
+    })
 }

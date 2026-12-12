@@ -9,7 +9,7 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use eframe::egui;
 use eframe::egui::accesskit::Role;
@@ -1062,10 +1062,63 @@ fn unsaved_changes_a_termination_request_without_unsaved_changes_doesnt_ask() {
     assert!(harness.state().is_quitting());
 }
 
-/// eframe runs no `ui` for a minimized or covered window, only `logic`: a logout must not
-/// wait there for an answer.
+/// Runs a frame as eframe does for the window in the state `window`: it runs no `ui` for a
+/// minimized or covered window, only `logic`.
+fn run_logic(harness: &mut Harness<'_, App>, window: &egui::ViewportInfo) {
+    let input = egui::RawInput {
+        viewports: std::iter::once((egui::ViewportId::ROOT, window.clone())).collect(),
+        ..egui::RawInput::default()
+    };
+    let ctx = harness.ctx.clone();
+    let _ = ctx.run_logic(&input, |ctx| {
+        let mut frame = eframe::Frame::_new_kittest();
+        eframe::App::logic(harness.state_mut(), ctx, &mut frame);
+    });
+}
+
+/// The state of a window that is `shown` or not, and that has the focus or not.
+fn window_state(shown: bool, focused: bool) -> egui::ViewportInfo {
+    egui::ViewportInfo {
+        minimized: Some(false),
+        occluded: Some(!shown),
+        focused: Some(focused),
+        ..egui::ViewportInfo::default()
+    }
+}
+
+/// The question blocks the app until it is answered: a window that isn't in front by then
+/// would come there only after the answer.
 #[test]
-fn unsaved_changes_a_termination_request_asks_while_the_window_is_hidden() {
+fn unsaved_changes_a_termination_request_asks_once_the_window_is_in_front() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, _) =
+        start_with_unsaved_import(&device, &temp.path().join("Untitled"), temp.path(), &script);
+    script
+        .borrow_mut()
+        .save_changes
+        .push_back(SaveChanges::DontSave);
+
+    let replies = request_termination(&script);
+    for (shown, focused) in [(false, false), (true, false)] {
+        run_logic(&mut harness, &window_state(shown, focused));
+        assert!(
+            script.borrow().save_changes_asked.is_empty(),
+            "asked with the window shown: {shown}, focused: {focused}"
+        );
+        assert!(replies.borrow().is_empty(), "macOS waits for the answer");
+    }
+    run_logic(&mut harness, &window_state(true, true));
+
+    assert_eq!(script.borrow().save_changes_asked, ["Untitled"]);
+    assert_eq!(*replies.borrow(), [true]);
+}
+
+/// The window may never come to the front, as on a locked screen: a logout must not wait
+/// for it forever.
+#[test]
+fn unsaved_changes_a_termination_request_asks_though_the_window_stays_hidden() {
     let temp = tempfile::tempdir().expect("a temporary folder");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
@@ -1077,11 +1130,12 @@ fn unsaved_changes_a_termination_request_asks_while_the_window_is_hidden() {
         .push_back(SaveChanges::Cancel);
 
     let replies = request_termination(&script);
-    let ctx = harness.ctx.clone();
-    let _ = ctx.run_logic(&egui::RawInput::default(), |ctx| {
-        let mut frame = eframe::Frame::_new_kittest();
-        eframe::App::logic(harness.state_mut(), ctx, &mut frame);
-    });
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while replies.borrow().is_empty() {
+        assert!(Instant::now() < deadline, "the app asks within 10 s");
+        run_logic(&mut harness, &window_state(false, false));
+        std::thread::sleep(Duration::from_millis(10));
+    }
 
     assert_eq!(script.borrow().save_changes_asked, ["Untitled"]);
     assert_eq!(*replies.borrow(), [false]);
