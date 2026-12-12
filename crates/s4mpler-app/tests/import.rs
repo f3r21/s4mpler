@@ -8,7 +8,10 @@ use std::sync::Arc;
 use eframe::egui;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use s4mpler_project::{Channels, SourceFrames};
-use support::{SimulatedDevice, start_app_in, start_app_in_drawing_missing_glyphs};
+use support::{
+    SimulatedDevice, start_app_in, start_app_in_drawing_missing_glyphs, untitled_folder,
+    untitled_folders,
+};
 
 /// A file dropped on the window, as eframe hands it to egui.
 #[derive(Debug)]
@@ -64,11 +67,10 @@ fn is_shown(node: &egui_kittest::Node<'_>) -> bool {
     node.accesskit_node().toggled() == Some(egui::accesskit::Toggled::True)
 }
 
-/// The files in the Project's `sources/` folder, sorted.
-fn copied_sources(project: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(project.join("sources")) else {
-        return Vec::new();
-    };
+/// The files in the `sources/` folder of the untitled Project kept in `untitled`, sorted.
+fn copied_sources(untitled: &Path) -> Vec<String> {
+    let entries = std::fs::read_dir(untitled_folder(untitled).join("sources"))
+        .expect("the sources folder is readable");
     let mut names: Vec<String> = entries
         .map(|entry| entry.expect("sources/ is readable").file_name())
         .map(|name| name.to_string_lossy().into_owned())
@@ -81,7 +83,7 @@ fn copied_sources(project: &Path) -> Vec<String> {
 fn m1_ac_01_a_dropped_wav_becomes_a_source_copied_into_the_project() {
     let files = tempfile::tempdir().expect("a temporary folder");
     let project = tempfile::tempdir().expect("a temporary folder");
-    let project = project.path().join("Untitled.s4mpler");
+    let project = project.path().join("Untitled");
     // 1.5 s of mono at 44.1 kHz.
     let wav = write_wav(files.path(), "Tone take 1.wav", 44_100, 1, 66_150);
     let device = SimulatedDevice::new();
@@ -99,7 +101,8 @@ fn m1_ac_01_a_dropped_wav_becomes_a_source_copied_into_the_project() {
     assert_eq!(sources[0].length, SourceFrames(66_150));
     assert_eq!(copied_sources(&project), ["Tone take 1.wav"]);
     assert_eq!(
-        std::fs::read(project.join("sources/Tone take 1.wav")).expect("the copy is readable"),
+        std::fs::read(untitled_folder(&project).join("sources/Tone take 1.wav"))
+            .expect("the copy is readable"),
         std::fs::read(&wav).expect("the original is readable"),
         "the copy has the original's bytes"
     );
@@ -184,7 +187,8 @@ fn m1_ac_01_aiff_flac_mp3_aac_and_alac_files_become_sources() {
             source.length.0
         );
         assert_eq!(
-            std::fs::read(project.path().join("sources").join(name)).expect("the copy is readable"),
+            std::fs::read(untitled_folder(project.path()).join("sources").join(name))
+                .expect("the copy is readable"),
             std::fs::read(media(name)).expect("the original is readable"),
             "the copy of {name} has the original's bytes"
         );
@@ -224,7 +228,10 @@ fn m1_ac_02_drm_protected_files_are_refused_with_a_message() {
     harness.get_by_label("Bought in 2006.m4a can't be imported: it is DRM-protected.");
     harness.get_by_label("Streamed.m4a can't be imported: it is DRM-protected.");
     assert!(harness.state().project().sources().is_empty());
-    assert!(copied_sources(project.path()).is_empty());
+    assert!(
+        untitled_folders(project.path()).is_empty(),
+        "no copy is made"
+    );
 }
 
 /// Frames of `tests/media/noise-320k.mp3`: 40 MPEG frames of 1152 (checked with

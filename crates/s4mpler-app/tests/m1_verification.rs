@@ -425,18 +425,14 @@ impl Voice<'_> {
 fn m1_verification_two_sources_chopped_saved_reopened_and_played_sound_as_the_spec_says() {
     let temp = tempfile::tempdir().expect("a temporary folder");
     let saved_folder = temp.path().join("Beat.s4mpler");
-    let saved = build_and_save(
-        temp.path(),
-        &temp.path().join("Untitled.s4mpler"),
-        &saved_folder,
-    );
+    let saved = build_and_save(temp.path(), &temp.path().join("Untitled"), &saved_folder);
     let bass_chop = chop_on(&saved, pad(Bank::A, 6)).expect("A6 holds the bass");
 
     // Reopen in a fresh app on a fresh device with ⌘O.
     let device = SimulatedDevice::new();
     let mut harness = start_app_with_dialogs(
         &device,
-        &temp.path().join("Other.s4mpler"),
+        &temp.path().join("Other"),
         Vec::new(),
         dialogs(Some(saved_folder.clone()), None),
     );

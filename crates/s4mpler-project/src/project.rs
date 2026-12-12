@@ -12,12 +12,12 @@ use crate::{Bank, Chop, PADS_PER_BANK, Pad, PadId, PadSettings, Source, SourceFr
 pub const SCHEMA_VERSION: u32 = 1;
 
 /// Name of the Project file inside a Project folder.
-const PROJECT_FILE: &str = "project.json";
+pub(crate) const PROJECT_FILE: &str = "project.json";
 /// Folders every Project folder holds (ADR-0006).
-const SOURCES_FOLDER: &str = "sources";
-const RECORDINGS_FOLDER: &str = "recordings";
+pub(crate) const SOURCES_FOLDER: &str = "sources";
+pub(crate) const RECORDINGS_FOLDER: &str = "recordings";
 /// Folder of a Project folder that holds the recovery copy of `project.json`.
-const RECOVERY_FOLDER: &str = ".recovery";
+pub(crate) const RECOVERY_FOLDER: &str = ".recovery";
 
 /// The domain model of one Project: its Sources and its 64 Pads with their Chops and
 /// Pad Settings. It changes only through [`Edit`]s applied by `OpenProject`.
@@ -370,7 +370,7 @@ pub enum ProjectFileError {
 }
 
 impl ProjectFileError {
-    fn io(path: &Path, source: io::Error) -> Self {
+    pub(crate) fn io(path: &Path, source: io::Error) -> Self {
         Self::Io {
             path: path.to_owned(),
             source,

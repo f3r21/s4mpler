@@ -1,12 +1,13 @@
 //! Project seam (ADR-0010 seam 3): saving and loading returns an equal Project, and
-//! every edit undoes and redoes exactly.
+//! every edit undoes and redoes exactly; and the folders of untitled Projects.
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use s4mpler_project::{
     Attack, Bank, Cents, Channels, ChokeGroup, Chop, ContentHash, Cutoff, Edit, EditError, Filter,
     FilterType, OpenProject, Pad, PadId, PadSettings, Pan, Project, Release, Resonance, Semitones,
-    Source, SourceFrames, SourceId, TriggerMode, VoiceMode, Volume,
+    Source, SourceFrames, SourceId, TriggerMode, UntitledProjects, VoiceMode, Volume,
 };
 
 fn pad(bank: Bank, number: u8) -> PadId {
@@ -569,4 +570,120 @@ fn out_of_range_pad_setting_in_project_json_is_refused() {
     let error = OpenProject::load(&folder).expect_err("choke group 9 is out of range");
 
     assert!(error.to_string().contains("choke group"), "{error}");
+}
+
+/// Writes a recovery copy, dated `age` ago, and a Source file into `directory/name`.
+fn write_untitled(directory: &Path, name: &str, age: Duration) -> PathBuf {
+    let folder = directory.join(name);
+    std::fs::create_dir_all(folder.join("sources")).expect("create sources/");
+    std::fs::write(folder.join("sources/break.wav"), b"audio").expect("write the Source");
+    Project::new()
+        .save_recovery(&folder)
+        .expect("write the recovery copy");
+    std::fs::File::options()
+        .write(true)
+        .open(folder.join(".recovery/project.json"))
+        .and_then(|copy| copy.set_modified(SystemTime::now() - age))
+        .expect("date the recovery copy");
+    folder
+}
+
+#[test]
+fn untitled_clean_up_finds_the_newest_recovery_copy_whatever_the_folder_names() {
+    let temp = tempfile::tempdir().expect("temporary folder");
+    let minutes = |count: u64| Duration::from_secs(60 * count);
+    write_untitled(temp.path(), "Untitled 3.s4mpler", minutes(3));
+    let newest = write_untitled(temp.path(), "Untitled 1.s4mpler", minutes(1));
+    write_untitled(temp.path(), "Untitled 2.s4mpler", minutes(2));
+
+    let found = UntitledProjects::new(temp.path().to_owned()).clean_up();
+
+    assert_eq!(found.expect("the directory is readable"), Some(newest));
+}
+
+#[test]
+fn untitled_clean_up_deletes_only_untitled_projects_without_a_recovery_copy() {
+    let temp = tempfile::tempdir().expect("temporary folder");
+    let directory = temp.path().join("Untitled");
+    let recoverable = write_untitled(&directory, "Untitled 1.s4mpler", Duration::ZERO);
+    let leftover = directory.join("Untitled 2.s4mpler");
+    std::fs::create_dir_all(leftover.join("sources")).expect("create sources/");
+    let saved = directory.join("Beat.s4mpler");
+    Project::new().save(&saved).expect("save");
+    let other = directory.join("Notes");
+    std::fs::create_dir(&other).expect("create a folder");
+
+    let found = UntitledProjects::new(directory).clean_up();
+
+    assert_eq!(
+        found.expect("the directory is readable"),
+        Some(recoverable.clone())
+    );
+    assert!(recoverable.join("sources/break.wav").exists());
+    assert!(!leftover.exists(), "no recovery copy: deleted");
+    assert!(saved.join("project.json").exists(), "a saved Project stays");
+    assert!(other.exists(), "not a Project folder: left alone");
+}
+
+#[test]
+fn untitled_clean_up_finds_nothing_before_the_first_untitled_project() {
+    let temp = tempfile::tempdir().expect("temporary folder");
+    let mut untitled = UntitledProjects::new(temp.path().join("s4mpler/Untitled"));
+
+    assert_eq!(untitled.clean_up().expect("the directory is created"), None);
+}
+
+#[test]
+fn untitled_clean_up_leaves_the_projects_of_another_running_app_alone() {
+    let temp = tempfile::tempdir().expect("temporary folder");
+    let mut running = UntitledProjects::new(temp.path().to_owned());
+    running.clean_up().expect("the directory is readable");
+    let recoverable = write_untitled(temp.path(), "Untitled 1.s4mpler", Duration::ZERO);
+    let importing = running.new_folder();
+    std::fs::create_dir_all(importing.join("sources")).expect("create sources/");
+
+    let mut second = UntitledProjects::new(temp.path().to_owned());
+    assert_eq!(second.clean_up().expect("the directory is readable"), None);
+    assert!(importing.exists(), "open in the running app");
+
+    drop((running, second));
+    let found = UntitledProjects::new(temp.path().to_owned()).clean_up();
+    assert_eq!(found.expect("the directory is readable"), Some(recoverable));
+    assert!(!importing.exists(), "left by an app that no longer runs");
+}
+
+#[test]
+fn untitled_delete_removes_the_whole_folder_but_never_a_saved_project() {
+    let temp = tempfile::tempdir().expect("temporary folder");
+    let untitled = write_untitled(temp.path(), "Untitled 1.s4mpler", Duration::ZERO);
+    let saved = temp.path().join("Untitled 2.s4mpler");
+    Project::new().save(&saved).expect("save");
+
+    UntitledProjects::delete(&untitled).expect("delete");
+    UntitledProjects::delete(&untitled).expect("a folder that doesn't exist is fine");
+    UntitledProjects::delete(&saved).expect("a saved Project is no error");
+
+    assert!(!untitled.exists());
+    assert!(saved.join("project.json").exists());
+}
+
+#[test]
+fn untitled_delete_keeps_a_project_saved_inside_the_folder() {
+    let temp = tempfile::tempdir().expect("temporary folder");
+    let untitled = write_untitled(temp.path(), "Untitled 1.s4mpler", Duration::ZERO);
+    let inside = [
+        untitled.join("Beat.s4mpler"),
+        untitled.join("sources/Kicks.s4mpler"),
+    ];
+    for saved in &inside {
+        Project::new().save(saved).expect("save");
+    }
+
+    UntitledProjects::delete(&untitled).expect("delete");
+
+    for saved in &inside {
+        assert!(saved.join("project.json").exists(), "{}", saved.display());
+    }
+    assert!(!untitled.join(".recovery").exists(), "nothing to restore");
+    assert!(!untitled.join("sources/break.wav").exists());
 }

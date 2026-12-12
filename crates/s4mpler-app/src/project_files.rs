@@ -2,18 +2,13 @@
 //! Sources back with their hash check, and copying them for Save As.
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use s4mpler_engine::{SampleRate, StereoBuffer};
 use s4mpler_media::SourceAudio;
-use s4mpler_project::{ProjectFileError, Source};
+use s4mpler_project::{PROJECT_EXTENSION, ProjectFileError, Source, UNTITLED};
 
-use crate::APP_NAME;
+use crate::{APP_NAME, default_settings_path};
 
-/// The extension of a Project folder.
-const PROJECT_EXTENSION: &str = "s4mpler";
-/// The name of a Project that was never saved.
-pub const UNTITLED: &str = "Untitled";
 /// The folder of a Project that holds a copy of every imported file.
 const SOURCES_FOLDER: &str = "sources";
 
@@ -60,15 +55,14 @@ fn unanswered(dialog: &str) -> ! {
     panic!("{dialog} was asked with no answer prepared")
 }
 
-/// A new folder under the temporary directory for an untitled Project; it is created
-/// only when something is written into it.
-pub fn untitled_project_folder() -> PathBuf {
-    let started = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos());
-    std::env::temp_dir()
-        .join(APP_NAME)
-        .join(format!("{UNTITLED} {started}.{PROJECT_EXTENSION}"))
+/// Where the app keeps untitled Projects:
+/// `~/Library/Application Support/s4mpler/Untitled/`, beside its settings; under the
+/// temporary directory when the home folder is unknown.
+pub fn default_untitled_directory() -> PathBuf {
+    default_settings_path().map_or_else(
+        || std::env::temp_dir().join(APP_NAME).join(UNTITLED),
+        |settings| settings.with_file_name(UNTITLED),
+    )
 }
 
 /// The name of the Project in `folder`: its folder name without `.s4mpler`.
@@ -85,6 +79,11 @@ pub fn display_name(path: &Path) -> String {
         || path.display().to_string(),
         |name| name.to_string_lossy().into_owned(),
     )
+}
+
+/// Whether `a` and `b` are the same folder, reached through a symlink or not.
+pub fn is_same_folder(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
 }
 
 /// `path` with the `.s4mpler` extension added when it has another one or none.
@@ -185,7 +184,11 @@ pub fn load_source(
 /// # Errors
 ///
 /// When a file can't be copied.
-pub fn copy_sources(from: &Path, to: &Path, sources: &[Source]) -> std::io::Result<()> {
+pub fn copy_sources<'a>(
+    from: &Path,
+    to: &Path,
+    sources: impl IntoIterator<Item = &'a Source>,
+) -> std::io::Result<()> {
     let target = to.join(SOURCES_FOLDER);
     std::fs::create_dir_all(&target)?;
     for source in sources {

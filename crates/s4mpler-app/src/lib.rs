@@ -28,7 +28,9 @@ use std::time::Duration;
 use eframe::egui;
 use s4mpler_engine::{SampleRate, StereoBuffer};
 use s4mpler_media::{PeakPyramid, PendingPeaks};
-use s4mpler_project::{Chop, OpenProject, PadId, PadSettings, Project, SourceFrames, SourceId};
+use s4mpler_project::{
+    Chop, OpenProject, PadId, PadSettings, Project, SourceFrames, SourceId, UntitledProjects,
+};
 
 use audio::{AudioOutput, OutputChoices};
 use engine_mapping::{chops_of, engine_pads_at, settings_of};
@@ -37,7 +39,7 @@ use menu::MenuCommands;
 pub use menu::install_menu_bar;
 use pad_area::PadArea;
 use project_files::MissingSource;
-pub use project_files::{ProjectDialogs, SaveChanges, untitled_project_folder};
+pub use project_files::{ProjectDialogs, SaveChanges, default_untitled_directory};
 use settings::Settings;
 pub use settings::default_path as default_settings_path;
 
@@ -148,9 +150,11 @@ pub struct App {
     /// The Pad Settings of a Pad while one of its Faders is dragged: the engine plays
     /// them already, and they become one edit when the drag ends.
     draft: Option<(PadId, PadSettings)>,
+    /// Keeps the folders of untitled Projects.
+    untitled: UntitledProjects,
     project_folder: PathBuf,
     /// The user chose `project_folder` by opening or saving; an untitled Project's
-    /// folder is a temporary one.
+    /// folder is one of `untitled`.
     project_located: bool,
     /// The Project as last written to `project.json` or its recovery copy.
     last_written: Project,
@@ -207,14 +211,15 @@ pub struct App {
 }
 
 impl App {
-    /// Opens an empty Project kept in `project_folder`, and starts audio on `host` with
-    /// the settings stored at `settings_path` (with no path, the defaults, and changes
-    /// are not stored). `pick_sources` opens the file dialog of ⌘I and File > Import….
+    /// Opens an empty, untitled Project and starts audio on `host` with the settings
+    /// stored at `settings_path` (with no path, the defaults, and changes are not
+    /// stored). Untitled Projects are kept in `untitled_directory`. `pick_sources` opens
+    /// the file dialog of ⌘I and File > Import….
     pub fn new(
         cc: &eframe::CreationContext<'_>,
         host: cpal::Host,
         settings_path: Option<PathBuf>,
-        project_folder: PathBuf,
+        untitled_directory: PathBuf,
         pick_sources: PickSources,
     ) -> anyhow::Result<Self> {
         Self::open(
@@ -223,22 +228,21 @@ impl App {
             settings_path,
             Project::new(),
             Vec::new(),
-            project_folder,
+            untitled_directory,
             pick_sources,
         )
     }
 
-    /// Opens `project`, kept in `project_folder`, whose Sources hold `sources`, and
-    /// starts playing its Pads on `host` with the settings stored at `settings_path`, as
-    /// [`App::new`] does. A Chop whose Source has no audio in `sources` stays silent.
-    /// `pick_sources` opens the file dialog of ⌘I and File > Import….
+    /// Opens `project`, whose Sources hold `sources`, as an untitled Project, and starts
+    /// playing its Pads on `host`; the other arguments are those of [`App::new`]. A Chop
+    /// whose Source has no audio in `sources` stays silent.
     pub fn with_project(
         cc: &eframe::CreationContext<'_>,
         host: cpal::Host,
         settings_path: Option<PathBuf>,
         project: Project,
         sources: &SourceAudio,
-        project_folder: PathBuf,
+        untitled_directory: PathBuf,
         pick_sources: PickSources,
     ) -> anyhow::Result<Self> {
         let decoded = project
@@ -255,7 +259,7 @@ impl App {
             settings_path,
             project,
             decoded,
-            project_folder,
+            untitled_directory,
             pick_sources,
         )?;
         app.shown_source = transport::first_source(app.project.project());
@@ -270,10 +274,11 @@ impl App {
         settings_path: Option<PathBuf>,
         project: Project,
         sources: Vec<(SourceId, s4mpler_media::SourceAudio)>,
-        project_folder: PathBuf,
+        untitled_directory: PathBuf,
         pick_sources: PickSources,
     ) -> anyhow::Result<Self> {
         s4mpler_ui::install(&cc.egui_ctx);
+        let untitled = UntitledProjects::new(untitled_directory);
         let settings = settings_path
             .as_deref()
             .map(Settings::load)
@@ -306,7 +311,8 @@ impl App {
             saved: Some(project.clone()),
             project: OpenProject::new(project),
             draft: None,
-            project_folder,
+            project_folder: untitled.new_folder(),
+            untitled,
             project_located: false,
             recovery_due: None,
             loaded,

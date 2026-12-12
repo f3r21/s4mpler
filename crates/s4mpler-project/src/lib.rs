@@ -8,6 +8,7 @@ mod history;
 mod pad;
 mod project;
 mod source;
+mod untitled;
 
 pub use history::{HISTORY_DEPTH, OpenProject};
 pub use pad::{
@@ -18,3 +19,4 @@ pub use project::{Edit, EditError, Project, ProjectFileError, SCHEMA_VERSION};
 pub use source::{
     Channels, Chop, ContentHash, Source, SourceFrames, SourceId, UnsupportedChannels,
 };
+pub use untitled::{PROJECT_EXTENSION, UNTITLED, UntitledProjects};

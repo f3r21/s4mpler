@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::path::Path;
 
 use crate::project::Undo;
-use crate::{Edit, EditError, Project, ProjectFileError};
+use crate::{Edit, EditError, Project, ProjectFileError, Source};
 
 /// How many edits the history can undo.
 pub const HISTORY_DEPTH: usize = 200;
@@ -77,6 +77,14 @@ impl OpenProject {
         );
         self.record(edit, undo);
         true
+    }
+
+    /// The Sources a redo can bring back: those whose import was undone.
+    pub fn undone_sources(&self) -> impl Iterator<Item = &Source> {
+        self.redo.iter().filter_map(|edit| match edit {
+            Edit::AddSource(source) => Some(source),
+            _ => None,
+        })
     }
 
     fn record(&mut self, edit: Edit, undo: Undo) {

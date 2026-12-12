@@ -114,65 +114,53 @@ pub fn start_app_rendered(device: &SimulatedDevice) -> Harness<'static, App> {
     )
 }
 
-/// The app as it starts, on `device`, with its Project in `project_folder`; the file
+/// The app as it starts, on `device`, keeping untitled Projects in `untitled`; the file
 /// dialog of ⌘I picks `picked` every time it opens.
 pub fn start_app_in(
     device: &SimulatedDevice,
-    project_folder: &Path,
+    untitled: &Path,
     picked: Vec<PathBuf>,
 ) -> Harness<'static, App> {
-    start_app_in_with(Harness::builder(), device, project_folder, picked)
+    start_app_in_with(Harness::builder(), device, untitled, picked)
 }
 
 /// [`start_app_in`] drawing a box for a character no bundled font has, as the shipped
 /// app does (egui's default), where egui_kittest panics by default.
 pub fn start_app_in_drawing_missing_glyphs(
     device: &SimulatedDevice,
-    project_folder: &Path,
+    untitled: &Path,
     picked: Vec<PathBuf>,
 ) -> Harness<'static, App> {
     let builder = Harness::builder().allow_missing_glyphs();
-    start_app_in_with(builder, device, project_folder, picked)
+    start_app_in_with(builder, device, untitled, picked)
 }
 
 fn start_app_in_with(
     builder: HarnessBuilder<App>,
     device: &SimulatedDevice,
-    project_folder: &Path,
+    untitled: &Path,
     picked: Vec<PathBuf>,
 ) -> Harness<'static, App> {
     let host = device.host();
-    let project_folder = project_folder.to_owned();
+    let untitled = untitled.to_owned();
     start_app_with(builder, move |cc| {
-        App::new(
-            cc,
-            host,
-            None,
-            project_folder,
-            Box::new(move || picked.clone()),
-        )
+        App::new(cc, host, None, untitled, Box::new(move || picked.clone()))
     })
 }
 
-/// The app as [`start_app_in`] starts it, with `dialogs` answering New, Open, Save and
-/// Save As.
+/// The app as [`start_app_in`] starts it, with `dialogs` answering New, Open, Save, Save
+/// As and, as the shipped app does on launch, the offer to restore an untitled Project.
 pub fn start_app_with_dialogs(
     device: &SimulatedDevice,
-    project_folder: &Path,
+    untitled: &Path,
     picked: Vec<PathBuf>,
     dialogs: ProjectDialogs,
 ) -> Harness<'static, App> {
     let host = device.host();
-    let project_folder = project_folder.to_owned();
+    let untitled = untitled.to_owned();
     start_app_with(Harness::builder(), move |cc| {
-        App::new(
-            cc,
-            host,
-            None,
-            project_folder,
-            Box::new(move || picked.clone()),
-        )
-        .map(|app| app.with_project_dialogs(dialogs))
+        App::new(cc, host, None, untitled, Box::new(move || picked.clone()))
+            .map(|app| app.with_project_dialogs(dialogs).offer_untitled_restore())
     })
 }
 
@@ -247,10 +235,30 @@ fn wait_for_waveforms(harness: &mut Harness<'static, App>) {
     harness.run();
 }
 
-/// A Project folder for tests that import nothing: the app writes into its Project
-/// folder only when a Source is imported.
+/// A directory of untitled Projects for tests that import nothing: the app writes into
+/// its Project folder only when a Source is imported.
 fn never_written_folder() -> PathBuf {
-    std::env::temp_dir().join("s4mpler-tests-never-written.s4mpler")
+    std::env::temp_dir().join("s4mpler-tests-never-written")
+}
+
+/// The folders of the untitled Projects kept in `directory`, by name: oldest first.
+pub fn untitled_folders(directory: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    let mut folders: Vec<PathBuf> = entries
+        .map(|entry| entry.expect("the directory is readable").path())
+        .filter(|path| path.is_dir())
+        .collect();
+    folders.sort();
+    folders
+}
+
+/// The folder of the only untitled Project kept in `directory`.
+pub fn untitled_folder(directory: &Path) -> PathBuf {
+    let mut folders = untitled_folders(directory);
+    assert_eq!(folders.len(), 1, "one untitled Project: {folders:?}");
+    folders.remove(0)
 }
 
 /// The app `open` opens, once the peaks of every Source are built.
