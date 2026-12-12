@@ -86,12 +86,6 @@ fn m1_ac_27_ui_frame_time_with_a_15_minute_source_playing() {
     let mut harness = start_app_with_project(&device, project, sources);
     harness.key_press(Key::Tab);
     harness.run();
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !harness.state().waveforms_ready() {
-        assert!(Instant::now() < deadline, "the peaks are built within 60 s");
-        std::thread::sleep(Duration::from_millis(10));
-        harness.step();
-    }
     harness.key_press(Key::Space);
     harness.run();
 

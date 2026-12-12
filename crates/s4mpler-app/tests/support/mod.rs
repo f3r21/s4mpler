@@ -182,8 +182,22 @@ pub fn start_app_with_project(
     project: Project,
     sources: SourceAudio,
 ) -> Harness<'static, App> {
+    let mut harness = start_app_with_project_before_peaks(device, project, sources);
+    wait_for_waveforms(&mut harness);
+    harness
+}
+
+/// [`start_app_with_project`] without the wait for the peaks, for a test that needs the
+/// app before they are built. They may be built at any time from then on, so such a test
+/// moves the app on with `Harness::step`: late peaks can take `Harness::run` past its
+/// step limit.
+pub fn start_app_with_project_before_peaks(
+    device: &SimulatedDevice,
+    project: Project,
+    sources: SourceAudio,
+) -> Harness<'static, App> {
     let host = device.host();
-    start_app_with(Harness::builder(), move |cc| {
+    build_app(Harness::builder(), move |cc| {
         App::with_project(
             cc,
             host,
@@ -220,10 +234,10 @@ pub fn start_app_with_project_rendered(
     )
 }
 
-/// Steps the app until it has built the peaks of every Source. Call it before the first
-/// key press: each peak thread asks for a repaint when it finishes, and one that does so
-/// while `Harness::run` handles a key can take it past its step limit (#60).
-pub fn wait_for_waveforms(harness: &mut Harness<'static, App>) {
+/// Steps the app until it has built the peaks of every Source. Each peak thread asks for
+/// a repaint when it finishes, and those that do so during one `Harness::run` can take it
+/// past its step limit (#60, #63).
+fn wait_for_waveforms(harness: &mut Harness<'static, App>) {
     let deadline = Instant::now() + Duration::from_secs(30);
     while !harness.state().waveforms_ready() {
         assert!(Instant::now() < deadline, "the peaks are built within 30 s");
@@ -239,13 +253,21 @@ fn never_written_folder() -> PathBuf {
     std::env::temp_dir().join("s4mpler-tests-never-written.s4mpler")
 }
 
+/// The app `open` opens, once the peaks of every Source are built.
 fn start_app_with(
     builder: HarnessBuilder<App>,
     open: impl FnOnce(&eframe::CreationContext<'_>) -> anyhow::Result<App> + 'static,
 ) -> Harness<'static, App> {
-    let mut harness = builder
-        .with_size(WINDOW_SIZE)
-        .build_eframe(move |cc| open(cc).expect("the app opens the simulated device"));
-    harness.run();
+    let mut harness = build_app(builder, open);
+    wait_for_waveforms(&mut harness);
     harness
+}
+
+fn build_app(
+    builder: HarnessBuilder<App>,
+    open: impl FnOnce(&eframe::CreationContext<'_>) -> anyhow::Result<App> + 'static,
+) -> Harness<'static, App> {
+    builder
+        .with_size(WINDOW_SIZE)
+        .build_eframe(move |cc| open(cc).expect("the app opens the simulated device"))
 }
