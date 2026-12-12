@@ -134,7 +134,7 @@ impl eframe::App for App {
         if self.view == View::Chop {
             egui::Panel::left("sources")
                 .resizable(false)
-                .exact_size(s4mpler_ui::SOURCE_LIST_WIDTH)
+                .exact_size(tokens.component.source_list_w)
                 .frame(panel)
                 .show(ui, |ui| self.source_list(ui));
         }

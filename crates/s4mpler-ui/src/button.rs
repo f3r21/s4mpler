@@ -8,7 +8,7 @@ use egui::{
 use crate::active_kit;
 use crate::choice::{ButtonLook, paint_focus};
 use crate::kit::Kit;
-use crate::tokens::{BUTTON_GLYPH, tokens};
+use crate::tokens::tokens;
 use crate::widgets::{KeyCap, corner};
 
 /// A glyph drawn from simple geometry at the left of a button (`design/README.md`,
@@ -169,7 +169,7 @@ impl Widget for Button<'_> {
             .shortcut
             .map(|key| KeyCap::new(key).layout(ui, &kit, tokens));
         let parts = [
-            self.glyph.map(|_| BUTTON_GLYPH),
+            self.glyph.map(|_| tokens.component.button_glyph),
             label.as_ref().map(|galley| galley.size().x),
             cap.as_ref().map(|(_, size)| size.x),
         ];
@@ -194,11 +194,11 @@ impl Widget for Button<'_> {
                     legend
                 };
                 let at = Rect::from_center_size(
-                    pos2(x + BUTTON_GLYPH / 2.0, rect.center().y),
-                    vec2(BUTTON_GLYPH, BUTTON_GLYPH),
+                    pos2(x + tokens.component.button_glyph / 2.0, rect.center().y),
+                    vec2(tokens.component.button_glyph, tokens.component.button_glyph),
                 );
                 paint_glyph(ui, at, glyph, color, tokens.radius.r0);
-                x += BUTTON_GLYPH + gap;
+                x += tokens.component.button_glyph + gap;
             }
             if let Some(galley) = label {
                 let width = galley.size().x;

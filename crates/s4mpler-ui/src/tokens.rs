@@ -1,5 +1,4 @@
-//! Sizes, spacing, radii and type styles from `design/tokens.json`, plus the few
-//! component metrics that only a guideline in `design/components/` states.
+//! Sizes, spacing, radii, component measures and type styles from `design/tokens.json`.
 //!
 //! Colours never come from here: they come from the active Kit (ADR-0013).
 
@@ -20,62 +19,6 @@ pub fn tokens() -> &'static Tokens {
     &TOKENS
 }
 
-/// Height of the bar in the Pad colour on a Pad (`design/components/Pad.md`).
-pub const PAD_BAR_HEIGHT: f32 = 3.0;
-/// Height of the large Pad of the Play View (`design/components/Pad.md`).
-pub const PAD_H_LARGE: f32 = 118.0;
-/// Height of the waveform well on a large Pad (`design/components/Pad.md`).
-pub const PAD_WAVEFORM_HEIGHT: f32 = 40.0;
-/// Dash of a Pad's dashed drop-target border (`design/components/Pad.md`).
-pub const PAD_DROP_DASH: f32 = 4.0;
-/// Gap of a Pad's dashed drop-target border.
-pub const PAD_DROP_GAP: f32 = 3.0;
-/// Width and height of a glyph on a Button (`design/README.md`, Iconography: 10–14 px).
-pub const BUTTON_GLYPH: f32 = 10.0;
-/// Width of a Fader's label column (`design/components/Fader.md`).
-pub const FADER_LABEL_WIDTH: f32 = 72.0;
-/// Height of a Fader's thumb; its width is the `fader-thumb` token
-/// (`design/components/Fader.md`).
-pub const FADER_THUMB_HEIGHT: f32 = 14.0;
-/// Width of the Readout at the end of a Fader (`design/components/Fader.md`).
-pub const FADER_READOUT_WIDTH: f32 = 96.0;
-/// Height of the centre tick of a bipolar Fader: the thumb's.
-pub const FADER_TICK_HEIGHT: f32 = FADER_THUMB_HEIGHT / 2.0;
-/// Width and height of the triangle on a Select field (`design/components/Select.md`).
-pub const SELECT_GLYPH: f32 = 8.0;
-/// Width of the Sources list on the left of the Chop View
-/// (`design/screens/m1/chop-view.png`).
-pub const SOURCE_LIST_WIDTH: f32 = 280.0;
-/// Height of the Overview (`design/screens/m1/chop-view.png`).
-pub const OVERVIEW_HEIGHT: f32 = 60.0;
-/// Height of one Chop marker of the Overview (`design/components/Overview.md`).
-pub const OVERVIEW_MARKER_HEIGHT: f32 = 3.0;
-/// Height of the Zoom's well (`design/screens/m1/chop-view.png`).
-pub const ZOOM_HEIGHT: f32 = 250.0;
-/// The least height of the Zoom's ruler and well together, however little room a view
-/// leaves it: the Zoom is the Chop View's main editing surface.
-pub const ZOOM_MIN_HEIGHT: f32 = 160.0;
-/// Width of a Chop edge's grab tab in the Zoom (`design/components/Zoom.md`).
-pub const ZOOM_TAB_WIDTH: f32 = 14.0;
-/// Height of a Chop edge's grab tab in the Zoom (`design/components/Zoom.md`).
-pub const ZOOM_TAB_HEIGHT: f32 = 18.0;
-/// How strongly the selected Chop's range is tinted with its Pad colour in the Zoom
-/// (`design/components/Zoom.md`).
-pub const ZOOM_TINT: f32 = 0.10;
-/// How strongly a selected range is tinted with `text` in the Overview and the Zoom
-/// (`design/components/Overview.md`, `Zoom.md`).
-pub const SELECTION_TINT: f32 = 0.10;
-/// The least room between two times of the Zoom's ruler.
-pub const ZOOM_RULER_SPACING: f32 = 80.0;
-/// How far either side of the middle of a narrow Zoom frame in the Overview a drag
-/// still takes the frame, so a frame a few points wide can be grabbed.
-pub const ZOOM_FRAME_GRAB: f32 = 4.0;
-/// Height of a Chop Strip entry (`design/components/ChopStrip.md`): short, so the Zoom
-/// keeps [`ZOOM_MIN_HEIGHT`] in the Chop View.
-pub const CHOP_STRIP_HEIGHT: f32 = 56.0;
-/// Widest a Chop Strip entry gets (`design/components/ChopStrip.md`).
-pub const CHOP_STRIP_ENTRY_MAX_WIDTH: f32 = 200.0;
-
 /// Every size, space and type style the widgets read.
 #[derive(Clone, Debug)]
 pub struct Tokens {
@@ -85,6 +28,8 @@ pub struct Tokens {
     pub radius: Radius,
     /// The fixed sizes of the `size` group.
     pub size: Sizes,
+    /// The measures of one component or view, of the `component` group.
+    pub component: ComponentSizes,
     /// The type styles.
     pub text: TypeStyles,
 }
@@ -134,6 +79,66 @@ pub struct Sizes {
     pub stroke: f32,
     /// Chop boundaries in the Zoom, focus ring, selected Pad.
     pub stroke_strong: f32,
+}
+
+/// The measures of one component or view (`design/components/`).
+#[derive(Clone, Copy, Debug)]
+pub struct ComponentSizes {
+    /// Large Pad (Play View).
+    pub pad_h_large: f32,
+    /// Bar in the Pad colour on a Pad.
+    pub pad_bar_h: f32,
+    /// Waveform well on a large Pad.
+    pub pad_waveform_h: f32,
+    /// Dash of a Pad's drop-target border.
+    pub pad_drop_dash: f32,
+    /// Gap of a Pad's drop-target border.
+    pub pad_drop_gap: f32,
+    /// Width and height of a glyph on a Button.
+    pub button_glyph: f32,
+    /// Width and height of the triangle on a Select field.
+    pub select_glyph: f32,
+    /// Label column of a Fader.
+    pub fader_label_w: f32,
+    /// Readout at the end of a Fader.
+    pub fader_readout_w: f32,
+    /// Fader thumb height; its width is [`Sizes::fader_thumb`].
+    pub fader_thumb_h: f32,
+    /// Centre tick of a bipolar Fader: half the thumb's height.
+    pub fader_tick_h: f32,
+    /// Sources list on the left of the Chop View.
+    pub source_list_w: f32,
+    /// Chop Strip entry: short, so the Zoom keeps `zoom_min_h` in the Chop View.
+    pub chop_strip_h: f32,
+    /// Widest a Chop Strip entry gets.
+    pub chop_strip_entry_max_w: f32,
+    /// Overview.
+    pub overview_h: f32,
+    /// One Chop marker of the Overview.
+    pub overview_marker_h: f32,
+    /// The Zoom's well, unless the view gives the Zoom a height.
+    pub zoom_h: f32,
+    /// Least height of the Zoom's ruler and well together, however little room a view
+    /// has left.
+    pub zoom_min_h: f32,
+    /// Width of a Chop edge's grab tab in the Zoom.
+    pub zoom_tab_w: f32,
+    /// Height of a Chop edge's grab tab in the Zoom.
+    pub zoom_tab_h: f32,
+    /// Least room between two times of the Zoom's ruler.
+    pub zoom_ruler_spacing: f32,
+    /// How far either side of the middle of a narrow Zoom frame in the Overview a drag
+    /// still takes the frame, so a frame a few points wide can be grabbed.
+    pub zoom_frame_grab: f32,
+    /// Tint of the selected Chop's range in the Zoom, in its Pad colour, from 0 to 1.
+    pub zoom_tint: f32,
+    /// Tint of a selected range in the Overview and the Zoom, in `text`, from 0 to 1.
+    pub selection_tint: f32,
+    /// Width the main window opens at.
+    pub window_w: f32,
+    /// Height the main window opens at: it fits a 1440 × 900 screen under the menu bar,
+    /// and gives large Pads room for a Chop's length and four modes.
+    pub window_h: f32,
 }
 
 /// The type styles of `design/tokens.json`.
@@ -218,6 +223,7 @@ impl Tokens {
             serde_json::from_str(json).expect("design/tokens.json is valid JSON of its schema");
         let space = |name: &str| file.spacing.px(name);
         let size = |name: &str| file.size.px(name);
+        let component = |name: &str| file.component.px(name);
         let style = |name: &str| file.type_.style(name);
         let label = style("label");
         let value = style("value");
@@ -243,6 +249,34 @@ impl Tokens {
                 fader_thumb: size("fader-thumb"),
                 stroke: size("stroke"),
                 stroke_strong: size("stroke-strong"),
+            },
+            component: ComponentSizes {
+                pad_h_large: component("pad-h-large"),
+                pad_bar_h: component("pad-bar-h"),
+                pad_waveform_h: component("pad-waveform-h"),
+                pad_drop_dash: component("pad-drop-dash"),
+                pad_drop_gap: component("pad-drop-gap"),
+                button_glyph: component("button-glyph"),
+                select_glyph: component("select-glyph"),
+                fader_label_w: component("fader-label-w"),
+                fader_readout_w: component("fader-readout-w"),
+                fader_thumb_h: component("fader-thumb-h"),
+                fader_tick_h: component("fader-tick-h"),
+                source_list_w: component("source-list-w"),
+                chop_strip_h: component("chop-strip-h"),
+                chop_strip_entry_max_w: component("chop-strip-entry-max-w"),
+                overview_h: component("overview-h"),
+                overview_marker_h: component("overview-marker-h"),
+                zoom_h: component("zoom-h"),
+                zoom_min_h: component("zoom-min-h"),
+                zoom_tab_w: component("zoom-tab-w"),
+                zoom_tab_h: component("zoom-tab-h"),
+                zoom_ruler_spacing: component("zoom-ruler-spacing"),
+                zoom_frame_grab: component("zoom-frame-grab"),
+                zoom_tint: file.component.fraction("zoom-tint"),
+                selection_tint: file.component.fraction("selection-tint"),
+                window_w: component("window-w"),
+                window_h: component("window-h"),
             },
             text: TypeStyles {
                 label,
@@ -273,6 +307,7 @@ struct TokenFile {
     spacing: Group,
     radius: Group,
     size: Group,
+    component: Group,
     #[serde(rename = "type")]
     type_: TypeFile,
 }
@@ -289,13 +324,27 @@ struct Token {
 }
 
 impl Group {
-    fn px(&self, name: &str) -> f32 {
+    fn value(&self, name: &str) -> &str {
         let token = self
             .tokens
             .iter()
             .find(|token| token.name == name)
             .unwrap_or_else(|| panic!("design/tokens.json defines `{name}`"));
-        px(&token.value)
+        &token.value
+    }
+
+    fn px(&self, name: &str) -> f32 {
+        px(self.value(name))
+    }
+
+    /// A token in percent, as a fraction of 1.
+    fn fraction(&self, name: &str) -> f32 {
+        let value = self.value(name);
+        let percent: f32 = value
+            .strip_suffix('%')
+            .and_then(|percent| percent.parse().ok())
+            .unwrap_or_else(|| panic!("design token `{value}` is in %"));
+        percent / 100.0
     }
 }
 

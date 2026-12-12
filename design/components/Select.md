@@ -2,7 +2,7 @@
 
 A field that shows one choice out of a list too long or too wordy for a `Segmented`, and opens the list when clicked: the output device in Settings.
 
-**Anatomy.** Closed: a `Button` at rest that fills its column, height `control-h`, the chosen option in `body` (`text`) at the left, and a small filled triangle pointing down (`text-2`) at the right. Open: below the field, `space-1` away and as wide as it, a `panel` list with a 1 px `edge` border and `radius-1`, `space-1` padding, one row per option, `control-h` tall, the option in `body` (`text-2`).
+**Anatomy.** Closed: a `Button` at rest that fills its column, height `control-h`, the chosen option in `body` (`text`) at the left, and a small filled triangle pointing down (`text-2`, 8 px, `select-glyph`) at the right. Open: below the field, `space-1` away and as wide as it, a `panel` list with a 1 px `edge` border and `radius-1`, `space-1` padding, one row per option, `control-h` tall, the option in `body` (`text-2`).
 
 **States.** Field: as `Button` (rest, hover, pressed, disabled, focus); never latched. List rows: rest; hover (fill `raised`); chosen (latched: fill `text`, label `ground`); focused (2 px `focus` ring inside the row, in the label colour `ground` on the chosen one); disabled (label `edge`, for an option that exists but can't be chosen now).
 

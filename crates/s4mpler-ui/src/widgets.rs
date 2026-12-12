@@ -10,9 +10,7 @@ use egui::{
 use crate::active_kit;
 use crate::choice::paint_focus;
 use crate::kit::{Kit, PadPosition, PadTone};
-use crate::tokens::{
-    PAD_BAR_HEIGHT, PAD_DROP_DASH, PAD_DROP_GAP, PAD_H_LARGE, PAD_WAVEFORM_HEIGHT, Tokens, tokens,
-};
+use crate::tokens::{Tokens, tokens};
 
 /// Corner radius `points`, which the tokens keep to small whole numbers.
 #[expect(
@@ -226,7 +224,7 @@ impl<'a> Pad<'a> {
     pub fn height(size: PadSize) -> f32 {
         match size {
             PadSize::Compact => tokens().size.pad_h,
-            PadSize::Large => PAD_H_LARGE,
+            PadSize::Large => tokens().component.pad_h_large,
         }
     }
 
@@ -284,8 +282,8 @@ impl<'a> Pad<'a> {
             painter.extend(Shape::dashed_line(
                 &corners,
                 Stroke::new(size.stroke_strong, colors.text_3),
-                PAD_DROP_DASH,
-                PAD_DROP_GAP,
+                tokens.component.pad_drop_dash,
+                tokens.component.pad_drop_gap,
             ));
         }
 
@@ -329,7 +327,10 @@ impl<'a> Pad<'a> {
         let detail = ui.fonts_mut(|f| f.layout_job(one_line(detail, inner.width())));
         let below_row = row.bottom() + tokens.space.s1;
         let bar_at = |top: f32| {
-            Rect::from_min_size(pos2(inner.left(), top), vec2(inner.width(), PAD_BAR_HEIGHT))
+            Rect::from_min_size(
+                pos2(inner.left(), top),
+                vec2(inner.width(), tokens.component.pad_bar_h),
+            )
         };
 
         match (self.size, filled) {
@@ -348,7 +349,7 @@ impl<'a> Pad<'a> {
             (PadSize::Large, true) => {
                 let well = Rect::from_min_size(
                     pos2(inner.left(), below_row),
-                    vec2(inner.width(), PAD_WAVEFORM_HEIGHT),
+                    vec2(inner.width(), tokens.component.pad_waveform_h),
                 );
                 painter.rect_filled(well, corner(tokens.radius.r0), kit.display.background);
                 paint_waveform(painter, well, &state.waveform, bar_color, size.stroke);
@@ -358,7 +359,7 @@ impl<'a> Pad<'a> {
             // Large and empty: the bar just above the detail at the bottom.
             (PadSize::Large, false) => {
                 let detail_top = inner.bottom() - detail.size().y;
-                let bar = bar_at(detail_top - tokens.space.s1 - PAD_BAR_HEIGHT);
+                let bar = bar_at(detail_top - tokens.space.s1 - tokens.component.pad_bar_h);
                 painter.rect_filled(bar, corner(tokens.radius.r0), bar_color);
                 painter.galley(pos2(inner.left(), detail_top), detail, colors.text);
             }

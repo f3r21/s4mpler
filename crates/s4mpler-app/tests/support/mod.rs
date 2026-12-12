@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 use egui_kittest::{Harness, HarnessBuilder};
-use s4mpler_app::{App, MoveToTrash, ProjectDialogs, SourceAudio, WINDOW_SIZE};
+use s4mpler_app::{App, MoveToTrash, ProjectDialogs, SourceAudio, window_size};
 use s4mpler_engine::test_sound;
 use s4mpler_project::{
     Bank, Channels, Chop, ContentHash, Edit, OpenProject, PadId, Project, Source, SourceFrames,
@@ -293,6 +293,6 @@ fn build_app(
     open: impl FnOnce(&eframe::CreationContext<'_>) -> anyhow::Result<App> + 'static,
 ) -> Harness<'static, App> {
     builder
-        .with_size(WINDOW_SIZE)
+        .with_size(window_size())
         .build_eframe(move |cc| open(cc).expect("the app opens the simulated device"))
 }

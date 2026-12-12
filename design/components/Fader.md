@@ -2,7 +2,7 @@
 
 A horizontal parameter control: label, track with a thumb, and the value in a readout.
 
-**Anatomy.** Capitalised label (72 px column), a 4 px `line` track with a fill in the Pad's colour and a 6 × 14 px `text` thumb, then a `Readout` (96 px). Bipolar parameters (pan, tune, cents) fill from a centre tick in `edge` instead of from the left.
+**Anatomy.** Capitalised label (72 px column, `fader-label-w`), a 4 px (`fader-track`) `line` track with a fill in the Pad's colour and a 6 × 14 px (`fader-thumb` × `fader-thumb-h`) `text` thumb, then a `Readout` (96 px, `fader-readout-w`). Bipolar parameters (pan, tune, cents) fill from a centre tick (7 px tall, `fader-tick-h`) in `edge` instead of from the left.
 
 **States.** Rest; dragging (looks like rest: the thumb and the readout follow the pointer); focused (2 px `focus` ring around the thumb); at default (the readout value in `text-3`).
 

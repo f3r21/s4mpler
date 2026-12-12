@@ -52,9 +52,12 @@ const SOURCES_MEMORY_WARNING: u64 = 2_000_000_000;
 /// The app's name; the main window carries it as its title.
 pub const APP_NAME: &str = "s4mpler";
 
-/// The size the main window opens at: it fits a 1440 × 900 screen under the menu bar,
-/// and gives the Play View's large Pads room for a Chop's length and four modes.
-pub const WINDOW_SIZE: egui::Vec2 = egui::vec2(1440.0, 860.0);
+/// The size the main window opens at.
+#[must_use]
+pub fn window_size() -> egui::Vec2 {
+    let component = &s4mpler_ui::tokens().component;
+    egui::vec2(component.window_w, component.window_h)
+}
 
 /// How often the app writes the recovery copy of an open Project, in seconds (M1-AC-24).
 const RECOVERY_INTERVAL: f64 = 60.0;

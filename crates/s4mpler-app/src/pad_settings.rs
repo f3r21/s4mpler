@@ -8,8 +8,7 @@ use s4mpler_project::{
     Resonance, Semitones, TriggerMode, VoiceMode, Volume,
 };
 use s4mpler_ui::{
-    Choice, FADER_LABEL_WIDTH, Fader, KeyCap, Kit, LedToggle, PadTone, Segmented, Unit, active_kit,
-    tokens,
+    Choice, Fader, KeyCap, Kit, LedToggle, PadTone, Segmented, Unit, active_kit, tokens,
 };
 
 use crate::pad_area::{key_label, pad_name, pad_position};
@@ -287,7 +286,7 @@ fn labelled(ui: &mut egui::Ui, label: &str, kit: &Kit, add: impl FnOnce(&mut egu
     let tokens = tokens();
     ui.horizontal(|ui| {
         let (rect, _) = ui.allocate_exact_size(
-            vec2(FADER_LABEL_WIDTH, tokens.size.control_h),
+            vec2(tokens.component.fader_label_w, tokens.size.control_h),
             Sense::hover(),
         );
         let galley =

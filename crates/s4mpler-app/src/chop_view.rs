@@ -7,8 +7,8 @@ use s4mpler_media::PeakPyramid;
 use s4mpler_project::{Bank, Chop, PadId, Project, Source, SourceFrames};
 use s4mpler_ui::{
     Button, Choice, ChopMark, ChopStrip, ChopStripEntry, EdgeDrag, Glyph, Overview, OverviewState,
-    PadSize, PadTone, Readout, Segmented, WaveFrame, Waveform, ZOOM_MIN_HEIGHT, Zoom, ZoomState,
-    active_kit, tokens, zoomed,
+    PadSize, PadTone, Readout, Segmented, WaveFrame, Waveform, Zoom, ZoomState, active_kit, tokens,
+    zoomed,
 };
 
 use crate::audio::PadCommand;
@@ -306,7 +306,7 @@ pub(crate) fn show(
                 selection: range,
                 playhead: Some(playhead),
             };
-            let height = ui.available_height().max(ZOOM_MIN_HEIGHT);
+            let height = ui.available_height().max(tokens.component.zoom_min_h);
             let response = Zoom::new(&zoom, waveform).height(height).show(ui);
             if let Some(frame) = response.clicked_frame {
                 input.playhead = Some(source_frame(frame));

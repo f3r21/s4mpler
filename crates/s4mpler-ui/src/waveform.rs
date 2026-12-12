@@ -12,11 +12,7 @@ use egui::{
 use crate::active_kit;
 use crate::choice::paint_focus;
 use crate::kit::{Kit, PadPosition, PadTone};
-use crate::tokens::{
-    CHOP_STRIP_ENTRY_MAX_WIDTH, CHOP_STRIP_HEIGHT, OVERVIEW_HEIGHT, OVERVIEW_MARKER_HEIGHT,
-    SELECTION_TINT, Tokens, ZOOM_FRAME_GRAB, ZOOM_HEIGHT, ZOOM_RULER_SPACING, ZOOM_TAB_HEIGHT,
-    ZOOM_TAB_WIDTH, ZOOM_TINT, tokens,
-};
+use crate::tokens::{Tokens, tokens};
 use crate::widgets::corner;
 
 /// A frame of the audio a waveform view shows, from 0; also a length in frames, as the
@@ -228,7 +224,9 @@ fn paint_selection(
     painter.rect_filled(
         Rect::from_x_y_ranges(left..=right, rect.y_range()),
         corner(tokens.radius.r0),
-        kit.colors.text.gamma_multiply(SELECTION_TINT),
+        kit.colors
+            .text
+            .gamma_multiply(tokens.component.selection_tint),
     );
     let stroke = Stroke::new(tokens.size.stroke, kit.colors.text_2);
     for x in [left, right] {
@@ -362,7 +360,7 @@ impl<'a> Overview<'a> {
         let kit = active_kit(ui.ctx());
         let tokens = tokens();
         let state = self.state;
-        let size = vec2(ui.available_width(), OVERVIEW_HEIGHT);
+        let size = vec2(ui.available_width(), tokens.component.overview_h);
         let (rect, response) = ui.allocate_exact_size(size, Sense::click_and_drag());
         note_focus(ui, &response);
         let span = (0.0, state.length.at());
@@ -372,7 +370,8 @@ impl<'a> Overview<'a> {
             let inner = rect.shrink(tokens.space.s1);
             let lanes = marker_lanes(&state.chops);
             let lane_count = lanes.iter().copied().max().map_or(0, |lane| lane + 1);
-            let markers_height = lane_count as f32 * (OVERVIEW_MARKER_HEIGHT + tokens.size.stroke);
+            let markers_height =
+                lane_count as f32 * (tokens.component.overview_marker_h + tokens.size.stroke);
             let wave = Rect::from_min_max(
                 inner.min,
                 pos2(inner.right(), inner.bottom() - markers_height),
@@ -389,12 +388,14 @@ impl<'a> Overview<'a> {
             for index in order {
                 let chop = &state.chops[index];
                 let bottom = inner.bottom()
-                    - lanes[index] as f32 * (OVERVIEW_MARKER_HEIGHT + tokens.size.stroke);
+                    - lanes[index] as f32
+                        * (tokens.component.overview_marker_h + tokens.size.stroke);
                 let left = x_of(chop.start.at(), inner, span.0, span.1);
-                let right = x_of(chop.end.at(), inner, span.0, span.1).max(left + 1.0);
+                let right =
+                    x_of(chop.end.at(), inner, span.0, span.1).max(left + tokens.size.stroke);
                 painter.rect_filled(
                     Rect::from_min_max(
-                        pos2(left, bottom - OVERVIEW_MARKER_HEIGHT),
+                        pos2(left, bottom - tokens.component.overview_marker_h),
                         pos2(right, bottom),
                     ),
                     corner(tokens.radius.r0),
@@ -449,7 +450,8 @@ impl<'a> Overview<'a> {
             // Zoom shows the whole Source, which leaves nothing to move.
             let left = x_of(zoom[0].at(), inner, span.0, span.1);
             let right = x_of(zoom[1].at(), inner, span.0, span.1);
-            let half = ((right - left) / 2.0 - tokens().size.stroke).max(ZOOM_FRAME_GRAB);
+            let half = ((right - left) / 2.0 - tokens().size.stroke)
+                .max(tokens().component.zoom_frame_grab);
             let on_frame = zoom != [WaveFrame(0), state.length]
                 && (origin.x - (left + right) / 2.0).abs() < half;
             ui.data_mut(|data| data.insert_temp(id, on_frame.then_some(zoom[0])));
@@ -522,7 +524,7 @@ pub struct Zoom<'a> {
     state: &'a ZoomState,
     waveform: Option<&'a dyn Waveform>,
     /// The height of the ruler and the well together; `None` gives the well
-    /// [`ZOOM_HEIGHT`].
+    /// [`ComponentSizes::zoom_h`](crate::ComponentSizes::zoom_h).
     height: Option<f32>,
 }
 
@@ -554,7 +556,9 @@ impl<'a> Zoom<'a> {
         let tokens = tokens();
         let state = self.state;
         let ruler_height = tokens.text.value_sm.line_height + tokens.space.s1;
-        let height = self.height.unwrap_or(ruler_height + ZOOM_HEIGHT);
+        let height = self
+            .height
+            .unwrap_or(ruler_height + tokens.component.zoom_h);
         let size = vec2(ui.available_width(), height.max(ruler_height));
         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
         let (ruler, well) = rect.split_top_bottom_at_y(rect.top() + ruler_height);
@@ -594,7 +598,7 @@ impl<'a> Zoom<'a> {
                 let right = x_of(chop.end.at(), well, span.0, span.1);
                 let tint = kit
                     .pad_color(chop.position, PadTone::Bright)
-                    .gamma_multiply(ZOOM_TINT);
+                    .gamma_multiply(tokens.component.zoom_tint);
                 painter.rect_filled(
                     Rect::from_x_y_ranges(left..=right, well.shrink(tokens.size.stroke).y_range()),
                     corner(tokens.radius.r0),
@@ -719,13 +723,13 @@ impl<'a> Zoom<'a> {
     }
 
     /// The times along the top, at the widest round step that leaves
-    /// [`ZOOM_RULER_SPACING`] between them.
+    /// `zoom-ruler-spacing` between them.
     fn paint_ruler(&self, ui: &Ui, ruler: Rect, kit: &Kit, tokens: &Tokens) {
         let state = self.state;
         let rate = f64::from(state.sample_rate.max(1));
         let (start, end) = (state.start.at() / rate, state.end.at() / rate);
         let seconds_per_point = (end - start) / f64::from(ruler.width().max(1.0));
-        let least = seconds_per_point * f64::from(ZOOM_RULER_SPACING);
+        let least = seconds_per_point * f64::from(tokens.component.zoom_ruler_spacing);
         let step = RULER_STEPS
             .iter()
             .copied()
@@ -757,7 +761,7 @@ impl<'a> Zoom<'a> {
 /// The tab of `chop`'s `edge` in `well`, which shows the frames from `span.0` to
 /// `span.1`: hanging from the top at the start, standing on the bottom at the end.
 fn tab_rect(chop: &ChopMark, edge: ChopEdge, well: Rect, span: (f64, f64)) -> Rect {
-    let size = vec2(ZOOM_TAB_WIDTH, ZOOM_TAB_HEIGHT);
+    let size = vec2(tokens().component.zoom_tab_w, tokens().component.zoom_tab_h);
     match edge {
         ChopEdge::Start => {
             let x = x_of(chop.start.at(), well, span.0, span.1);
@@ -837,7 +841,7 @@ impl<'a> ChopStrip<'a> {
         let width = ui.available_width();
         if self.entries.is_empty() {
             let (rect, response) =
-                ui.allocate_exact_size(vec2(width, CHOP_STRIP_HEIGHT), Sense::hover());
+                ui.allocate_exact_size(vec2(width, tokens.component.chop_strip_h), Sense::hover());
             if ui.is_rect_visible(rect) {
                 paint_well(ui.painter(), rect, kit.colors.line, &kit, tokens);
                 let galley = ui.fonts_mut(|fonts| {
@@ -854,14 +858,16 @@ impl<'a> ChopStrip<'a> {
         }
         let gap = tokens.space.s2;
         let count = self.entries.len() as f32;
-        let entry_width = ((width - gap * (count - 1.0)) / count).min(CHOP_STRIP_ENTRY_MAX_WIDTH);
+        let entry_width =
+            ((width - gap * (count - 1.0)) / count).min(tokens.component.chop_strip_entry_max_w);
         let origin = ui.cursor().min;
-        let (_, _) = ui.allocate_exact_size(vec2(width, CHOP_STRIP_HEIGHT), Sense::hover());
+        let (_, _) =
+            ui.allocate_exact_size(vec2(width, tokens.component.chop_strip_h), Sense::hover());
         let mut clicked = None;
         for (index, entry) in self.entries.iter().enumerate() {
             let rect = Rect::from_min_size(
                 origin + vec2(index as f32 * (entry_width + gap), 0.0),
-                vec2(entry_width, CHOP_STRIP_HEIGHT),
+                vec2(entry_width, tokens.component.chop_strip_h),
             );
             let response = ui.interact(
                 rect,
