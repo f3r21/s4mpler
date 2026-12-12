@@ -63,6 +63,7 @@ impl eframe::App for App {
                 MenuCommand::Quit => self.quit(&ctx),
                 MenuCommand::Undo => self.undo_or_redo(false),
                 MenuCommand::Redo => self.undo_or_redo(true),
+                MenuCommand::ShowLog => self.show_log(),
                 MenuCommand::Show(view) => {
                     if self.view != view {
                         // The focused control may go with the old view.

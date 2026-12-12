@@ -27,6 +27,8 @@ const REDO: &str = "redo";
 /// The ids of View > Play View and Chop View.
 const PLAY_VIEW: &str = "play-view";
 const CHOP_VIEW: &str = "chop-view";
+/// The id of Help > Show Log in Finder.
+const SHOW_LOG: &str = "show-log";
 
 /// What a menu item asks of the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,6 +53,8 @@ pub enum MenuCommand {
     Redo,
     /// Show this view (⌘1 the Play View, ⌘2 the Chop View).
     Show(View),
+    /// Show the log file selected in Finder.
+    ShowLog,
 }
 
 impl MenuCommand {
@@ -68,6 +72,7 @@ impl MenuCommand {
             REDO => Some(Self::Redo),
             PLAY_VIEW => Some(Self::Show(View::Play)),
             CHOP_VIEW => Some(Self::Show(View::Chop)),
+            SHOW_LOG => Some(Self::ShowLog),
             _ => None,
         }
     }
@@ -145,7 +150,17 @@ pub fn install_menu_bar() -> anyhow::Result<Menu> {
             &item(CHOP_VIEW, "Chop View", Modifiers::META, Code::Digit2),
         ],
     )?;
-    let menu = Menu::with_items(&[&app, &file, &edit, &view])?;
+    let help = Submenu::with_items(
+        "Help",
+        true,
+        &[&MenuItem::with_id(
+            SHOW_LOG,
+            "Show Log in Finder",
+            true,
+            None,
+        )],
+    )?;
+    let menu = Menu::with_items(&[&app, &file, &edit, &view, &help])?;
     menu.init_for_nsapp();
     Ok(menu)
 }

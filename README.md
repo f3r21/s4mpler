@@ -14,6 +14,12 @@ s4mpler needs an Apple Silicon Mac with macOS 14.6 or later.
 
 macOS remembers this choice; you only do it once per downloaded version.
 
+## Log file
+
+s4mpler writes what goes wrong, and which audio device it opens, to `~/Library/Logs/s4mpler/s4mpler.log`. **Help > Show Log in Finder** selects the file, so you can attach it to a bug report. When it reaches 1 MB a new one starts; the 3 newest old ones stay beside it as `s4mpler.1.log` to `s4mpler.3.log`.
+
+The log stays on your Mac until you share it. It can contain the names of your files and folders, including your account name, so read it before you attach it.
+
 ## Build from source
 
 A build from source is never quarantined, so macOS opens it without the steps above. Install Rust with [rustup](https://rustup.rs) and the Xcode Command Line Tools (`xcode-select --install`), then:

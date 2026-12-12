@@ -7,6 +7,7 @@ mod chop_view;
 mod editing;
 mod engine_mapping;
 mod import;
+mod log_file;
 mod menu;
 mod output_settings;
 mod pad_area;
@@ -36,6 +37,9 @@ use s4mpler_project::{
 use audio::{AudioOutput, OutputChoices};
 use engine_mapping::{chops_of, engine_pads_at, settings_of};
 pub use import::IMPORT_EXTENSIONS;
+pub use log_file::{
+    ShowInFinder, default_path as default_log_path, show_in_finder, subscriber as log_subscriber,
+};
 use menu::MenuCommands;
 pub use menu::install_menu_bar;
 use pad_area::PadArea;
@@ -221,6 +225,8 @@ pub struct App {
     memory_warned: bool,
     pick_sources: PickSources,
     dialogs: ProjectDialogs,
+    /// The log file and what shows it in Finder; `None` when the app has none.
+    log_file: Option<(PathBuf, ShowInFinder)>,
     menu_commands: MenuCommands,
     /// The user quit or closed the window, and agreed to discard unsaved changes.
     quitting: bool,
@@ -344,6 +350,7 @@ impl App {
             memory_warned: false,
             pick_sources,
             dialogs: ProjectDialogs::default(),
+            log_file: None,
             menu_commands: MenuCommands::new(&cc.egui_ctx),
             quitting: false,
         };
@@ -357,6 +364,28 @@ impl App {
     pub fn with_project_dialogs(mut self, dialogs: ProjectDialogs) -> Self {
         self.dialogs = dialogs;
         self
+    }
+
+    /// Answers Help > Show Log in Finder by showing the log file at `path` with
+    /// `show_in_finder`; without it, the app says that there is no log file.
+    #[must_use]
+    pub fn with_log_file(mut self, path: PathBuf, show_in_finder: ShowInFinder) -> Self {
+        self.log_file = Some((path, show_in_finder));
+        self
+    }
+
+    /// Help > Show Log in Finder: shows the log file selected in Finder, or says in a
+    /// message that there is none.
+    fn show_log(&mut self) {
+        match &mut self.log_file {
+            Some((path, show_in_finder)) if path.is_file() => show_in_finder(path),
+            _ => {
+                // The Chop View shows the message. It is not logged: that could create the file.
+                self.view = View::Chop;
+                self.project_messages
+                    .push("The log can't be shown: there is no log file.".to_owned());
+            }
+        }
     }
 
     /// The open Project.

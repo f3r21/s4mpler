@@ -12,7 +12,8 @@ anyhow = "1.0.105"
 cpal = "0.18.2"
 eframe = { version = "0.38.0", default-features = false, features = ["wgpu", "accesskit"] }
 muda = { version = "0.22.2", default-features = false }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSCalendar", "NSDate", "NSDateFormatter", "NSError", "NSFileManager", "NSFormatter", "NSLocale", "NSString", "NSURL"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWorkspace"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSCalendar", "NSDate", "NSDateFormatter", "NSError", "NSFileManager", "NSFormatter", "NSLocale", "NSString", "NSURL"] }
 rfd = { version = "0.18.0", default-features = false }
 rtrb = "0.4.1"
 s4mpler-engine.workspace = true
@@ -22,6 +23,7 @@ s4mpler-ui.workspace = true
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.157"
 tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.22", default-features = false, features = ["fmt", "tracing-log"] }
 
 [dev-dependencies]
 assert_no_alloc.workspace = true
@@ -30,6 +32,8 @@ cpal = { version = "0.18.2", features = ["custom"] }
 egui_kittest = { version = "0.38.0", features = ["wgpu", "snapshot", "eframe"] }
 # Reads the golden WAV of the offline render seam.
 hound.workspace = true
+# Tests log as the dependencies that use it do.
+log = "0.4.35"
 # Tests run engine processing under the allocation guard (ADR-0005).
 s4mpler-engine = { workspace = true, features = ["alloc-guard"] }
 tempfile = "3.27.0"
