@@ -27,7 +27,7 @@ impl App {
     pub(crate) fn replace_project(&mut self, project: Project, folder: PathBuf, located: bool) {
         // Opening the folder of the untitled Project itself must not delete it.
         if self.project_located || !project_files::is_same_folder(&folder, &self.project_folder) {
-            self.leave_project_folder();
+            Self::leave_project_folder(&self.project_folder, self.project_located);
         }
         self.loaded.clear();
         self.missing.clear();
@@ -107,17 +107,17 @@ impl App {
     /// The user agreed to quit: the app closes, its Project's changes saved or discarded.
     pub(crate) fn start_quitting(&mut self) {
         self.quitting = true;
-        self.leave_project_folder();
+        Self::leave_project_folder(&self.project_folder, self.project_located);
     }
 
-    /// Cleans up the Project's folder as the app leaves it: its changes were saved,
+    /// Cleans up the Project's `folder` as the app leaves it: its changes were saved,
     /// discarded or undone, so it holds nothing to restore. Removes the recovery copy of
-    /// a Project the user saved or opened, and the whole folder of an untitled one, whose
-    /// imported Sources are large.
-    fn leave_project_folder(&self) {
-        if !self.project_located {
-            Self::delete_untitled(&self.project_folder);
-        } else if let Err(err) = Project::discard_recovery(&self.project_folder) {
+    /// a Project the user saved or opened (`located`), and the whole folder of an untitled
+    /// one, whose imported Sources are large.
+    fn leave_project_folder(folder: &Path, located: bool) {
+        if !located {
+            Self::delete_untitled(folder);
+        } else if let Err(err) = Project::discard_recovery(folder) {
             tracing::warn!("the recovery copy can't be removed: {err}");
         }
     }
@@ -295,8 +295,9 @@ impl App {
     /// File > Save As…: saves the Project, with copies of its Sources and of those a redo
     /// can bring back, into a folder the user picks, and keeps working there. Picking the
     /// Project's own folder saves in place; another untitled Project's folder, or one
-    /// inside any, is refused. Returns whether it saved. Saving an untitled Project
-    /// elsewhere deletes the untitled folder it was kept in.
+    /// inside any, is refused. Returns whether it saved. Saving elsewhere removes the
+    /// recovery copy from the old folder, or deletes that folder if it was an untitled
+    /// Project's.
     pub(crate) fn save_project_as(&mut self) -> bool {
         let Some(folder) = (self.dialogs.pick_save_location)() else {
             return false;
@@ -330,10 +331,10 @@ impl App {
             self.save_failed(&folder, &err);
             return false;
         }
-        let untitled = (!self.project_located).then(|| self.project_folder.clone());
+        let (old_folder, old_located) = (self.project_folder.clone(), self.project_located);
         let saved = self.save_into(folder);
-        if saved && let Some(untitled) = untitled {
-            Self::delete_untitled(&untitled);
+        if saved {
+            Self::leave_project_folder(&old_folder, old_located);
         }
         saved
     }
