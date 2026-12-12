@@ -11,6 +11,7 @@ pub mod simulated_device;
 pub mod wav;
 
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use egui_kittest::{Harness, HarnessBuilder};
 use s4mpler_app::{App, ProjectDialogs, SourceAudio, WINDOW_SIZE};
@@ -217,6 +218,19 @@ pub fn start_app_with_project_rendered(
             )
         },
     )
+}
+
+/// Steps the app until it has built the peaks of every Source. Call it before the first
+/// key press: each peak thread asks for a repaint when it finishes, and one that does so
+/// while `Harness::run` handles a key can take it past its step limit (#60).
+pub fn wait_for_waveforms(harness: &mut Harness<'static, App>) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !harness.state().waveforms_ready() {
+        assert!(Instant::now() < deadline, "the peaks are built within 30 s");
+        std::thread::sleep(Duration::from_millis(5));
+        harness.step();
+    }
+    harness.run();
 }
 
 /// A Project folder for tests that import nothing: the app writes into its Project
