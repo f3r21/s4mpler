@@ -5,8 +5,8 @@ use std::ops::RangeInclusive;
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{
-    Align2, Color32, Id, Key, Rect, Response, Role, Sense, Stroke, StrokeKind, TextEdit, Ui,
-    Widget, WidgetInfo, accesskit, vec2,
+    Align2, Color32, FocusDirection, Id, Key, Rect, Response, Role, Sense, Stroke, StrokeKind,
+    TextEdit, Ui, Widget, WidgetInfo, accesskit, vec2,
 };
 
 use crate::active_kit;
@@ -75,7 +75,8 @@ impl<'a> Readout<'a> {
     }
 
     /// A Readout named `name` showing `value` in `unit`. Double-click it, or press Space or
-    /// Return while it has focus, to type a value: Return confirms, clamped to `range`; Esc cancels.
+    /// Return while it has focus, to type a value: Return or Tab
+    /// confirms, clamped to `range`; Esc cancels.
     #[must_use]
     pub fn editable(
         name: &'a str,
@@ -174,8 +175,14 @@ impl Widget for Readout<'_> {
         } else {
             Sense::hover()
         };
-        let (rect, mut response) = ui.allocate_exact_size(size, sense);
-        let id = response.id;
+        let (id, rect) = ui.allocate_space(size);
+        let sense = if ui.data(|data| data.get_temp::<Typing>(id)).is_some() {
+            // The text field stands in for it, so ⇧Tab goes to the control before both.
+            Sense::CLICK
+        } else {
+            sense
+        };
+        let mut response = ui.interact(rect, id, sense);
         let Self {
             name,
             text,
@@ -242,6 +249,23 @@ impl Widget for Readout<'_> {
         }
 
         if let Some(mut state) = typing {
+            let mut done = false;
+            // Tab confirms as Return does, then moves the focus. Before the text field is
+            // drawn, which is when egui moves the focus on from it.
+            let tabbed = ui.memory(|memory| memory.has_focus(field))
+                && ui.input(|input| input.key_pressed(Key::Tab));
+            if tabbed {
+                match unit.parse(&state.text) {
+                    Some(typed) => {
+                        changed |= set(value, typed);
+                        done = true;
+                    }
+                    None => {
+                        state.invalid = true;
+                        ui.memory_mut(|memory| memory.move_focus(FocusDirection::None));
+                    }
+                }
+            }
             let border = if state.invalid {
                 kit.colors.danger
             } else {
@@ -266,8 +290,9 @@ impl Widget for Readout<'_> {
             if edited.changed() {
                 state.invalid = false;
             }
-            let mut done = false;
-            if edited.has_focus() {
+            if done {
+                // Confirmed by Tab.
+            } else if edited.has_focus() {
                 state.focused = true;
             } else if state.focused {
                 if ui.input(|input| input.key_pressed(Key::Enter)) {

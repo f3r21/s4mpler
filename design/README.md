@@ -86,8 +86,8 @@ These follow what producers already know from other audio software:
 | ⇧-drag | Fine adjustment, one tenth of the speed |
 | Scroll over a control | Step the value |
 | Double-click or ⌥-click a control | Reset to its default |
-| Double-click a readout | Type a value; Return confirms, Esc cancels |
-| Tab, ⇧Tab | Move keyboard focus to the next or previous control; Esc takes it away |
+| Double-click a readout | Type a value; Return confirms, Tab confirms and moves on, Esc cancels |
+| Tab, ⇧Tab | Move keyboard focus to the next or previous control, left to right in a row; Esc takes it away |
 | Space or Return on a focused control | Press it; on a readout, type a value |
 | Arrow keys on a focused control | Step; ⇧ for fine |
 | Drag a Pad onto another Pad | Move the Chop, or swap the two Pads |

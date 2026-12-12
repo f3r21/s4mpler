@@ -4,7 +4,7 @@
 mod support;
 
 use eframe::egui::accesskit::{Role, Toggled};
-use eframe::egui::{Event, Key, Modifiers, vec2};
+use eframe::egui::{Event, Key, Modifiers, Rect, vec2};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use s4mpler_app::App;
@@ -589,5 +589,114 @@ fn space_and_return_keep_their_actions_on_the_waveform_views() {
         harness.step();
         harness.step();
         assert!(sounds(&device), "Space plays the Source on {name}");
+    }
+}
+
+/// Fails unless each stop of Tab that shares a row with the one before it is to its right.
+fn assert_rows_run_left_to_right(harness: &mut Harness<'static, App>) {
+    press(harness, Key::Escape);
+    let mut before: Option<(String, Rect)> = None;
+    let count = stops(harness, Modifiers::NONE).len();
+    press(harness, Key::Escape);
+    for _ in 0..count {
+        press(harness, Key::Tab);
+        let (_, name) = focused(harness).expect("a control has focus");
+        let rect = harness
+            .query_all_by(|node| node.is_focused())
+            .last()
+            .expect("the focused control is in the accessibility tree")
+            .rect();
+        if let Some((last, at)) = &before
+            && at.y_range().contains(rect.center().y)
+            && rect.y_range().contains(at.center().y)
+        {
+            assert!(
+                rect.left() > at.left(),
+                "{name} at {rect:?} follows {last} at {at:?}"
+            );
+        }
+        before = Some((name, rect));
+    }
+}
+
+#[test]
+fn tab_runs_left_to_right_in_every_row() {
+    let device = SimulatedDevice::new();
+    let mut harness = start_app_with_test_sound(&device);
+    assert_rows_run_left_to_right(&mut harness);
+
+    show_chop_view(&mut harness);
+    // A selected range enables Make Chop.
+    let zoom = harness.get_by_label("Zoom").rect();
+    harness.drag_at(zoom.center());
+    harness.step();
+    harness.hover_at(zoom.center() + vec2(100.0, 0.0));
+    harness.step();
+    harness.drop_at(zoom.center() + vec2(100.0, 0.0));
+    harness.run();
+    assert_rows_run_left_to_right(&mut harness);
+    let names: Vec<String> = stops(&mut harness, Modifiers::NONE)
+        .into_iter()
+        .map(|(_, name)| name)
+        .collect();
+    for row in [
+        ["CHOP", "Play, Space", "SNAP"],
+        ["MAKE CHOP, Return", "Zoom out", "Zoom in"],
+    ] {
+        assert!(
+            names.windows(3).any(|names| names == row),
+            "{row:?} in {names:?}"
+        );
+    }
+
+    press_command(&mut harness, Key::Comma);
+    assert_rows_run_left_to_right(&mut harness);
+}
+
+/// Types `text` into the Readout named `name` over its value, without confirming it.
+fn type_over(harness: &mut Harness<'static, App>, name: &str, text: &str) {
+    tab_to(harness, Role::TextInput, name);
+    press(harness, Key::Enter);
+    type_text(harness, text);
+}
+
+#[test]
+fn tab_in_a_readout_confirms_the_value_and_moves_focus() {
+    let device = SimulatedDevice::new();
+    let mut harness = start_app_with_test_sound(&device);
+
+    type_over(&mut harness, "VOLUME", "-6");
+    press(&mut harness, Key::Tab);
+    assert_eq!(a1_settings(&harness).volume.decibels(), -6.0);
+    assert_eq!(focused(&harness), control(Role::Slider, "PAN"));
+
+    type_over(&mut harness, "PAN", "L40");
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::Tab);
+    harness.run();
+    assert_eq!(a1_settings(&harness).pan.get(), -40);
+    assert_eq!(
+        focused(&harness),
+        control(Role::Slider, "PAN"),
+        "⇧Tab moves to the control before the Readout"
+    );
+    assert!(!harness.ctx.text_edit_focused());
+
+    press_command(&mut harness, Key::Z);
+    assert_eq!(a1_settings(&harness).pan.get(), 0, "one undoable edit");
+    assert_eq!(a1_settings(&harness).volume.decibels(), -6.0);
+}
+
+#[test]
+fn tab_in_a_readout_keeps_text_that_is_no_value_as_return_does() {
+    let device = SimulatedDevice::new();
+    let mut harness = start_app_with_test_sound(&device);
+    for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
+        type_over(&mut harness, "CUTOFF", "3.5q");
+        harness.key_press_modifiers(modifiers, Key::Tab);
+        harness.run();
+        assert!(harness.ctx.text_edit_focused(), "still typing");
+        assert_eq!(a1_settings(&harness), PadSettings::default());
+        press(&mut harness, Key::Escape);
+        assert_eq!(a1_settings(&harness), PadSettings::default());
     }
 }
