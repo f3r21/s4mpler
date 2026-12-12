@@ -1493,6 +1493,64 @@ fn save_as_onto_another_untitled_projects_folder_is_refused() {
 }
 
 #[test]
+fn save_as_into_the_old_projects_recovery_folder_is_refused() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let old = temp.path().join("Beat.s4mpler");
+    write_project(&old, &[("break.wav", 4_410)]);
+    let script = Rc::new(RefCell::new(Script::default()));
+    let untitled = temp.path().join("Untitled");
+    let mut harness = start_with_recovery_copy(&old, temp.path(), &untitled, &script);
+    let edited = harness.state().project().clone();
+    let recovery = old.join(".recovery");
+    let link = temp.path().join("Link.s4mpler");
+    std::os::unix::fs::symlink(&recovery, &link).expect("the symlink is made");
+    let before = contents(&old);
+
+    for target in [
+        recovery.join("Beat 2.s4mpler"),
+        recovery.join("Takes/Beat 3.s4mpler"),
+        link.join("Beat 4.s4mpler"),
+        link,
+    ] {
+        support::show_play_view(&mut harness);
+
+        save_as(&mut harness, &script, &target);
+
+        let name = target.file_name().expect("a name").to_string_lossy();
+        let message = format!(
+            "{name} can't be saved: it would be inside .recovery, \
+             the folder of Beat.s4mpler's recovery copy."
+        );
+        assert!(label_exists(&harness, &message), "{message}");
+        assert!(contents(&old) == before, "nothing written or deleted");
+        assert_eq!(harness.state().project(), &edited, "still open");
+    }
+}
+
+#[test]
+fn save_as_into_a_recovery_folder_not_made_yet_is_refused() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let old = temp.path().join("Beat.s4mpler");
+    write_project(&old, &[("break.wav", 4_410)]);
+    let script = Rc::new(RefCell::new(Script::default()));
+    let untitled = temp.path().join("Untitled");
+    let mut harness = start(&SimulatedDevice::new(), &untitled, Vec::new(), &script);
+    open(&mut harness, &script, &old);
+    let before = contents(&old);
+
+    // The Mac's disk ignores case: this is the same folder.
+    for folder in [".recovery", ".Recovery"] {
+        save_as(
+            &mut harness,
+            &script,
+            &old.join(folder).join("Beat 2.s4mpler"),
+        );
+
+        assert!(contents(&old) == before, "{folder}: nothing written");
+    }
+}
+
+#[test]
 fn save_as_beside_the_untitled_projects_is_allowed() {
     let temp = tempfile::tempdir().expect("a temporary folder");
     let untitled = temp.path().join("Untitled");

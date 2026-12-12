@@ -294,10 +294,10 @@ impl App {
 
     /// File > Save As…: saves the Project, with copies of its Sources and of those a redo
     /// can bring back, into a folder the user picks, and keeps working there. Picking the
-    /// Project's own folder saves in place; another untitled Project's folder, or one
-    /// inside any, is refused. Returns whether it saved. Saving elsewhere removes the
-    /// recovery copy from the old folder, or deletes that folder if it was an untitled
-    /// Project's.
+    /// Project's own folder saves in place; another untitled Project's folder, one inside
+    /// any, or one in the Project's recovery folder is refused. Returns whether it saved.
+    /// Saving elsewhere removes the recovery copy from the old folder, or deletes that
+    /// folder if it was an untitled Project's.
     pub(crate) fn save_project_as(&mut self) -> bool {
         let Some(folder) = (self.dialogs.pick_save_location)() else {
             return false;
@@ -316,6 +316,15 @@ impl App {
             } else {
                 format!("it would be inside {name}, the folder of an untitled Project")
             };
+            self.save_failed(&folder, &reason);
+            return false;
+        }
+        if Project::is_in_recovery_folder(&self.project_folder, &folder) {
+            // The clean-up of the old folder would delete the Project just saved.
+            self.view = View::Chop;
+            let name = project_files::display_name(&self.project_folder);
+            let reason =
+                format!("it would be inside .recovery, the folder of {name}'s recovery copy");
             self.save_failed(&folder, &reason);
             return false;
         }

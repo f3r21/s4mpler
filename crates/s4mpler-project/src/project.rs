@@ -257,6 +257,20 @@ impl Project {
         }
     }
 
+    /// Whether `path` is the folder of the recovery copy of the Project in `folder`, or is
+    /// inside it, symlinks resolved. Neither `path` nor the recovery copy need exist.
+    #[must_use]
+    pub fn is_in_recovery_folder(folder: &Path, path: &Path) -> bool {
+        let (Ok(folder), Some(path)) = (folder.canonicalize(), resolve(path)) else {
+            return false;
+        };
+        // A Mac's disk ignores case unless it was formatted not to.
+        path.strip_prefix(folder)
+            .ok()
+            .and_then(|inside| inside.components().next())
+            .is_some_and(|first| first.as_os_str().eq_ignore_ascii_case(RECOVERY_FOLDER))
+    }
+
     /// Writes this Project as the recovery copy of the Project in `folder`:
     /// `.recovery/project.json`. The saved `project.json` stays as it is.
     pub fn save_recovery(&self, folder: &Path) -> Result<(), ProjectFileError> {
@@ -354,6 +368,14 @@ impl Project {
             },
         }
     }
+}
+
+/// `path` with the symlinks of the part of it that exists resolved.
+pub(crate) fn resolve(path: &Path) -> Option<PathBuf> {
+    let (existing, resolved) = path
+        .ancestors()
+        .find_map(|ancestor| Some((ancestor, ancestor.canonicalize().ok()?)))?;
+    Some(resolved.join(path.strip_prefix(existing).ok()?))
 }
 
 /// Why a Project could not be saved or loaded.

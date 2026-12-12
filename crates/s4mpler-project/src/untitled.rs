@@ -6,7 +6,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::project::{PROJECT_FILE, RECORDINGS_FOLDER, RECOVERY_FOLDER, SOURCES_FOLDER};
+use crate::project::{PROJECT_FILE, RECORDINGS_FOLDER, RECOVERY_FOLDER, SOURCES_FOLDER, resolve};
 use crate::{Project, ProjectFileError};
 
 /// The name of a Project that was never saved.
@@ -59,10 +59,7 @@ impl UntitledProjects {
     #[must_use]
     pub fn project_at(&self, path: &Path) -> Option<PathBuf> {
         let directory = self.directory.canonicalize().ok()?;
-        let (existing, resolved) = path
-            .ancestors()
-            .find_map(|ancestor| Some((ancestor, ancestor.canonicalize().ok()?)))?;
-        let resolved = resolved.join(path.strip_prefix(existing).ok()?);
+        let resolved = resolve(path)?;
         let mut inside = resolved.strip_prefix(&directory).ok()?.components();
         let folder = directory.join(inside.next()?);
         let is_project = folder
