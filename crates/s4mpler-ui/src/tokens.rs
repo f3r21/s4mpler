@@ -104,7 +104,7 @@ pub struct ComponentSizes {
     pub fader_readout_w: f32,
     /// Fader thumb height; its width is [`Sizes::fader_thumb`].
     pub fader_thumb_h: f32,
-    /// Centre tick of a bipolar Fader: half the thumb's height.
+    /// Height of the centre tick of a bipolar Fader.
     pub fader_tick_h: f32,
     /// Sources list on the left of the Chop View.
     pub source_list_w: f32,

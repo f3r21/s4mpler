@@ -1,8 +1,8 @@
 //! A command button that may latch (`design/components/Button.md`).
 
 use egui::{
-    Align2, Color32, Pos2, Rect, Response, Role, Sense, Shape, Stroke, Ui, Widget, WidgetInfo,
-    pos2, vec2,
+    Align2, Color32, Pos2, Rect, Response, Role, Sense, Shape, Stroke, Ui, Vec2, Widget,
+    WidgetInfo, pos2, vec2,
 };
 
 use crate::active_kit;
@@ -160,6 +160,7 @@ impl Widget for Button<'_> {
         let kit = active_kit(ui.ctx());
         let tokens = tokens();
         let gap = tokens.space.s2;
+        let glyph_size = tokens.component.button_glyph;
         let label = self.show_label.then(|| {
             ui.fonts_mut(|fonts| {
                 fonts.layout_job(tokens.text.label.job(self.label, Color32::PLACEHOLDER))
@@ -169,7 +170,7 @@ impl Widget for Button<'_> {
             .shortcut
             .map(|key| KeyCap::new(key).layout(ui, &kit, tokens));
         let parts = [
-            self.glyph.map(|_| tokens.component.button_glyph),
+            self.glyph.map(|_| glyph_size),
             label.as_ref().map(|galley| galley.size().x),
             cap.as_ref().map(|(_, size)| size.x),
         ];
@@ -194,11 +195,11 @@ impl Widget for Button<'_> {
                     legend
                 };
                 let at = Rect::from_center_size(
-                    pos2(x + tokens.component.button_glyph / 2.0, rect.center().y),
-                    vec2(tokens.component.button_glyph, tokens.component.button_glyph),
+                    pos2(x + glyph_size / 2.0, rect.center().y),
+                    Vec2::splat(glyph_size),
                 );
                 paint_glyph(ui, at, glyph, color, tokens.radius.r0);
-                x += tokens.component.button_glyph + gap;
+                x += glyph_size + gap;
             }
             if let Some(galley) = label {
                 let width = galley.size().x;

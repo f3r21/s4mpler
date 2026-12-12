@@ -4,7 +4,7 @@
 
 use egui::{
     Align2, Color32, EventFilter, Frame, Key, Popup, Pos2, Rect, Response, Role, Sense, Shape,
-    Stroke, StrokeKind, Ui, Widget, WidgetInfo, accesskit, pos2, vec2,
+    Stroke, StrokeKind, Ui, Vec2, Widget, WidgetInfo, accesskit, pos2, vec2,
 };
 
 use crate::active_kit;
@@ -342,10 +342,8 @@ impl<T: Clone + PartialEq> Widget for Select<'_, T> {
             let look = ButtonLook::of(&kit, &response, ui.is_enabled(), false);
             look.paint(ui, rect, tokens);
             let inner = rect.shrink2(vec2(tokens.space.s2, 0.0));
-            let glyph = Align2::RIGHT_CENTER.align_size_within_rect(
-                vec2(tokens.component.select_glyph, tokens.component.select_glyph),
-                inner,
-            );
+            let glyph = Align2::RIGHT_CENTER
+                .align_size_within_rect(Vec2::splat(tokens.component.select_glyph), inner);
             Self::paint_glyph(ui, glyph, colors.text_2);
             let galley = ui.fonts_mut(|fonts| {
                 let mut job = tokens.text.body.job(label, colors.text);

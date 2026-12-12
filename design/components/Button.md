@@ -2,7 +2,7 @@
 
 A rectangular, capitalised command button; it latches when it stands for a state that is on.
 
-**Anatomy.** `raised` fill, 1 px `edge` border, `radius-1`, height `control-h`, label in `label` style (`text-2`), optional key cap at the right, optional 10 px glyph (`button-glyph`) at the left.
+**Anatomy.** `raised` fill, 1 px `edge` border, `radius-1`, height `control-h`, label in `label` style (`text-2`), optional key cap at the right, optional 10–14 px glyph (`button-glyph`, 10 px) at the left.
 
 **States.** Rest; hover (border `text-3`); pressed (fill `line`); latched (fill `text`, label `ground`, `aria-pressed`); danger (label `danger`, for Delete Chop and other destructive commands); disabled (label `edge`, no hover); focus (2 px `focus` ring, 2 px offset).
 

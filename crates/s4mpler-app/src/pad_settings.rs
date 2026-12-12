@@ -278,7 +278,8 @@ fn divider(ui: &mut egui::Ui, kit: &Kit) {
         vec2(ui.available_width(), tokens.size.stroke),
         Sense::hover(),
     );
-    ui.painter().rect_filled(rect, 0.0, kit.colors.line);
+    ui.painter()
+        .rect_filled(rect, tokens.radius.r0, kit.colors.line);
 }
 
 /// A row with `label` in the Fader's label column, then what `add` draws.
