@@ -1376,6 +1376,55 @@ fn save_as_inside_another_untitled_projects_folder_is_refused() {
 }
 
 #[test]
+fn save_as_onto_another_untitled_projects_folder_is_refused() {
+    for through_symlink in [false, true] {
+        let temp = tempfile::tempdir().expect("a temporary folder");
+        let untitled = temp.path().join("Untitled");
+        let script = Rc::new(RefCell::new(Script::default()));
+        let (mut harness, edited) =
+            start_with_unsaved_import(&SimulatedDevice::new(), &untitled, temp.path(), &script);
+        // Another running app's, made after this one started.
+        let folder = untitled.join("Untitled 1.s4mpler");
+        write_crashed_project(&folder, "kick.wav", Duration::ZERO);
+        let mut target = folder;
+        if through_symlink {
+            let link = temp.path().join("Link.s4mpler");
+            std::os::unix::fs::symlink(&target, &link).expect("the symlink is made");
+            target = link;
+        }
+        let before = contents(&untitled);
+
+        save_as(&mut harness, &script, &target);
+
+        let name = target.file_name().expect("a name").to_string_lossy();
+        let message = format!(
+            "{name} can't be saved: Untitled 1.s4mpler is the folder of another untitled Project."
+        );
+        assert!(label_exists(&harness, &message), "{message}");
+        assert!(contents(&untitled) == before, "nothing written or deleted");
+        assert_eq!(harness.state().project(), &edited, "still open");
+    }
+}
+
+#[test]
+fn save_as_beside_the_untitled_projects_is_allowed() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, edited) =
+        start_with_unsaved_import(&SimulatedDevice::new(), &untitled, temp.path(), &script);
+    let target = untitled.join("Kicks.s4mpler");
+
+    save_as(&mut harness, &script, &target);
+    // Onto the saved Project, from another one.
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::N);
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
+    save_as(&mut harness, &script, &target);
+
+    assert_opens_whole(&target, &edited);
+}
+
+#[test]
 fn untitled_folder_opened_through_a_symlink_is_kept() {
     let temp = tempfile::tempdir().expect("a temporary folder");
     let untitled = temp.path().join("Untitled");

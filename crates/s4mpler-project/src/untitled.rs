@@ -45,10 +45,11 @@ impl UntitledProjects {
             .join(format!("{UNTITLED} {now}.{PROJECT_EXTENSION}"))
     }
 
-    /// The folder of the untitled Project that `path` is inside of, symlinks resolved;
-    /// `None` when it is in none, or is such a folder itself. `path` need not exist.
+    /// The folder of the untitled Project that `path` is, or is inside of, symlinks
+    /// resolved; `None` when there is none. `path` need not exist. A folder that holds a
+    /// `project.json` is a saved Project's.
     #[must_use]
-    pub fn project_around(&self, path: &Path) -> Option<PathBuf> {
+    pub fn project_at(&self, path: &Path) -> Option<PathBuf> {
         let directory = self.directory.canonicalize().ok()?;
         let (existing, resolved) = path
             .ancestors()
@@ -59,7 +60,9 @@ impl UntitledProjects {
         let is_project = folder
             .extension()
             .is_some_and(|extension| extension == PROJECT_EXTENSION);
-        (is_project && inside.next().is_some()).then_some(folder)
+        let is_untitled =
+            inside.next().is_some() || (folder.is_dir() && !folder.join(PROJECT_FILE).exists());
+        (is_project && is_untitled).then_some(folder)
     }
 
     /// On launch: deletes the untitled Projects that have no recovery copy, and returns

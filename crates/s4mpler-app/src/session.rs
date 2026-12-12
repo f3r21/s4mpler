@@ -274,9 +274,9 @@ impl App {
 
     /// File > Save As…: saves the Project, with copies of its Sources and of those a redo
     /// can bring back, into a folder the user picks, and keeps working there. Picking the
-    /// Project's own folder saves in place; one inside an untitled Project's folder is
-    /// refused. Returns whether it saved. Saving an untitled Project elsewhere deletes
-    /// the untitled folder it was kept in.
+    /// Project's own folder saves in place; another untitled Project's folder, or one
+    /// inside any, is refused. Returns whether it saved. Saving an untitled Project
+    /// elsewhere deletes the untitled folder it was kept in.
     pub(crate) fn save_project_as(&mut self) -> bool {
         let Some(folder) = (self.dialogs.pick_save_location)() else {
             return false;
@@ -286,13 +286,15 @@ impl App {
             // Copying the Sources onto themselves would empty them.
             return self.save_into(self.project_folder.clone());
         }
-        if let Some(untitled) = self.untitled.project_around(&folder) {
+        if let Some(untitled) = self.untitled.project_at(&folder) {
             // The Chop View shows the message.
             self.view = View::Chop;
-            let reason = format!(
-                "it would be inside {}, the folder of an untitled Project",
-                project_files::display_name(&untitled)
-            );
+            let name = project_files::display_name(&untitled);
+            let reason = if project_files::is_same_folder(&folder, &untitled) {
+                format!("{name} is the folder of another untitled Project")
+            } else {
+                format!("it would be inside {name}, the folder of an untitled Project")
+            };
             self.save_failed(&folder, &reason);
             return false;
         }
