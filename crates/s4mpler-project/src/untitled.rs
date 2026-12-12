@@ -1,5 +1,6 @@
 //! The folders of untitled Projects: Projects never saved to a place the user chose.
 
+use std::cmp::Reverse;
 use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -44,40 +45,57 @@ impl UntitledProjects {
             .join(format!("{UNTITLED} {now}.{PROJECT_EXTENSION}"))
     }
 
+    /// The folder of the untitled Project that `path` is inside of, symlinks resolved;
+    /// `None` when it is in none, or is such a folder itself. `path` need not exist.
+    #[must_use]
+    pub fn project_around(&self, path: &Path) -> Option<PathBuf> {
+        let directory = self.directory.canonicalize().ok()?;
+        let (existing, resolved) = path
+            .ancestors()
+            .find_map(|ancestor| Some((ancestor, ancestor.canonicalize().ok()?)))?;
+        let resolved = resolved.join(path.strip_prefix(existing).ok()?);
+        let mut inside = resolved.strip_prefix(&directory).ok()?.components();
+        let folder = directory.join(inside.next()?);
+        let is_project = folder
+            .extension()
+            .is_some_and(|extension| extension == PROJECT_EXTENSION);
+        (is_project && inside.next().is_some()).then_some(folder)
+    }
+
     /// On launch: deletes the untitled Projects that have no recovery copy, and returns
-    /// the folder of the one whose recovery copy was written last. While another running
-    /// app uses the directory, deletes and returns nothing: the Projects may be open
-    /// there.
+    /// the folders of the others, the one whose recovery copy was written last first.
+    /// While another running app uses the directory, deletes and returns nothing: the
+    /// Projects may be open there.
     ///
     /// # Errors
     ///
     /// When the directory can't be created, locked or listed.
-    pub fn clean_up(&mut self) -> Result<Option<PathBuf>, ProjectFileError> {
+    pub fn clean_up(&mut self) -> Result<Vec<PathBuf>, ProjectFileError> {
         let path = self.directory.join(LOCK_FILE);
         let failed = |error| ProjectFileError::io(&path, error);
         fs::create_dir_all(&self.directory).map_err(failed)?;
         let lock = File::create(&path).map_err(failed)?;
-        let newest = match lock.try_lock() {
+        let recoverable = match lock.try_lock() {
             Ok(()) => {
-                let newest = self.delete_without_recovery();
+                let recoverable = self.delete_without_recovery();
                 lock.unlock().map_err(failed)?;
-                newest
+                recoverable
             }
-            Err(TryLockError::WouldBlock) => Ok(None),
+            Err(TryLockError::WouldBlock) => Ok(Vec::new()),
             Err(TryLockError::Error(error)) => return Err(failed(error)),
         };
         // Waits at most for another app's own clean-up.
         lock.lock_shared().map_err(failed)?;
         self.lock = Some(lock);
-        newest
+        recoverable
     }
 
-    /// Deletes the untitled Projects that have no recovery copy and returns the folder
-    /// of the one whose recovery copy was written last. A folder that can't be checked or
-    /// deleted is logged and left for the next launch.
-    fn delete_without_recovery(&self) -> Result<Option<PathBuf>, ProjectFileError> {
+    /// Deletes the untitled Projects that have no recovery copy and returns the folders
+    /// of the others, the one whose recovery copy was written last first. A folder that
+    /// can't be checked or deleted is logged and left for the next launch.
+    fn delete_without_recovery(&self) -> Result<Vec<PathBuf>, ProjectFileError> {
         let failed = |error| ProjectFileError::io(&self.directory, error);
-        let mut newest: Option<(SystemTime, PathBuf)> = None;
+        let mut recoverable: Vec<(SystemTime, PathBuf)> = Vec::new();
         for entry in fs::read_dir(&self.directory).map_err(failed)? {
             let entry = entry.map_err(failed)?;
             let folder = entry.path();
@@ -89,11 +107,7 @@ impl UntitledProjects {
                 continue;
             }
             match untitled_recovery_time(&folder) {
-                Ok(Some(time)) => {
-                    if newest.as_ref().is_none_or(|(latest, _)| time > *latest) {
-                        newest = Some((time, folder));
-                    }
-                }
+                Ok(Some(time)) => recoverable.push((time, folder)),
                 Ok(None) => {
                     if let Err(err) = Self::delete(&folder) {
                         tracing::warn!("an untitled Project can't be deleted: {err}");
@@ -102,7 +116,8 @@ impl UntitledProjects {
                 Err(err) => tracing::warn!("{} can't be checked: {err}", folder.display()),
             }
         }
-        Ok(newest.map(|(_, folder)| folder))
+        recoverable.sort_by_key(|(time, _)| Reverse(*time));
+        Ok(recoverable.into_iter().map(|(_, folder)| folder).collect())
     }
 
     /// Deletes the untitled Project in `folder`, if the folder exists: its recovery copy

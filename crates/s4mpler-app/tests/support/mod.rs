@@ -13,8 +13,9 @@ pub mod wav;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use eframe::egui;
 use egui_kittest::{Harness, HarnessBuilder};
-use s4mpler_app::{App, ProjectDialogs, SourceAudio, WINDOW_SIZE};
+use s4mpler_app::{App, MoveToTrash, ProjectDialogs, SourceAudio, WINDOW_SIZE};
 use s4mpler_engine::test_sound;
 use s4mpler_project::{
     Bank, Channels, Chop, ContentHash, Edit, OpenProject, PadId, Project, Source, SourceFrames,
@@ -150,17 +151,21 @@ fn start_app_in_with(
 
 /// The app as [`start_app_in`] starts it, with `dialogs` answering New, Open, Save, Save
 /// As and, as the shipped app does on launch, the offer to restore an untitled Project.
+/// `move_to_trash` stands in for the user's Trash.
 pub fn start_app_with_dialogs(
     device: &SimulatedDevice,
     untitled: &Path,
     picked: Vec<PathBuf>,
-    dialogs: ProjectDialogs,
+    dialogs: impl FnOnce(&egui::Context) -> ProjectDialogs + 'static,
+    move_to_trash: MoveToTrash,
 ) -> Harness<'static, App> {
     let host = device.host();
     let untitled = untitled.to_owned();
     start_app_with(Harness::builder(), move |cc| {
-        App::new(cc, host, None, untitled, Box::new(move || picked.clone()))
-            .map(|app| app.with_project_dialogs(dialogs).offer_untitled_restore())
+        App::new(cc, host, None, untitled, Box::new(move || picked.clone())).map(|app| {
+            app.with_project_dialogs(dialogs(&cc.egui_ctx))
+                .offer_untitled_restore(move_to_trash)
+        })
     })
 }
 

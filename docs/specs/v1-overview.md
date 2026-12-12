@@ -72,7 +72,7 @@ Each target is checked automatically on the CI runner (GitHub-hosted macOS, Appl
 
 ### Project, history, settings
 
-- Project format: ADR-0006. Recovery copies live inside the Project folder. An untitled Project lives in `~/Library/Application Support/s4mpler/Untitled/` until it is saved; its folder is deleted when it is closed without a crash, and on launch when it has no recovery copy.
+- Project format: ADR-0006. Recovery copies live inside the Project folder. An untitled Project lives in `~/Library/Application Support/s4mpler/Untitled/` until it is saved; its folder is deleted when it is closed without a crash, and on launch when it has no recovery copy. One whose recovery copy can't be read goes to the Trash, unless a newer version of s4mpler wrote it.
 - Undo and redo cover every edit of the Project (Sources, Chops, Pad Settings, Patterns, Song, Master FX, Project Tempo), 200 levels deep. Playback, Recording in progress and app settings are not undoable.
 - App settings (output device, input device, buffer size 64/128/256/512, sample rate, active Kit, follow macOS Increase Contrast) live in `~/Library/Application Support/s4mpler/settings.json`, outside any Project.
 

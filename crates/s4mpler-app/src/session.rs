@@ -12,10 +12,11 @@ use s4mpler_project::{
 use crate::audio::AudioOutput;
 use crate::engine_mapping::{chops_of, engine_pads_at, settings_of};
 use crate::pad_area::PadArea;
-use crate::project_files::{self, SaveChanges};
+use crate::project_files::{self, MoveToTrash, SaveChanges};
 use crate::transport::first_source;
 use crate::{
-    App, LoadedSource, RECOVERY_INTERVAL, SOURCES_MEMORY_WARNING, Transport, View, import,
+    App, LoadedSource, RECOVERY_INTERVAL, SOURCES_MEMORY_WARNING, Transport, UntitledRestore, View,
+    import,
 };
 
 impl App {
@@ -127,27 +128,62 @@ impl App {
         }
     }
 
-    /// On launch, before the first frame: offers to restore the newest untitled Project
-    /// that a crash left with a recovery copy, and deletes those left without one.
-    /// Discarding the offered one deletes it, so the next launch offers an older one.
+    /// On launch: deletes the untitled Projects that a crash left without a recovery
+    /// copy, and offers to restore the newest of the others once the window shows.
+    /// `move_to_trash` takes the folders of those whose recovery copy can't be read.
     #[must_use]
-    pub fn offer_untitled_restore(mut self) -> Self {
+    pub fn offer_untitled_restore(mut self, move_to_trash: MoveToTrash) -> Self {
         match self.untitled.clean_up() {
-            Ok(Some(folder)) if (self.dialogs.offer_restore)(UNTITLED) => {
-                self.view = View::Chop;
-                match Project::load_recovery(&folder) {
-                    Ok(project) => {
-                        self.replace_project(project, folder, false);
-                        self.saved = None;
-                    }
-                    Err(err) => self.open_failed(&folder, &err),
-                }
+            Ok(folders) => {
+                self.untitled_restore = Some(UntitledRestore {
+                    folders,
+                    move_to_trash,
+                });
             }
-            Ok(Some(folder)) => Self::delete_untitled(&folder),
-            Ok(None) => {}
             Err(err) => tracing::warn!("untitled Projects can't be looked up: {err}"),
         }
         self
+    }
+
+    /// Offers, once, to restore the newest untitled Project whose recovery copy can be
+    /// read, and says in a message why each newer one can't be restored. Discarding the
+    /// offered one deletes it, so the next launch offers an older one.
+    pub(crate) fn restore_untitled(&mut self, ctx: &egui::Context) {
+        if ctx.cumulative_frame_nr() == 0 {
+            // eframe shows the window only once the first frame is painted.
+            ctx.request_repaint();
+            return;
+        }
+        let Some(mut restore) = self.untitled_restore.take() else {
+            return;
+        };
+        // A command may have come in with the first frame.
+        if self.quitting || !self.resolve_unsaved_changes() {
+            return;
+        }
+        let mut messages = Vec::new();
+        for folder in &restore.folders {
+            match Project::load_recovery(folder) {
+                Ok(project) => {
+                    if (self.dialogs.offer_restore)(UNTITLED) {
+                        self.view = View::Chop;
+                        self.replace_project(project, folder.clone(), false);
+                        self.saved = None;
+                    } else {
+                        Self::delete_untitled(folder);
+                    }
+                    break;
+                }
+                Err(err) => {
+                    messages.push(restore_failed(folder, &err, &mut restore.move_to_trash));
+                }
+            }
+        }
+        if !messages.is_empty() {
+            // The Chop View shows the messages.
+            self.view = View::Chop;
+            self.project_messages.splice(0..0, messages);
+        }
     }
 
     /// Whether the Project has edits since it was last saved or opened, a Fader dragged
@@ -232,25 +268,38 @@ impl App {
     }
 
     /// File > Save As…: saves the Project, with copies of its Sources and of those a redo
-    /// can bring back, into a folder the user picks, and keeps working there. Returns
-    /// whether it saved. Saving an untitled Project deletes the untitled folder it was
-    /// kept in.
+    /// can bring back, into a folder the user picks, and keeps working there. Picking the
+    /// Project's own folder saves in place; one inside an untitled Project's folder is
+    /// refused. Returns whether it saved. Saving an untitled Project elsewhere deletes
+    /// the untitled folder it was kept in.
     pub(crate) fn save_project_as(&mut self) -> bool {
         let Some(folder) = (self.dialogs.pick_save_location)() else {
             return false;
         };
         let folder = project_files::with_project_extension(folder);
-        if folder != self.project_folder
-            && let Err(err) = project_files::copy_sources(
-                &self.project_folder,
-                &folder,
-                self.project
-                    .project()
-                    .sources()
-                    .iter()
-                    .chain(self.project.undone_sources()),
-            )
-        {
+        if project_files::is_same_folder(&folder, &self.project_folder) {
+            // Copying the Sources onto themselves would empty them.
+            return self.save_into(self.project_folder.clone());
+        }
+        if let Some(untitled) = self.untitled.project_around(&folder) {
+            // The Chop View shows the message.
+            self.view = View::Chop;
+            let reason = format!(
+                "it would be inside {}, the folder of an untitled Project",
+                project_files::display_name(&untitled)
+            );
+            self.save_failed(&folder, &reason);
+            return false;
+        }
+        if let Err(err) = project_files::copy_sources(
+            &self.project_folder,
+            &folder,
+            self.project
+                .project()
+                .sources()
+                .iter()
+                .chain(self.project.undone_sources()),
+        ) {
             self.save_failed(&folder, &err);
             return false;
         }
@@ -375,4 +424,32 @@ impl App {
             })
             .sum()
     }
+}
+
+/// Moves the folder of an untitled Project whose recovery copy failed to load with `err`
+/// to the Trash, unless a newer version of s4mpler wrote it. Returns the message that
+/// says why it can't be restored and where its folder is.
+fn restore_failed(
+    folder: &Path,
+    err: &ProjectFileError,
+    move_to_trash: &mut MoveToTrash,
+) -> String {
+    let name = project_files::display_name(folder);
+    let message = if project_files::is_from_newer_version(err) {
+        format!(
+            "{name} can't be restored: a newer version of s4mpler wrote it. \
+             Its folder was kept."
+        )
+    } else {
+        let outcome = match move_to_trash(folder) {
+            Ok(()) => "Its folder was moved to the Trash.".to_owned(),
+            Err(err) => {
+                format!("Its folder was kept: it can't be moved to the Trash ({err}).")
+            }
+        };
+        let reason = project_files::open_failure_reason(err);
+        format!("{name} can't be restored: {reason}. {outcome}")
+    };
+    tracing::warn!("{message}");
+    message
 }
