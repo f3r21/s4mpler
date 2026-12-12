@@ -8,7 +8,9 @@ use std::collections::{BTreeMap, VecDeque};
 use std::os::unix::fs::PermissionsExt as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
+use std::task::{Poll, Waker};
 use std::time::{Duration, SystemTime};
 
 use eframe::egui;
@@ -43,6 +45,8 @@ struct Script {
     save_changes: VecDeque<SaveChanges>,
     /// The Project names the app asked to save changes to.
     save_changes_asked: Vec<String>,
+    /// Wakes the app once the question of a termination request, still open, is answered.
+    open_question: Option<Waker>,
     /// The folder that stands in for the user's Trash; moving there fails without one.
     trash: Option<PathBuf>,
     /// Asks the app started last to quit, as macOS does.
@@ -71,6 +75,7 @@ fn dialogs(script: &Rc<RefCell<Script>>) -> ProjectDialogs {
     let save = Rc::clone(script);
     let restore = Rc::clone(script);
     let save_changes = Rc::clone(script);
+    let question = Rc::clone(script);
     ProjectDialogs {
         pick_project: Box::new(move || {
             open.borrow_mut()
@@ -98,6 +103,24 @@ fn dialogs(script: &Rc<RefCell<Script>>) -> ProjectDialogs {
                 .save_changes
                 .pop_front()
                 .expect("the test scripts an answer to every question")
+        }),
+        // Stays open until the script has an answer.
+        open_save_changes_question: Box::new(move |name: &str| {
+            question
+                .borrow_mut()
+                .save_changes_asked
+                .push(name.to_owned());
+            let script = Rc::clone(&question);
+            Box::pin(std::future::poll_fn(move |task| {
+                let mut script = script.borrow_mut();
+                match script.save_changes.pop_front() {
+                    Some(answer) => Poll::Ready(answer),
+                    None => {
+                        script.open_question = Some(task.waker().clone());
+                        Poll::Pending
+                    }
+                }
+            }))
         }),
     }
 }
@@ -1085,6 +1108,55 @@ fn unsaved_changes_a_termination_request_asks_while_the_window_is_hidden() {
 
     assert_eq!(script.borrow().save_changes_asked, ["Untitled"]);
     assert_eq!(*replies.borrow(), [false]);
+}
+
+/// The question stays open while the app runs on, so that its window can show behind it:
+/// until it is answered, no command discards the changes or opens another dialog.
+#[test]
+fn unsaved_changes_the_question_of_a_termination_request_doesnt_block_the_app() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, edited) =
+        start_with_unsaved_import(&device, &temp.path().join("Untitled"), temp.path(), &script);
+
+    let replies = request_termination(&script);
+    harness.run();
+    for key in [egui::Key::N, egui::Key::O, egui::Key::S, egui::Key::Q] {
+        press(&mut harness, egui::Modifiers::COMMAND, key);
+    }
+    click_close_button(&mut harness);
+
+    assert!(close_cancelled(&harness));
+    assert_eq!(script.borrow().save_changes_asked, ["Untitled"], "once");
+    assert!(replies.borrow().is_empty(), "macOS waits for the answer");
+    assert!(!harness.state().is_quitting());
+    assert_eq!(harness.state().project(), &edited);
+
+    harness.run();
+    let woken = Arc::new(AtomicBool::new(false));
+    harness.ctx.set_request_repaint_callback({
+        let woken = Arc::clone(&woken);
+        move |info| {
+            if info.delay.is_zero() {
+                woken.store(true, Ordering::Relaxed);
+            }
+        }
+    });
+    let question = {
+        let mut script = script.borrow_mut();
+        script.save_changes.push_back(SaveChanges::DontSave);
+        script.open_question.take().expect("the app waits")
+    };
+    question.wake();
+    assert!(
+        woken.load(Ordering::Relaxed),
+        "the answer wakes the idle app"
+    );
+    harness.run();
+
+    assert_eq!(*replies.borrow(), [true]);
+    assert!(harness.state().is_quitting());
 }
 
 #[test]

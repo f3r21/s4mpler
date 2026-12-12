@@ -2,6 +2,8 @@
 //! importing Sources with the memory warning.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::task::{self, Poll, Wake, Waker};
 use std::time::Duration;
 
 use eframe::egui;
@@ -19,6 +21,15 @@ use crate::{
     App, LoadedSource, RECOVERY_INTERVAL, SOURCES_MEMORY_WARNING, Transport, UntitledRestore, View,
     import, termination,
 };
+
+/// Runs a frame once an open question is answered.
+struct RepaintOnWake(egui::Context);
+
+impl Wake for RepaintOnWake {
+    fn wake(self: Arc<Self>) {
+        self.0.request_repaint();
+    }
+}
 
 impl App {
     /// Replaces the open Project with `project`, kept in `folder`, with an empty history,
@@ -106,18 +117,42 @@ impl App {
 
     /// Quit in the Dock menu, logout, restart and shutdown: lets macOS quit the app once
     /// the user agrees to discard unsaved changes, and stops it otherwise. They can come
-    /// while the app is hidden or behind another one, so it comes to the front to ask.
-    pub(crate) fn answer_termination_requests(&mut self) {
-        while let Ok(reply) = self.termination_requests.try_recv() {
-            if !self.quitting {
-                if self.has_unsaved_changes() {
+    /// while the app is hidden or behind another one, so it comes to the front to ask. The
+    /// question stays open across frames: the window can't show while a frame waits.
+    pub(crate) fn answer_termination_requests(&mut self, ctx: &egui::Context) {
+        loop {
+            if let Some((reply, mut answer)) = self.termination_question.take() {
+                // The menu bar still works while the question is open on the window. Dropped
+                // here, or those of a covered window would run after the answer.
+                self.menu_commands.pending().for_each(drop);
+                let waker = Waker::from(Arc::new(RepaintOnWake(ctx.clone())));
+                match answer.as_mut().poll(&mut task::Context::from_waker(&waker)) {
+                    Poll::Ready(answer) => {
+                        if self.follow_save_changes(answer) {
+                            self.start_quitting();
+                        }
+                        reply(self.quitting);
+                    }
+                    Poll::Pending => {
+                        self.termination_question = Some((reply, answer));
+                        return;
+                    }
+                }
+            } else if let Ok(reply) = self.termination_requests.try_recv() {
+                if !self.quitting && self.has_unsaved_changes() {
                     termination::come_to_front();
+                    let name = self.project_name();
+                    let answer = (self.dialogs.open_save_changes_question)(&name);
+                    self.termination_question = Some((reply, answer));
+                } else {
+                    if !self.quitting {
+                        self.start_quitting();
+                    }
+                    reply(true);
                 }
-                if self.resolve_unsaved_changes() {
-                    self.start_quitting();
-                }
+            } else {
+                return;
             }
-            reply(self.quitting);
         }
     }
 
@@ -236,18 +271,30 @@ impl App {
 
     /// Asks whether to save unsaved changes before they are discarded, and saves them if
     /// the user says so. Returns whether to go on: with no unsaved changes, after Don't
-    /// Save, or after a save that succeeded. Save makes a Fader dragged right now an
-    /// edit first, so its value is saved; the other answers leave the drag as it is.
+    /// Save, or after a save that succeeded.
     pub(crate) fn resolve_unsaved_changes(&mut self) -> bool {
         if !self.has_unsaved_changes() {
             return true;
         }
-        let name = if self.project_located {
+        let name = self.project_name();
+        let answer = (self.dialogs.ask_to_save_changes)(&name);
+        self.follow_save_changes(answer)
+    }
+
+    /// The name of the Project, as the questions about it say it.
+    fn project_name(&self) -> String {
+        if self.project_located {
             project_files::project_name(&self.project_folder)
         } else {
             UNTITLED.to_owned()
-        };
-        match (self.dialogs.ask_to_save_changes)(&name) {
+        }
+    }
+
+    /// Does what the user answered about unsaved changes, and returns whether to go on
+    /// and discard those left. Save makes a Fader dragged right now an edit first, so its
+    /// value is saved; the other answers leave the drag as it is.
+    fn follow_save_changes(&mut self, answer: SaveChanges) -> bool {
+        match answer {
             SaveChanges::Save => {
                 if let Some((pad, settings)) = self.draft.take() {
                     self.edit_pad_settings(pad, settings);

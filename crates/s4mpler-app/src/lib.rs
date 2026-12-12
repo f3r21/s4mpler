@@ -46,7 +46,8 @@ pub use menu::install_menu_bar;
 use pad_area::PadArea;
 use project_files::MissingSource;
 pub use project_files::{
-    MoveToTrash, ProjectDialogs, SaveChanges, default_untitled_directory, move_to_trash,
+    MoveToTrash, ProjectDialogs, SaveChanges, SaveChangesAnswer, default_untitled_directory,
+    move_to_trash,
 };
 use settings::Settings;
 pub use settings::default_path as default_settings_path;
@@ -235,6 +236,8 @@ pub struct App {
     menu_commands: MenuCommands,
     /// The requests of macOS that the app quits, waiting for a reply.
     termination_requests: mpsc::Receiver<TerminationReply>,
+    /// The request that the user is being asked about, and the answer to come.
+    termination_question: Option<(TerminationReply, SaveChangesAnswer)>,
     /// The user quit or closed the window, and agreed to discard unsaved changes.
     quitting: bool,
 }
@@ -361,6 +364,7 @@ impl App {
             log_file: None,
             menu_commands: MenuCommands::new(&cc.egui_ctx),
             termination_requests: mpsc::channel().1,
+            termination_question: None,
             quitting: false,
         };
         app.show_pad_chops(|_| true);

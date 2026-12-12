@@ -15,6 +15,26 @@ const DISCARD: &str = "Discard";
 const SAVE: &str = "Save";
 const DONT_SAVE: &str = "Don't Save";
 const CANCEL: &str = "Cancel";
+/// What that question adds under its title.
+const SAVE_DESCRIPTION: &str = "Your changes will be lost if you don't save them.";
+
+/// The question whether to save the unsaved changes to the Project called `name`.
+fn save_question(name: &str) -> String {
+    format!("Do you want to save the changes to {name}?")
+}
+
+fn save_buttons() -> rfd::MessageButtons {
+    rfd::MessageButtons::YesNoCancelCustom(SAVE.to_owned(), DONT_SAVE.to_owned(), CANCEL.to_owned())
+}
+
+/// What the button that closed the question means.
+fn save_changes(answer: &rfd::MessageDialogResult) -> SaveChanges {
+    match answer {
+        rfd::MessageDialogResult::Custom(label) if label == SAVE => SaveChanges::Save,
+        rfd::MessageDialogResult::Custom(label) if label == DONT_SAVE => SaveChanges::DontSave,
+        _ => SaveChanges::Cancel,
+    }
+}
 
 fn main() -> eframe::Result {
     let log_path = default_log_path();
@@ -39,6 +59,8 @@ fn main() -> eframe::Result {
                     .pick_files()
                     .unwrap_or_default()
             });
+            // With a parent, macOS opens the dialog as a sheet on the window.
+            let on_window = rfd::AsyncMessageDialog::new().set_parent(cc);
             let dialogs = ProjectDialogs {
                 pick_project: Box::new(|| {
                     rfd::FileDialog::new()
@@ -67,24 +89,22 @@ fn main() -> eframe::Result {
                     answer != rfd::MessageDialogResult::Custom(DISCARD.to_owned())
                 }),
                 ask_to_save_changes: Box::new(|name: &str| {
-                    let answer = rfd::MessageDialog::new()
-                        .set_title(format!("Do you want to save the changes to {name}?"))
-                        .set_description("Your changes will be lost if you don't save them.")
-                        .set_buttons(rfd::MessageButtons::YesNoCancelCustom(
-                            SAVE.to_owned(),
-                            DONT_SAVE.to_owned(),
-                            CANCEL.to_owned(),
-                        ))
+                    save_changes(
+                        &rfd::MessageDialog::new()
+                            .set_title(save_question(name))
+                            .set_description(SAVE_DESCRIPTION)
+                            .set_buttons(save_buttons())
+                            .show(),
+                    )
+                }),
+                open_save_changes_question: Box::new(move |name: &str| {
+                    let answer = on_window
+                        .clone()
+                        .set_title(save_question(name))
+                        .set_description(SAVE_DESCRIPTION)
+                        .set_buttons(save_buttons())
                         .show();
-                    match answer {
-                        rfd::MessageDialogResult::Custom(label) if label == SAVE => {
-                            SaveChanges::Save
-                        }
-                        rfd::MessageDialogResult::Custom(label) if label == DONT_SAVE => {
-                            SaveChanges::DontSave
-                        }
-                        _ => SaveChanges::Cancel,
-                    }
+                    Box::pin(async { save_changes(&answer.await) })
                 }),
             };
             let app = App::new(
