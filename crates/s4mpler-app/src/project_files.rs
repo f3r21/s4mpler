@@ -12,6 +12,8 @@ use crate::APP_NAME;
 
 /// The extension of a Project folder.
 const PROJECT_EXTENSION: &str = "s4mpler";
+/// The name of a Project that was never saved.
+pub const UNTITLED: &str = "Untitled";
 /// The folder of a Project that holds a copy of every imported file.
 const SOURCES_FOLDER: &str = "sources";
 
@@ -23,17 +25,39 @@ pub struct ProjectDialogs {
     pub pick_save_location: Box<dyn FnMut() -> Option<PathBuf>>,
     /// Asks whether to restore the newer recovery copy of the Project with this name.
     pub offer_restore: Box<dyn FnMut(&str) -> bool>,
+    /// Asks whether to save the unsaved changes to the Project with this name before
+    /// New, Open… or Quit discards them.
+    pub ask_to_save_changes: Box<dyn FnMut(&str) -> SaveChanges>,
+}
+
+/// The answer to whether to save unsaved changes before they are discarded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SaveChanges {
+    /// Save the Project, then go on.
+    Save,
+    /// Go on without saving.
+    DontSave,
+    /// Keep the Project as it is and don't go on.
+    Cancel,
 }
 
 impl Default for ProjectDialogs {
-    /// Dialogs the user always cancels.
+    /// Dialogs with no answer prepared: each panics when it is asked, so an app driven
+    /// without dialogs, as in tests, never has one cancelled silently. The shipped app
+    /// replaces all of them before its first frame.
     fn default() -> Self {
         Self {
-            pick_project: Box::new(|| None),
-            pick_save_location: Box::new(|| None),
-            offer_restore: Box::new(|_| false),
+            pick_project: Box::new(|| unanswered("the Open dialog")),
+            pick_save_location: Box::new(|| unanswered("the Save As dialog")),
+            offer_restore: Box::new(|_| unanswered("the offer to restore a recovery copy")),
+            ask_to_save_changes: Box::new(|_| unanswered("the question whether to save changes")),
         }
     }
+}
+
+/// Panics: `dialog` was asked and no answer was prepared for it.
+fn unanswered(dialog: &str) -> ! {
+    panic!("{dialog} was asked with no answer prepared")
 }
 
 /// A new folder under the temporary directory for an untitled Project; it is created
@@ -44,7 +68,7 @@ pub fn untitled_project_folder() -> PathBuf {
         .map_or(0, |since| since.as_nanos());
     std::env::temp_dir()
         .join(APP_NAME)
-        .join(format!("Untitled {started}.{PROJECT_EXTENSION}"))
+        .join(format!("{UNTITLED} {started}.{PROJECT_EXTENSION}"))
 }
 
 /// The name of the Project in `folder`: its folder name without `.s4mpler`.

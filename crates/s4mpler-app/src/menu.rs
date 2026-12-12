@@ -17,6 +17,8 @@ const NEW: &str = "new";
 const OPEN: &str = "open";
 const SAVE: &str = "save";
 const SAVE_AS: &str = "save-as";
+/// The id of s4mpler > Quit s4mpler.
+const QUIT: &str = "quit";
 /// The id of Edit > Undo.
 const UNDO: &str = "undo";
 /// The id of Edit > Redo.
@@ -37,6 +39,8 @@ pub enum MenuCommand {
     Save,
     /// Save the Project into a folder the user picks (⇧⌘S).
     SaveAs,
+    /// Quit the app (⌘Q).
+    Quit,
     /// Undo the last Project edit (⌘Z).
     Undo,
     /// Redo the last Project edit undone (⇧⌘Z).
@@ -53,6 +57,7 @@ impl MenuCommand {
             OPEN => Some(Self::Open),
             SAVE => Some(Self::Save),
             SAVE_AS => Some(Self::SaveAs),
+            QUIT => Some(Self::Quit),
             UNDO => Some(Self::Undo),
             REDO => Some(Self::Redo),
             _ => None,
@@ -86,7 +91,13 @@ pub fn install_menu_bar() -> anyhow::Result<Menu> {
             &PredefinedMenuItem::hide_others(None),
             &PredefinedMenuItem::show_all(None),
             &PredefinedMenuItem::separator(),
-            &PredefinedMenuItem::quit(None),
+            // Not the predefined Quit, which ends the app without asking to save.
+            &MenuItem::with_id(
+                QUIT,
+                format!("Quit {APP_NAME}"),
+                true,
+                Some(Accelerator::new(Modifiers::META, Code::KeyQ)),
+            ),
         ],
     )?;
     let item = |id: &str, label: &str, modifiers: Modifiers, key: Code| {

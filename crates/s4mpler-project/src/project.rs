@@ -243,6 +243,11 @@ impl Project {
             fs::create_dir_all(&path).map_err(|error| ProjectFileError::io(&path, error))?;
         }
         self.write_json(folder)?;
+        Self::discard_recovery(folder)
+    }
+
+    /// Removes the recovery copy of the Project in `folder`, if it has one.
+    pub fn discard_recovery(folder: &Path) -> Result<(), ProjectFileError> {
         let recovery = folder.join(RECOVERY_FOLDER);
         match fs::remove_dir_all(&recovery) {
             Err(error) if error.kind() != io::ErrorKind::NotFound => {

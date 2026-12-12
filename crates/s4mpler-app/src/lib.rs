@@ -37,7 +37,7 @@ use menu::MenuCommands;
 pub use menu::install_menu_bar;
 use pad_area::PadArea;
 use project_files::MissingSource;
-pub use project_files::{ProjectDialogs, untitled_project_folder};
+pub use project_files::{ProjectDialogs, SaveChanges, untitled_project_folder};
 use settings::Settings;
 pub use settings::default_path as default_settings_path;
 
@@ -154,6 +154,9 @@ pub struct App {
     project_located: bool,
     /// The Project as last written to `project.json` or its recovery copy.
     last_written: Project,
+    /// The Project as last saved or opened; `None` after restoring a recovery copy,
+    /// which no save holds. The Project has unsaved changes when it differs.
+    saved: Option<Project>,
     /// When the next recovery copy is due, on egui's clock; set at the first frame of
     /// each Project.
     recovery_due: Option<f64>,
@@ -199,6 +202,8 @@ pub struct App {
     pick_sources: PickSources,
     dialogs: ProjectDialogs,
     menu_commands: MenuCommands,
+    /// The user quit or closed the window, and agreed to discard unsaved changes.
+    quitting: bool,
 }
 
 impl App {
@@ -298,6 +303,7 @@ impl App {
             audio,
             pad_area: PadArea::new(),
             last_written: project.clone(),
+            saved: Some(project.clone()),
             project: OpenProject::new(project),
             draft: None,
             project_folder,
@@ -316,13 +322,14 @@ impl App {
             pick_sources,
             dialogs: ProjectDialogs::default(),
             menu_commands: MenuCommands::new(&cc.egui_ctx),
+            quitting: false,
         };
         app.show_pad_chops(|_| true);
         Ok(app)
     }
 
-    /// Answers File > New, Open…, Save and Save As… with `dialogs`; without them, the
-    /// user cancels every dialog.
+    /// Answers File > New, Open…, Save, Save As… and Quit with `dialogs`; without them,
+    /// any dialog the app opens panics (see [`ProjectDialogs::default`]).
     #[must_use]
     pub fn with_project_dialogs(mut self, dialogs: ProjectDialogs) -> Self {
         self.dialogs = dialogs;
@@ -332,6 +339,11 @@ impl App {
     /// The open Project.
     pub fn project(&self) -> &Project {
         self.project.project()
+    }
+
+    /// Whether the app is closing: the user quit or closed the window and didn't cancel.
+    pub fn is_quitting(&self) -> bool {
+        self.quitting
     }
 
     /// Whether the peaks of every loaded Source are built, so every waveform is drawn.

@@ -52,10 +52,22 @@ impl eframe::App for App {
                 }
                 MenuCommand::New => self.new_project(),
                 MenuCommand::Open => self.open_project(),
-                MenuCommand::Save => self.save_project(),
-                MenuCommand::SaveAs => self.save_project_as(),
+                MenuCommand::Save => {
+                    self.save_project();
+                }
+                MenuCommand::SaveAs => {
+                    self.save_project_as();
+                }
+                MenuCommand::Quit => self.quit(&ctx),
                 MenuCommand::Undo => self.undo_or_redo(false),
                 MenuCommand::Redo => self.undo_or_redo(true),
+            }
+        }
+        if ctx.input(|input| input.viewport().close_requested()) && !self.quitting {
+            if self.resolve_unsaved_changes() {
+                self.start_quitting();
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             }
         }
         let dropped = ui.input(|input| {
@@ -236,6 +248,7 @@ fn key_commands(input: &mut egui::InputState) -> Vec<MenuCommand> {
         (command, egui::Key::N, MenuCommand::New),
         (command, egui::Key::O, MenuCommand::Open),
         (command, egui::Key::I, MenuCommand::Import),
+        (command, egui::Key::Q, MenuCommand::Quit),
     ]
     .into_iter()
     .filter(|&(modifiers, key, _)| input.consume_key(modifiers, key))
