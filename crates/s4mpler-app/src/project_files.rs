@@ -2,18 +2,13 @@
 //! Sources back with their hash check, and copying them for Save As.
 
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use s4mpler_engine::{SampleRate, StereoBuffer};
 use s4mpler_media::SourceAudio;
-use s4mpler_project::{ProjectFileError, Source};
+use s4mpler_project::{PROJECT_EXTENSION, ProjectFileError, Source, UNTITLED};
 
-use crate::APP_NAME;
+use crate::{APP_NAME, default_settings_path};
 
-/// The extension of a Project folder.
-const PROJECT_EXTENSION: &str = "s4mpler";
-/// The name of a Project that was never saved.
-pub const UNTITLED: &str = "Untitled";
 /// The folder of a Project that holds a copy of every imported file.
 const SOURCES_FOLDER: &str = "sources";
 
@@ -60,15 +55,14 @@ fn unanswered(dialog: &str) -> ! {
     panic!("{dialog} was asked with no answer prepared")
 }
 
-/// A new folder under the temporary directory for an untitled Project; it is created
-/// only when something is written into it.
-pub fn untitled_project_folder() -> PathBuf {
-    let started = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| since.as_nanos());
-    std::env::temp_dir()
-        .join(APP_NAME)
-        .join(format!("{UNTITLED} {started}.{PROJECT_EXTENSION}"))
+/// Where the app keeps untitled Projects:
+/// `~/Library/Application Support/s4mpler/Untitled/`, beside its settings; under the
+/// temporary directory when the home folder is unknown.
+pub fn default_untitled_directory() -> PathBuf {
+    default_settings_path().map_or_else(
+        || std::env::temp_dir().join(APP_NAME).join(UNTITLED),
+        |settings| settings.with_file_name(UNTITLED),
+    )
 }
 
 /// The name of the Project in `folder`: its folder name without `.s4mpler`.

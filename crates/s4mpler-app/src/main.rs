@@ -2,9 +2,12 @@
 
 use s4mpler_app::{
     APP_NAME, App, IMPORT_EXTENSIONS, ProjectDialogs, SaveChanges, WINDOW_SIZE,
-    default_settings_path, install_menu_bar, untitled_project_folder,
+    default_settings_path, default_untitled_directory, install_menu_bar,
 };
 
+/// The buttons of the offer to restore a recovery copy.
+const RESTORE: &str = "Restore";
+const DISCARD: &str = "Discard";
 /// The buttons of the question whether to save unsaved changes.
 const SAVE: &str = "Save";
 const DONT_SAVE: &str = "Don't Save";
@@ -41,14 +44,19 @@ fn main() -> eframe::Result {
                         .save_file()
                 }),
                 offer_restore: Box::new(|name: &str| {
-                    rfd::MessageDialog::new()
+                    // Discard can delete the only copy of the work, so any other answer,
+                    // such as a dialog that can't be shown, restores it.
+                    let answer = rfd::MessageDialog::new()
                         .set_title("Restore recovery copy")
                         .set_description(format!(
                             "{name} has a recovery copy newer than its last save. Restore it?"
                         ))
-                        .set_buttons(rfd::MessageButtons::YesNo)
-                        .show()
-                        == rfd::MessageDialogResult::Yes
+                        .set_buttons(rfd::MessageButtons::OkCancelCustom(
+                            RESTORE.to_owned(),
+                            DISCARD.to_owned(),
+                        ))
+                        .show();
+                    answer != rfd::MessageDialogResult::Custom(DISCARD.to_owned())
                 }),
                 ask_to_save_changes: Box::new(|name: &str| {
                     let answer = rfd::MessageDialog::new()
@@ -76,10 +84,11 @@ fn main() -> eframe::Result {
                     cc,
                     cpal::default_host(),
                     default_settings_path(),
-                    untitled_project_folder(),
+                    default_untitled_directory(),
                     pick_sources,
                 )?
-                .with_project_dialogs(dialogs),
+                .with_project_dialogs(dialogs)
+                .offer_untitled_restore(),
             ))
         }),
     )

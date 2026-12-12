@@ -1,5 +1,5 @@
-//! Seam 4 of ADR-0010: new, open, save and save as of Project folders, the recovery copy
-//! and missing Sources, in the app on a simulated audio device.
+//! Seam 4 of ADR-0010: new, open, save and save as of Project folders, the recovery
+//! copy, the restore of untitled Projects on launch and missing Sources, in the app on a simulated audio device.
 
 mod support;
 
@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, SystemTime};
 
 use eframe::egui;
 use eframe::egui::accesskit::Role;
@@ -18,7 +19,7 @@ use s4mpler_project::{
     OpenProject, PadId, PadSettings, Pan, Project, Release, Resonance, Semitones, Source,
     SourceFrames, SourceId, TriggerMode, VoiceMode, Volume,
 };
-use support::{SimulatedDevice, start_app_with_dialogs};
+use support::{SimulatedDevice, start_app_with_dialogs, untitled_folder, untitled_folders};
 
 /// What the app's dialogs answer, in order, and what they were asked.
 #[derive(Default)]
@@ -76,7 +77,7 @@ fn dialogs(script: &Rc<RefCell<Script>>) -> ProjectDialogs {
     }
 }
 
-/// The app on `device` with its untitled Project in `untitled`, the Import dialog
+/// The app on `device` with its untitled Projects in `untitled`, the Import dialog
 /// picking `picked`, and the Project dialogs answering from `script`.
 fn start(
     device: &SimulatedDevice,
@@ -215,12 +216,7 @@ fn m1_ac_23_a_project_opened_saved_as_and_reopened_is_equal() {
     let copy = temp.path().join("Beat copy.s4mpler");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let mut harness = start(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        Vec::new(),
-        &script,
-    );
+    let mut harness = start(&device, &temp.path().join("Untitled"), Vec::new(), &script);
 
     open(&mut harness, &script, &original);
     assert_eq!(harness.state().project(), &saved, "the opened Project");
@@ -278,12 +274,7 @@ fn m1_ac_23_command_s_asks_where_only_the_first_time_and_saves_the_import() {
         .borrow_mut()
         .save_locations
         .push_back(Some(target.clone()));
-    let mut harness = start(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        vec![wav],
-        &script,
-    );
+    let mut harness = start(&device, &temp.path().join("Untitled"), vec![wav], &script);
 
     press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
     press(&mut harness, egui::Modifiers::COMMAND, egui::Key::S);
@@ -311,12 +302,7 @@ fn m1_ac_23_command_n_starts_an_empty_project() {
     write_project(&original, &[("break.wav", 4_410)]);
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let mut harness = start(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        Vec::new(),
-        &script,
-    );
+    let mut harness = start(&device, &temp.path().join("Untitled"), Vec::new(), &script);
     open(&mut harness, &script, &original);
 
     press(&mut harness, egui::Modifiers::COMMAND, egui::Key::N);
@@ -335,12 +321,7 @@ fn m1_ac_23_a_folder_without_a_project_is_refused_with_a_message() {
     std::fs::create_dir_all(&empty).expect("the folder is created");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let mut harness = start(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        Vec::new(),
-        &script,
-    );
+    let mut harness = start(&device, &temp.path().join("Untitled"), Vec::new(), &script);
 
     open(&mut harness, &script, &empty);
 
@@ -362,12 +343,7 @@ fn m1_ac_24_an_open_project_writes_a_recovery_copy_every_60_s() {
     let recovery = folder.join(".recovery/project.json");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let mut harness = start(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        vec![wav],
-        &script,
-    );
+    let mut harness = start(&device, &temp.path().join("Untitled"), vec![wav], &script);
     set_clock(&mut harness, 1_000.0);
     open(&mut harness, &script, &folder);
     // What the recovery copy holds, read as a saved Project.
@@ -419,12 +395,7 @@ fn m1_ac_24_opening_a_project_with_a_newer_recovery_copy_offers_to_restore_it() 
     std::fs::write(&wav, wav_bytes(4_410, 0.5)).expect("the WAV is written");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let mut crashed = start(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        vec![wav],
-        &script,
-    );
+    let mut crashed = start(&device, &temp.path().join("Untitled"), vec![wav], &script);
     set_clock(&mut crashed, 1_000.0);
     open(&mut crashed, &script, &folder);
     press(&mut crashed, egui::Modifiers::COMMAND, egui::Key::I);
@@ -434,12 +405,7 @@ fn m1_ac_24_opening_a_project_with_a_newer_recovery_copy_offers_to_restore_it() 
     assert!(script.borrow().restore_offers.is_empty());
 
     let declined = Rc::new(RefCell::new(Script::default()));
-    let mut harness = start(
-        &device,
-        &temp.path().join("A.s4mpler"),
-        Vec::new(),
-        &declined,
-    );
+    let mut harness = start(&device, &temp.path().join("A"), Vec::new(), &declined);
     open(&mut harness, &declined, &folder);
     assert_eq!(declined.borrow().restore_offers, ["Beat"]);
     assert_eq!(
@@ -452,12 +418,7 @@ fn m1_ac_24_opening_a_project_with_a_newer_recovery_copy_offers_to_restore_it() 
         restore: true,
         ..Script::default()
     }));
-    let mut harness = start(
-        &device,
-        &temp.path().join("B.s4mpler"),
-        Vec::new(),
-        &accepted,
-    );
+    let mut harness = start(&device, &temp.path().join("B"), Vec::new(), &accepted);
     open(&mut harness, &accepted, &folder);
     assert_eq!(accepted.borrow().restore_offers, ["Beat"]);
     assert_eq!(
@@ -473,12 +434,7 @@ fn m1_ac_24_opening_a_project_with_a_newer_recovery_copy_offers_to_restore_it() 
     // Saving makes project.json the newest state again: no more offer.
     press(&mut harness, egui::Modifiers::COMMAND, egui::Key::S);
     let after_save = Rc::new(RefCell::new(Script::default()));
-    let mut harness = start(
-        &device,
-        &temp.path().join("C.s4mpler"),
-        Vec::new(),
-        &after_save,
-    );
+    let mut harness = start(&device, &temp.path().join("C"), Vec::new(), &after_save);
     open(&mut harness, &after_save, &folder);
     assert!(after_save.borrow().restore_offers.is_empty());
     assert_eq!(harness.state().project(), &edited);
@@ -503,12 +459,7 @@ fn m1_ac_25_missing_and_changed_sources_are_marked_and_the_rest_stays_editable()
     std::fs::write(&wav, wav_bytes(4_410, 0.5)).expect("the WAV is written");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let mut harness = start(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        vec![wav],
-        &script,
-    );
+    let mut harness = start(&device, &temp.path().join("Untitled"), vec![wav], &script);
 
     open(&mut harness, &script, &folder);
 
@@ -558,7 +509,7 @@ fn m1_ac_25_missing_and_changed_sources_are_marked_and_the_rest_stays_editable()
     ));
 }
 
-/// The app with its untitled Project in `untitled`, after importing one WAV with ⌘I: a
+/// The app with its untitled Projects in `untitled`, after importing one WAV with ⌘I: a
 /// Project with unsaved changes. Returns the edited Project too.
 fn start_with_unsaved_import(
     device: &SimulatedDevice,
@@ -580,12 +531,8 @@ fn unsaved_changes_cancel_leaves_the_project_and_its_history_after_new() {
     let temp = tempfile::tempdir().expect("a temporary folder");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let (mut harness, edited) = start_with_unsaved_import(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        temp.path(),
-        &script,
-    );
+    let (mut harness, edited) =
+        start_with_unsaved_import(&device, &temp.path().join("Untitled"), temp.path(), &script);
     script
         .borrow_mut()
         .save_changes
@@ -608,7 +555,7 @@ fn unsaved_changes_dont_save_opens_the_picked_project_without_saving() {
     let temp = tempfile::tempdir().expect("a temporary folder");
     let other = temp.path().join("Beat.s4mpler");
     let saved = write_project(&other, &[("break.wav", 4_410)]);
-    let untitled = temp.path().join("Untitled.s4mpler");
+    let untitled = temp.path().join("Untitled");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
     let (mut harness, _) = start_with_unsaved_import(&device, &untitled, temp.path(), &script);
@@ -626,7 +573,10 @@ fn unsaved_changes_dont_save_opens_the_picked_project_without_saving() {
         "the picked Project opens"
     );
     assert_eq!(script.borrow().save_dialogs, 0, "nothing is saved");
-    assert!(!untitled.join("project.json").exists(), "nothing is saved");
+    assert!(
+        untitled_folders(&untitled).is_empty(),
+        "the untitled Project is deleted"
+    );
 }
 
 #[test]
@@ -635,12 +585,8 @@ fn unsaved_changes_save_on_an_untitled_project_saves_as_then_starts_the_new_one(
     let target = temp.path().join("Kicks.s4mpler");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let (mut harness, edited) = start_with_unsaved_import(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        temp.path(),
-        &script,
-    );
+    let (mut harness, edited) =
+        start_with_unsaved_import(&device, &temp.path().join("Untitled"), temp.path(), &script);
     {
         let mut script = script.borrow_mut();
         script.save_changes.push_back(SaveChanges::Save);
@@ -668,12 +614,8 @@ fn unsaved_changes_cancelling_save_as_cancels_the_new_project() {
     let temp = tempfile::tempdir().expect("a temporary folder");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let (mut harness, edited) = start_with_unsaved_import(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        temp.path(),
-        &script,
-    );
+    let (mut harness, edited) =
+        start_with_unsaved_import(&device, &temp.path().join("Untitled"), temp.path(), &script);
     {
         let mut script = script.borrow_mut();
         script.save_changes.push_back(SaveChanges::Save);
@@ -698,12 +640,7 @@ fn unsaved_changes_save_on_an_opened_project_saves_in_place_then_opens() {
     std::fs::write(&wav, wav_bytes(4_410, 0.5)).expect("the WAV is written");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let mut harness = start(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        vec![wav],
-        &script,
-    );
+    let mut harness = start(&device, &temp.path().join("Untitled"), vec![wav], &script);
     open(&mut harness, &script, &beat);
     press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
     let edited = harness.state().project().clone();
@@ -732,12 +669,8 @@ fn unsaved_changes_an_edit_undone_back_to_the_saved_state_doesnt_ask() {
     write_project(&beat, &[("break.wav", 4_410)]);
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let (mut harness, _) = start_with_unsaved_import(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        temp.path(),
-        &script,
-    );
+    let (mut harness, _) =
+        start_with_unsaved_import(&device, &temp.path().join("Untitled"), temp.path(), &script);
     press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Z);
 
     open(&mut harness, &script, &beat);
@@ -753,12 +686,8 @@ fn unsaved_changes_a_saved_project_doesnt_ask() {
     let target = temp.path().join("Kicks.s4mpler");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let (mut harness, _) = start_with_unsaved_import(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        temp.path(),
-        &script,
-    );
+    let (mut harness, _) =
+        start_with_unsaved_import(&device, &temp.path().join("Untitled"), temp.path(), &script);
     script
         .borrow_mut()
         .save_locations
@@ -795,12 +724,8 @@ fn unsaved_changes_quit_asks_and_cancel_keeps_the_app_running() {
     let temp = tempfile::tempdir().expect("a temporary folder");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let (mut harness, edited) = start_with_unsaved_import(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        temp.path(),
-        &script,
-    );
+    let (mut harness, edited) =
+        start_with_unsaved_import(&device, &temp.path().join("Untitled"), temp.path(), &script);
     script
         .borrow_mut()
         .save_changes
@@ -816,7 +741,7 @@ fn unsaved_changes_quit_asks_and_cancel_keeps_the_app_running() {
 #[test]
 fn unsaved_changes_quit_with_dont_save_quits_without_saving() {
     let temp = tempfile::tempdir().expect("a temporary folder");
-    let untitled = temp.path().join("Untitled.s4mpler");
+    let untitled = temp.path().join("Untitled");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
     let (mut harness, _) = start_with_unsaved_import(&device, &untitled, temp.path(), &script);
@@ -829,7 +754,10 @@ fn unsaved_changes_quit_with_dont_save_quits_without_saving() {
 
     assert!(harness.state().is_quitting());
     assert_eq!(script.borrow().save_changes_asked.len(), 1, "asked once");
-    assert!(!untitled.join("project.json").exists(), "nothing is saved");
+    assert!(
+        untitled_folders(&untitled).is_empty(),
+        "the untitled Project is deleted"
+    );
     // The close the quit asks for goes through without asking again.
     click_close_button(&mut harness);
     assert!(!close_cancelled(&harness));
@@ -841,12 +769,8 @@ fn unsaved_changes_the_close_button_asks_and_cancel_keeps_the_window() {
     let temp = tempfile::tempdir().expect("a temporary folder");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let (mut harness, edited) = start_with_unsaved_import(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        temp.path(),
-        &script,
-    );
+    let (mut harness, edited) =
+        start_with_unsaved_import(&device, &temp.path().join("Untitled"), temp.path(), &script);
     script
         .borrow_mut()
         .save_changes
@@ -866,12 +790,8 @@ fn unsaved_changes_the_close_button_with_save_saves_then_closes() {
     let target = temp.path().join("Kicks.s4mpler");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let (mut harness, edited) = start_with_unsaved_import(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        temp.path(),
-        &script,
-    );
+    let (mut harness, edited) =
+        start_with_unsaved_import(&device, &temp.path().join("Untitled"), temp.path(), &script);
     {
         let mut script = script.borrow_mut();
         script.save_changes.push_back(SaveChanges::Save);
@@ -895,12 +815,7 @@ fn unsaved_changes_quit_and_close_without_unsaved_changes_dont_ask() {
     let temp = tempfile::tempdir().expect("a temporary folder");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let mut harness = start(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        Vec::new(),
-        &script,
-    );
+    let mut harness = start(&device, &temp.path().join("Untitled"), Vec::new(), &script);
 
     click_close_button(&mut harness);
     assert!(!close_cancelled(&harness));
@@ -922,7 +837,7 @@ fn unsaved_changes_a_restored_recovery_copy_asks_before_new() {
     let crashed_script = Rc::new(RefCell::new(Script::default()));
     let mut crashed = start(
         &device,
-        &temp.path().join("Untitled.s4mpler"),
+        &temp.path().join("Untitled"),
         vec![wav],
         &crashed_script,
     );
@@ -936,7 +851,7 @@ fn unsaved_changes_a_restored_recovery_copy_asks_before_new() {
         restore: true,
         ..Script::default()
     }));
-    let mut harness = start(&device, &temp.path().join("A.s4mpler"), Vec::new(), &script);
+    let mut harness = start(&device, &temp.path().join("A"), Vec::new(), &script);
     open(&mut harness, &script, &folder);
     script
         .borrow_mut()
@@ -954,12 +869,7 @@ fn unsaved_changes_a_fader_drag_in_progress_counts_as_unsaved() {
     let temp = tempfile::tempdir().expect("a temporary folder");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let mut harness = start(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        Vec::new(),
-        &script,
-    );
+    let mut harness = start(&device, &temp.path().join("Untitled"), Vec::new(), &script);
     script
         .borrow_mut()
         .save_changes
@@ -1012,12 +922,7 @@ fn unsaved_changes_save_during_a_fader_drag_saves_the_dragged_value() {
     let target = temp.path().join("Kicks.s4mpler");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let mut harness = start(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        Vec::new(),
-        &script,
-    );
+    let mut harness = start(&device, &temp.path().join("Untitled"), Vec::new(), &script);
     {
         let mut script = script.borrow_mut();
         script.save_changes.push_back(SaveChanges::Save);
@@ -1061,12 +966,7 @@ fn unsaved_changes_dont_save_then_a_cancelled_open_keeps_the_recovery_copy() {
     let recovery = folder.join(".recovery/project.json");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let mut harness = start(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        vec![wav],
-        &script,
-    );
+    let mut harness = start(&device, &temp.path().join("Untitled"), vec![wav], &script);
     set_clock(&mut harness, 1_000.0);
     open(&mut harness, &script, &folder);
     press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
@@ -1097,12 +997,7 @@ fn unsaved_changes_an_edit_undone_before_quitting_leaves_no_restore_to_offer() {
     std::fs::write(&wav, wav_bytes(4_410, 0.5)).expect("the WAV is written");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let mut harness = start(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        vec![wav],
-        &script,
-    );
+    let mut harness = start(&device, &temp.path().join("Untitled"), vec![wav], &script);
     set_clock(&mut harness, 1_000.0);
     open(&mut harness, &script, &folder);
     press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
@@ -1119,12 +1014,7 @@ fn unsaved_changes_an_edit_undone_before_quitting_leaves_no_restore_to_offer() {
 
     assert!(script.borrow().save_changes_asked.is_empty(), "no question");
     let reopened = Rc::new(RefCell::new(Script::default()));
-    let mut harness = start(
-        &device,
-        &temp.path().join("A.s4mpler"),
-        Vec::new(),
-        &reopened,
-    );
+    let mut harness = start(&device, &temp.path().join("A"), Vec::new(), &reopened);
     open(&mut harness, &reopened, &folder);
     assert!(
         reopened.borrow().restore_offers.is_empty(),
@@ -1143,12 +1033,7 @@ fn unsaved_changes_quit_with_dont_save_leaves_no_recovery_copy_to_restore() {
     std::fs::write(&wav, wav_bytes(4_410, 0.5)).expect("the WAV is written");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let mut harness = start(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        vec![wav],
-        &script,
-    );
+    let mut harness = start(&device, &temp.path().join("Untitled"), vec![wav], &script);
     set_clock(&mut harness, 1_000.0);
     open(&mut harness, &script, &folder);
     press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
@@ -1168,12 +1053,7 @@ fn unsaved_changes_quit_with_dont_save_leaves_no_recovery_copy_to_restore() {
     drop(harness);
 
     let reopened = Rc::new(RefCell::new(Script::default()));
-    let mut harness = start(
-        &device,
-        &temp.path().join("A.s4mpler"),
-        Vec::new(),
-        &reopened,
-    );
+    let mut harness = start(&device, &temp.path().join("A"), Vec::new(), &reopened);
     open(&mut harness, &reopened, &folder);
     assert!(
         reopened.borrow().restore_offers.is_empty(),
@@ -1185,7 +1065,7 @@ fn unsaved_changes_quit_with_dont_save_leaves_no_recovery_copy_to_restore() {
 #[test]
 fn unsaved_changes_dont_save_starts_the_new_project_without_saving() {
     let temp = tempfile::tempdir().expect("a temporary folder");
-    let untitled = temp.path().join("Untitled.s4mpler");
+    let untitled = temp.path().join("Untitled");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
     let (mut harness, _) = start_with_unsaved_import(&device, &untitled, temp.path(), &script);
@@ -1199,7 +1079,10 @@ fn unsaved_changes_dont_save_starts_the_new_project_without_saving() {
     assert_eq!(script.borrow().save_changes_asked, ["Untitled"]);
     assert_eq!(harness.state().project(), &Project::new());
     assert_eq!(script.borrow().save_dialogs, 0, "nothing is saved");
-    assert!(!untitled.join("project.json").exists(), "nothing is saved");
+    assert!(
+        untitled_folders(&untitled).is_empty(),
+        "the untitled Project is deleted"
+    );
 }
 
 #[test]
@@ -1209,12 +1092,8 @@ fn unsaved_changes_cancel_leaves_the_project_and_its_history_after_open() {
     write_project(&other, &[("break.wav", 4_410)]);
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let (mut harness, edited) = start_with_unsaved_import(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        temp.path(),
-        &script,
-    );
+    let (mut harness, edited) =
+        start_with_unsaved_import(&device, &temp.path().join("Untitled"), temp.path(), &script);
     script
         .borrow_mut()
         .save_changes
@@ -1239,12 +1118,8 @@ fn unsaved_changes_quit_with_save_saves_then_quits() {
     let target = temp.path().join("Kicks.s4mpler");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
-    let (mut harness, edited) = start_with_unsaved_import(
-        &device,
-        &temp.path().join("Untitled.s4mpler"),
-        temp.path(),
-        &script,
-    );
+    let (mut harness, edited) =
+        start_with_unsaved_import(&device, &temp.path().join("Untitled"), temp.path(), &script);
     {
         let mut script = script.borrow_mut();
         script.save_changes.push_back(SaveChanges::Save);
@@ -1267,7 +1142,7 @@ fn unsaved_changes_quit_with_save_saves_then_quits() {
 #[test]
 fn unsaved_changes_the_close_button_with_dont_save_closes_without_saving() {
     let temp = tempfile::tempdir().expect("a temporary folder");
-    let untitled = temp.path().join("Untitled.s4mpler");
+    let untitled = temp.path().join("Untitled");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
     let (mut harness, _) = start_with_unsaved_import(&device, &untitled, temp.path(), &script);
@@ -1282,13 +1157,16 @@ fn unsaved_changes_the_close_button_with_dont_save_closes_without_saving() {
     assert!(!close_cancelled(&harness));
     assert!(harness.state().is_quitting());
     assert_eq!(script.borrow().save_dialogs, 0, "nothing is saved");
-    assert!(!untitled.join("project.json").exists(), "nothing is saved");
+    assert!(
+        untitled_folders(&untitled).is_empty(),
+        "the untitled Project is deleted"
+    );
 }
 
 #[test]
-fn save_as_from_an_untitled_project_removes_its_temporary_recovery_copy() {
+fn untitled_save_as_deletes_the_untitled_folder() {
     let temp = tempfile::tempdir().expect("a temporary folder");
-    let untitled = temp.path().join("Untitled.s4mpler");
+    let untitled = temp.path().join("Untitled");
     let target = temp.path().join("Kicks.s4mpler");
     let device = SimulatedDevice::new();
     let script = Rc::new(RefCell::new(Script::default()));
@@ -1296,7 +1174,9 @@ fn save_as_from_an_untitled_project_removes_its_temporary_recovery_copy() {
     set_clock(&mut harness, 1_000.0);
     set_clock(&mut harness, 1_060.0);
     assert!(
-        untitled.join(".recovery/project.json").exists(),
+        untitled_folder(&untitled)
+            .join(".recovery/project.json")
+            .exists(),
         "the untitled Project has a recovery copy"
     );
     script
@@ -1312,15 +1192,19 @@ fn save_as_from_an_untitled_project_removes_its_temporary_recovery_copy() {
 
     assert!(target.join("project.json").exists(), "the Project is saved");
     assert!(
-        !untitled.join(".recovery").exists(),
-        "the saved edits leave nothing to restore in the temporary folder"
+        target.join("sources/kick.wav").exists(),
+        "its Source is copied"
+    );
+    assert!(
+        untitled_folders(&untitled).is_empty(),
+        "the untitled folder is deleted"
     );
 }
 
 #[test]
 fn unsaved_changes_a_save_that_fails_cancels_the_action_and_keeps_everything() {
     let temp = tempfile::tempdir().expect("a temporary folder");
-    let untitled = temp.path().join("Untitled.s4mpler");
+    let untitled = temp.path().join("Untitled");
     // A Project folder can't be made inside a file.
     let blocker = temp.path().join("not a folder");
     std::fs::write(&blocker, b"").expect("the file is written");
@@ -1329,7 +1213,7 @@ fn unsaved_changes_a_save_that_fails_cancels_the_action_and_keeps_everything() {
     let (mut harness, edited) = start_with_unsaved_import(&device, &untitled, temp.path(), &script);
     set_clock(&mut harness, 1_000.0);
     set_clock(&mut harness, 1_060.0);
-    let recovery = untitled.join(".recovery/project.json");
+    let recovery = untitled_folder(&untitled).join(".recovery/project.json");
     let recovery_before = std::fs::read(&recovery).expect("a recovery copy");
     {
         let mut script = script.borrow_mut();
@@ -1360,4 +1244,266 @@ fn unsaved_changes_a_save_that_fails_cancels_the_action_and_keeps_everything() {
         &Project::new(),
         "the history is kept: undo takes the import back"
     );
+}
+
+/// Writes what a crash leaves of an untitled Project into `folder`: the Project of
+/// [`write_project`] with the Source `source`, only in a recovery copy written `age`
+/// ago. Returns the Project.
+fn write_crashed_project(folder: &Path, source: &str, age: Duration) -> Project {
+    let project = write_project(folder, &[(source, 4_410)]);
+    std::fs::remove_file(folder.join("project.json")).expect("project.json is removed");
+    project
+        .save_recovery(folder)
+        .expect("the recovery copy is written");
+    std::fs::File::options()
+        .write(true)
+        .open(folder.join(".recovery/project.json"))
+        .and_then(|copy| copy.set_modified(SystemTime::now() - age))
+        .expect("the recovery copy is dated");
+    project
+}
+
+/// A script whose offers to restore a recovery copy are answered with `restore`.
+fn restoring(restore: bool) -> Rc<RefCell<Script>> {
+    Rc::new(RefCell::new(Script {
+        restore,
+        ..Script::default()
+    }))
+}
+
+/// Asserts that an app launched now offers nothing to restore from `untitled`.
+fn assert_next_launch_offers_nothing(untitled: &Path) {
+    let script = restoring(false);
+    let harness = start(&SimulatedDevice::new(), untitled, Vec::new(), &script);
+    assert!(script.borrow().restore_offers.is_empty(), "nothing offered");
+    assert_eq!(harness.state().project(), &Project::new());
+}
+
+#[test]
+fn untitled_project_of_a_crashed_app_is_restored_on_launch_and_saving_asks_where() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let target = temp.path().join("Kicks.s4mpler");
+    let device = SimulatedDevice::new();
+    let crashed_script = Rc::new(RefCell::new(Script::default()));
+    let (mut crashed, edited) =
+        start_with_unsaved_import(&device, &untitled, temp.path(), &crashed_script);
+    set_clock(&mut crashed, 1_000.0);
+    set_clock(&mut crashed, 1_060.0);
+    // Dropped without Quit, as a crash ends it.
+    drop(crashed);
+
+    let script = restoring(true);
+    let mut harness = start(&device, &untitled, Vec::new(), &script);
+
+    assert_eq!(script.borrow().restore_offers, ["Untitled"]);
+    assert_eq!(harness.state().project(), &edited);
+    assert!(
+        label_exists(&harness, "kick.wav, 0:00 · 44.1 kHz · mono · 0 Chops"),
+        "the Source is read back"
+    );
+    script
+        .borrow_mut()
+        .save_locations
+        .push_back(Some(target.clone()));
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::S);
+    assert_eq!(script.borrow().save_dialogs, 1, "Save asks where");
+    assert_eq!(
+        OpenProject::load(&target)
+            .expect("the saved Project loads")
+            .project(),
+        &edited
+    );
+    assert!(target.join("sources/kick.wav").exists());
+    drop(harness);
+    assert_next_launch_offers_nothing(&untitled);
+}
+
+#[test]
+fn untitled_restore_brings_back_chops_and_pad_settings_as_unsaved_changes() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let folder = untitled.join("Untitled 1.s4mpler");
+    let left = write_crashed_project(&folder, "break.wav", Duration::ZERO);
+    let script = restoring(true);
+    let mut harness = start(&SimulatedDevice::new(), &untitled, Vec::new(), &script);
+
+    assert_eq!(harness.state().project(), &left);
+    assert!(label_exists(
+        &harness,
+        "break.wav, 0:00 · 44.1 kHz · mono · 1 Chop"
+    ));
+    assert!(
+        folder.join(".recovery/project.json").exists(),
+        "another crash would leave it to restore again"
+    );
+    script
+        .borrow_mut()
+        .save_changes
+        .push_back(SaveChanges::DontSave);
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::N);
+    assert_eq!(script.borrow().save_changes_asked, ["Untitled"]);
+    assert!(!folder.exists(), "Don't Save deletes the restored Project");
+}
+
+#[test]
+fn untitled_discard_deletes_the_newest_and_the_next_launch_offers_the_older_one() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    // Named against their age: the recovery copy's date tells which is the newest.
+    let older = untitled.join("Untitled 2.s4mpler");
+    let newest = untitled.join("Untitled 1.s4mpler");
+    let older_project = write_crashed_project(&older, "old.wav", Duration::from_secs(60));
+    write_crashed_project(&newest, "new.wav", Duration::ZERO);
+    let device = SimulatedDevice::new();
+
+    let discard = restoring(false);
+    let harness = start(&device, &untitled, Vec::new(), &discard);
+
+    assert_eq!(discard.borrow().restore_offers, ["Untitled"], "one offer");
+    assert_eq!(harness.state().project(), &Project::new());
+    assert!(!newest.exists(), "the discarded Project is deleted");
+    assert!(older.exists(), "the older one is kept");
+    drop(harness);
+
+    let restore = restoring(true);
+    let harness = start(&device, &untitled, Vec::new(), &restore);
+    assert_eq!(restore.borrow().restore_offers, ["Untitled"]);
+    assert_eq!(harness.state().project(), &older_project);
+}
+
+/// New, Open and Quit after Don't Save delete the whole untitled folder, its recovery
+/// copy and its Sources, and nothing is written there afterwards.
+#[test]
+fn untitled_folder_is_deleted_by_new_open_and_quit_after_dont_save() {
+    for key in [egui::Key::N, egui::Key::O, egui::Key::Q] {
+        let temp = tempfile::tempdir().expect("a temporary folder");
+        let untitled = temp.path().join("Untitled");
+        let other = temp.path().join("Beat.s4mpler");
+        write_project(&other, &[("break.wav", 4_410)]);
+        let device = SimulatedDevice::new();
+        let script = Rc::new(RefCell::new(Script::default()));
+        let (mut harness, _) = start_with_unsaved_import(&device, &untitled, temp.path(), &script);
+        set_clock(&mut harness, 1_000.0);
+        set_clock(&mut harness, 1_060.0);
+        let folder = untitled_folder(&untitled);
+        assert!(folder.join(".recovery/project.json").exists(), "{key:?}");
+        assert!(folder.join("sources/kick.wav").exists(), "{key:?}");
+        {
+            let mut script = script.borrow_mut();
+            script.save_changes.push_back(SaveChanges::DontSave);
+            script.projects.push_back(Some(other));
+        }
+
+        press(&mut harness, egui::Modifiers::COMMAND, key);
+        set_clock(&mut harness, 1_200.0);
+
+        assert!(untitled_folders(&untitled).is_empty(), "{key:?}");
+        drop(harness);
+        assert_next_launch_offers_nothing(&untitled);
+    }
+}
+
+#[test]
+fn untitled_folder_is_deleted_on_quit_when_its_edits_were_undone() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, _) = start_with_unsaved_import(&device, &untitled, temp.path(), &script);
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Z);
+    assert!(
+        untitled_folder(&untitled).join("sources/kick.wav").exists(),
+        "the undone import left its copy"
+    );
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Q);
+
+    assert!(script.borrow().save_changes_asked.is_empty(), "no question");
+    assert!(untitled_folders(&untitled).is_empty());
+}
+
+#[test]
+fn untitled_project_never_edited_leaves_no_folder_on_quit() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(&SimulatedDevice::new(), &untitled, Vec::new(), &script);
+    set_clock(&mut harness, 1_000.0);
+    set_clock(&mut harness, 1_060.0);
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Q);
+
+    assert!(harness.state().is_quitting());
+    assert!(untitled_folders(&untitled).is_empty());
+}
+
+#[test]
+fn untitled_folder_is_kept_when_open_is_cancelled_after_dont_save() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, edited) = start_with_unsaved_import(&device, &untitled, temp.path(), &script);
+    {
+        let mut script = script.borrow_mut();
+        script.save_changes.push_back(SaveChanges::DontSave);
+        script.projects.push_back(None);
+    }
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::O);
+
+    assert_eq!(harness.state().project(), &edited, "still open");
+    assert!(untitled_folder(&untitled).join("sources/kick.wav").exists());
+}
+
+#[test]
+fn untitled_folders_without_a_recovery_copy_are_deleted_on_launch() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let device = SimulatedDevice::new();
+    let crashed_script = Rc::new(RefCell::new(Script::default()));
+    let (crashed, _) = start_with_unsaved_import(&device, &untitled, temp.path(), &crashed_script);
+    drop(crashed);
+    assert_eq!(untitled_folders(&untitled).len(), 1, "left by the crash");
+
+    assert_next_launch_offers_nothing(&untitled);
+
+    assert!(untitled_folders(&untitled).is_empty());
+}
+
+#[test]
+fn untitled_project_open_in_another_running_app_is_neither_offered_nor_deleted() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (_running, _) = start_with_unsaved_import(&device, &untitled, temp.path(), &script);
+
+    assert_next_launch_offers_nothing(&untitled);
+
+    assert!(untitled_folder(&untitled).join("sources/kick.wav").exists());
+}
+
+#[test]
+fn untitled_recovery_copy_that_is_damaged_is_named_in_a_message_and_kept() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let folder = untitled.join("Untitled 1.s4mpler");
+    write_crashed_project(&folder, "break.wav", Duration::ZERO);
+    std::fs::write(folder.join(".recovery/project.json"), b"{").expect("the copy is damaged");
+
+    let harness = start(
+        &SimulatedDevice::new(),
+        &untitled,
+        Vec::new(),
+        &restoring(true),
+    );
+
+    assert!(label_exists(
+        &harness,
+        "Untitled 1.s4mpler can't be opened: its project.json is damaged."
+    ));
+    assert_eq!(harness.state().project(), &Project::new());
+    assert!(folder.join("sources/break.wav").exists());
 }

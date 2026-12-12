@@ -38,7 +38,7 @@ Each target is checked automatically on the CI runner (GitHub-hosted macOS, Appl
 - **NFR-3 UI frame time.** While a 15-minute Source is shown and playing, building and tessellating one UI frame takes at most 16.7 ms at the 95th percentile (60 fps).
 - **NFR-4 Import time.** A 15-minute, 44.1 kHz stereo MP3 becomes playable from its Chops within 3 s of the import starting. Analysis may finish later in the background. On the CI runner, the check takes the fastest of 3 imports, each into a fresh app and Project (#50).
 - **NFR-5 Memory.** Sources are held in memory as 32-bit float. When the Sources of a Project add up to more than 2 GB, the app warns the user.
-- **NFR-6 Crash safety.** The app writes a recovery copy of the open Project every 60 s; reopening a Project offers the recovery copy when it is newer than the saved one.
+- **NFR-6 Crash safety.** The app writes a recovery copy of the open Project every 60 s; reopening a Project offers the recovery copy when it is newer than the saved one. On launch, the app offers to restore the newest untitled Project that has a recovery copy.
 
 ## Cross-cutting decisions
 
@@ -72,7 +72,7 @@ Each target is checked automatically on the CI runner (GitHub-hosted macOS, Appl
 
 ### Project, history, settings
 
-- Project format: ADR-0006. Recovery copies live inside the Project folder.
+- Project format: ADR-0006. Recovery copies live inside the Project folder. An untitled Project lives in `~/Library/Application Support/s4mpler/Untitled/` until it is saved; its folder is deleted when it is closed without a crash, and on launch when it has no recovery copy.
 - Undo and redo cover every edit of the Project (Sources, Chops, Pad Settings, Patterns, Song, Master FX, Project Tempo), 200 levels deep. Playback, Recording in progress and app settings are not undoable.
 - App settings (output device, input device, buffer size 64/128/256/512, sample rate, active Kit, follow macOS Increase Contrast) live in `~/Library/Application Support/s4mpler/settings.json`, outside any Project.
 

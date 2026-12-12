@@ -5,12 +5,14 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eframe::egui;
-use s4mpler_project::{Edit, OpenProject, Project, SourceFrames};
+use s4mpler_project::{
+    Edit, OpenProject, Project, ProjectFileError, SourceFrames, UNTITLED, UntitledProjects,
+};
 
 use crate::audio::AudioOutput;
 use crate::engine_mapping::{chops_of, engine_pads_at, settings_of};
 use crate::pad_area::PadArea;
-use crate::project_files::{self, SaveChanges, untitled_project_folder};
+use crate::project_files::{self, SaveChanges};
 use crate::transport::first_source;
 use crate::{
     App, LoadedSource, RECOVERY_INTERVAL, SOURCES_MEMORY_WARNING, Transport, View, import,
@@ -21,7 +23,10 @@ impl App {
     /// reads its Sources and restarts audio with its Pads. A Source that can't be played
     /// is marked missing and named in a message, and its Chops stay silent.
     pub(crate) fn replace_project(&mut self, project: Project, folder: PathBuf, located: bool) {
-        Self::discard_recovery_copy(&self.project_folder);
+        // Opening the folder of the untitled Project itself must not delete it.
+        if self.project_located || folder != self.project_folder {
+            self.leave_project_folder();
+        }
         self.loaded.clear();
         self.missing.clear();
         self.import_messages.clear();
@@ -84,7 +89,7 @@ impl App {
     /// changes.
     pub(crate) fn new_project(&mut self) {
         if self.resolve_unsaved_changes() {
-            self.replace_project(Project::new(), untitled_project_folder(), false);
+            self.replace_project(Project::new(), self.untitled.new_folder(), false);
         }
     }
 
@@ -100,15 +105,49 @@ impl App {
     /// The user agreed to quit: the app closes, its Project's changes saved or discarded.
     pub(crate) fn start_quitting(&mut self) {
         self.quitting = true;
-        Self::discard_recovery_copy(&self.project_folder);
+        self.leave_project_folder();
     }
 
-    /// Removes the recovery copy in `folder` as the app leaves it: its changes were
-    /// saved, discarded or undone, so it holds nothing to restore.
-    fn discard_recovery_copy(folder: &Path) {
-        if let Err(err) = Project::discard_recovery(folder) {
+    /// Cleans up the Project's folder as the app leaves it: its changes were saved,
+    /// discarded or undone, so it holds nothing to restore. Removes the recovery copy of
+    /// a Project the user saved or opened, and the whole folder of an untitled one, whose
+    /// imported Sources are large.
+    fn leave_project_folder(&self) {
+        if !self.project_located {
+            Self::delete_untitled(&self.project_folder);
+        } else if let Err(err) = Project::discard_recovery(&self.project_folder) {
             tracing::warn!("the recovery copy can't be removed: {err}");
         }
+    }
+
+    /// Deletes the untitled Project in `folder`.
+    fn delete_untitled(folder: &Path) {
+        if let Err(err) = UntitledProjects::delete(folder) {
+            tracing::warn!("the untitled Project can't be deleted: {err}");
+        }
+    }
+
+    /// On launch, before the first frame: offers to restore the newest untitled Project
+    /// that a crash left with a recovery copy, and deletes those left without one.
+    /// Discarding the offered one deletes it, so the next launch offers an older one.
+    #[must_use]
+    pub fn offer_untitled_restore(mut self) -> Self {
+        match self.untitled.clean_up() {
+            Ok(Some(folder)) if (self.dialogs.offer_restore)(UNTITLED) => {
+                self.view = View::Chop;
+                match Project::load_recovery(&folder) {
+                    Ok(project) => {
+                        self.replace_project(project, folder, false);
+                        self.saved = None;
+                    }
+                    Err(err) => self.open_failed(&folder, &err),
+                }
+            }
+            Ok(Some(folder)) => Self::delete_untitled(&folder),
+            Ok(None) => {}
+            Err(err) => tracing::warn!("untitled Projects can't be looked up: {err}"),
+        }
+        self
     }
 
     /// Whether the Project has edits since it was last saved or opened, a Fader dragged
@@ -128,7 +167,7 @@ impl App {
         let name = if self.project_located {
             project_files::project_name(&self.project_folder)
         } else {
-            project_files::UNTITLED.to_owned()
+            UNTITLED.to_owned()
         };
         match (self.dialogs.ask_to_save_changes)(&name) {
             SaveChanges::Save => {
@@ -168,15 +207,18 @@ impl App {
                     self.saved = None;
                 }
             }
-            Err(err) => {
-                tracing::warn!("{} can't be opened: {err}", folder.display());
-                self.project_messages = vec![format!(
-                    "{} can't be opened: {}.",
-                    project_files::display_name(&folder),
-                    project_files::open_failure_reason(&err)
-                )];
-            }
+            Err(err) => self.open_failed(&folder, &err),
         }
+    }
+
+    /// Says in a message why the Project in `folder` can't be opened.
+    fn open_failed(&mut self, folder: &Path, err: &ProjectFileError) {
+        tracing::warn!("{} can't be opened: {err}", folder.display());
+        self.project_messages = vec![format!(
+            "{} can't be opened: {}.",
+            project_files::display_name(folder),
+            project_files::open_failure_reason(err)
+        )];
     }
 
     /// File > Save: saves where the Project was opened or last saved, or asks where.
@@ -191,7 +233,7 @@ impl App {
 
     /// File > Save As…: saves the Project, with copies of its Sources, into a folder the
     /// user picks, and keeps working there. Returns whether it saved. Saving an untitled
-    /// Project removes the recovery copy in its temporary folder.
+    /// Project deletes the untitled folder it was kept in.
     pub(crate) fn save_project_as(&mut self) -> bool {
         let Some(folder) = (self.dialogs.pick_save_location)() else {
             return false;
@@ -210,7 +252,7 @@ impl App {
         let untitled = (!self.project_located).then(|| self.project_folder.clone());
         let saved = self.save_into(folder);
         if saved && let Some(untitled) = untitled {
-            Self::discard_recovery_copy(&untitled);
+            Self::delete_untitled(&untitled);
         }
         saved
     }
