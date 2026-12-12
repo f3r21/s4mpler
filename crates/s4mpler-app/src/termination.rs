@@ -72,9 +72,9 @@ pub fn termination_requests(
 }
 
 /// Shows the app, hidden or behind another one, and asks macOS to make it the active app,
-/// so that the user sees the dialog that is about to open. Both happen only once the run
-/// loop goes on, after the frame. Does nothing off the main thread, where the tests run
-/// the app.
+/// so that the user sees the dialog that is about to open. The window may show only once the
+/// run loop goes on, after the frame. Does nothing off the main thread, where the tests
+/// run the app.
 pub(crate) fn come_to_front() {
     if let Some(mtm) = MainThreadMarker::new() {
         let app = NSApplication::sharedApplication(mtm);

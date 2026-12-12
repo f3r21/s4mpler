@@ -115,10 +115,11 @@ impl App {
     /// after [`FRONT_TIMEOUT`].
     pub(crate) fn answer_termination_requests(&mut self, ctx: &egui::Context) {
         loop {
+            let must_ask = !self.quitting && self.has_unsaved_changes();
             let (reply, ask_by) = if let Some(waiting) = self.waiting_termination.take() {
                 waiting
             } else if let Ok(reply) = self.termination_requests.try_recv() {
-                if !self.quitting && self.has_unsaved_changes() {
+                if must_ask {
                     termination::come_to_front();
                 }
                 (reply, Instant::now() + FRONT_TIMEOUT)
@@ -126,8 +127,7 @@ impl App {
                 return;
             };
             let left = ask_by.saturating_duration_since(Instant::now());
-            if !self.quitting && self.has_unsaved_changes() && !is_in_front(ctx) && !left.is_zero()
-            {
+            if must_ask && !is_in_front(ctx) && !left.is_zero() {
                 self.waiting_termination = Some((reply, ask_by));
                 ctx.request_repaint_after(left);
                 return;
