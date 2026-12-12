@@ -1201,6 +1201,108 @@ fn untitled_save_as_deletes_the_untitled_folder() {
     );
 }
 
+/// Saves the Project as `target` with ⇧⌘S.
+fn save_as(harness: &mut Harness<'_, App>, script: &Rc<RefCell<Script>>, target: &Path) {
+    script
+        .borrow_mut()
+        .save_locations
+        .push_back(Some(target.to_owned()));
+    press(
+        harness,
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Key::S,
+    );
+}
+
+/// Asserts that the Project saved in `folder` opens as `project`, with every Source.
+fn assert_opens_whole(folder: &Path, project: &Project) {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(&SimulatedDevice::new(), temp.path(), Vec::new(), &script);
+    open(&mut harness, &script, folder);
+    assert_eq!(harness.state().project(), project);
+    assert!(
+        harness
+            .query_by_label_contains("its Chops can't play.")
+            .is_none(),
+        "no Source is missing"
+    );
+}
+
+#[test]
+fn untitled_save_as_inside_the_untitled_folder_keeps_the_saved_project() {
+    for through_symlink in [false, true] {
+        let temp = tempfile::tempdir().expect("a temporary folder");
+        let untitled = temp.path().join("Untitled");
+        let device = SimulatedDevice::new();
+        let script = Rc::new(RefCell::new(Script::default()));
+        let (mut harness, edited) =
+            start_with_unsaved_import(&device, &untitled, temp.path(), &script);
+        let mut parent = untitled_folder(&untitled);
+        if through_symlink {
+            let link = temp.path().join("Link");
+            std::os::unix::fs::symlink(&parent, &link).expect("the symlink is made");
+            parent = link;
+        }
+        let target = parent.join("Kicks.s4mpler");
+
+        save_as(&mut harness, &script, &target);
+        press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Q);
+        drop(harness);
+
+        assert_next_launch_offers_nothing(&untitled);
+        assert_opens_whole(&target, &edited);
+    }
+}
+
+#[test]
+fn untitled_folder_opened_through_a_symlink_is_kept() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let device = SimulatedDevice::new();
+    let script = restoring(true);
+    let (mut harness, edited) = start_with_unsaved_import(&device, &untitled, temp.path(), &script);
+    set_clock(&mut harness, 1_000.0);
+    set_clock(&mut harness, 1_060.0);
+    let link = temp.path().join("Link.s4mpler");
+    std::os::unix::fs::symlink(untitled_folder(&untitled), &link).expect("the symlink is made");
+    script
+        .borrow_mut()
+        .save_changes
+        .push_back(SaveChanges::DontSave);
+
+    open(&mut harness, &script, &link);
+
+    assert_eq!(script.borrow().restore_offers, ["Link"]);
+    assert_eq!(harness.state().project(), &edited, "the restored Project");
+    assert!(
+        link.join("sources/kick.wav").exists(),
+        "its Source is still in the folder"
+    );
+}
+
+#[test]
+fn untitled_save_as_keeps_the_source_of_an_undone_import_for_redo() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let target = temp.path().join("Kicks.s4mpler");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, edited) = start_with_unsaved_import(&device, &untitled, temp.path(), &script);
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Z);
+
+    save_as(&mut harness, &script, &target);
+    press(
+        &mut harness,
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        egui::Key::Z,
+    );
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::S);
+
+    assert_eq!(harness.state().project(), &edited, "the import is redone");
+    assert_opens_whole(&target, &edited);
+}
+
 #[test]
 fn unsaved_changes_a_save_that_fails_cancels_the_action_and_keeps_everything() {
     let temp = tempfile::tempdir().expect("a temporary folder");

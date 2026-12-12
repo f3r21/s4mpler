@@ -14,8 +14,8 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// Name of the Project file inside a Project folder.
 pub(crate) const PROJECT_FILE: &str = "project.json";
 /// Folders every Project folder holds (ADR-0006).
-const SOURCES_FOLDER: &str = "sources";
-const RECORDINGS_FOLDER: &str = "recordings";
+pub(crate) const SOURCES_FOLDER: &str = "sources";
+pub(crate) const RECORDINGS_FOLDER: &str = "recordings";
 /// Folder of a Project folder that holds the recovery copy of `project.json`.
 pub(crate) const RECOVERY_FOLDER: &str = ".recovery";
 

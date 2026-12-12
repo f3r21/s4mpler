@@ -81,6 +81,11 @@ pub fn display_name(path: &Path) -> String {
     )
 }
 
+/// Whether `a` and `b` are the same folder, reached through a symlink or not.
+pub fn is_same_folder(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+
 /// `path` with the `.s4mpler` extension added when it has another one or none.
 pub fn with_project_extension(path: PathBuf) -> PathBuf {
     if path
@@ -179,7 +184,11 @@ pub fn load_source(
 /// # Errors
 ///
 /// When a file can't be copied.
-pub fn copy_sources(from: &Path, to: &Path, sources: &[Source]) -> std::io::Result<()> {
+pub fn copy_sources<'a>(
+    from: &Path,
+    to: &Path,
+    sources: impl IntoIterator<Item = &'a Source>,
+) -> std::io::Result<()> {
     let target = to.join(SOURCES_FOLDER);
     std::fs::create_dir_all(&target)?;
     for source in sources {

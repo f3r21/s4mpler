@@ -666,3 +666,24 @@ fn untitled_delete_removes_the_whole_folder_but_never_a_saved_project() {
     assert!(!untitled.exists());
     assert!(saved.join("project.json").exists());
 }
+
+#[test]
+fn untitled_delete_keeps_a_project_saved_inside_the_folder() {
+    let temp = tempfile::tempdir().expect("temporary folder");
+    let untitled = write_untitled(temp.path(), "Untitled 1.s4mpler", Duration::ZERO);
+    let inside = [
+        untitled.join("Beat.s4mpler"),
+        untitled.join("sources/Kicks.s4mpler"),
+    ];
+    for saved in &inside {
+        Project::new().save(saved).expect("save");
+    }
+
+    UntitledProjects::delete(&untitled).expect("delete");
+
+    for saved in &inside {
+        assert!(saved.join("project.json").exists(), "{}", saved.display());
+    }
+    assert!(!untitled.join(".recovery").exists(), "nothing to restore");
+    assert!(!untitled.join("sources/break.wav").exists());
+}

@@ -24,7 +24,7 @@ impl App {
     /// is marked missing and named in a message, and its Chops stay silent.
     pub(crate) fn replace_project(&mut self, project: Project, folder: PathBuf, located: bool) {
         // Opening the folder of the untitled Project itself must not delete it.
-        if self.project_located || folder != self.project_folder {
+        if self.project_located || !project_files::is_same_folder(&folder, &self.project_folder) {
             self.leave_project_folder();
         }
         self.loaded.clear();
@@ -231,9 +231,10 @@ impl App {
         }
     }
 
-    /// File > Save As…: saves the Project, with copies of its Sources, into a folder the
-    /// user picks, and keeps working there. Returns whether it saved. Saving an untitled
-    /// Project deletes the untitled folder it was kept in.
+    /// File > Save As…: saves the Project, with copies of its Sources and of those a redo
+    /// can bring back, into a folder the user picks, and keeps working there. Returns
+    /// whether it saved. Saving an untitled Project deletes the untitled folder it was
+    /// kept in.
     pub(crate) fn save_project_as(&mut self) -> bool {
         let Some(folder) = (self.dialogs.pick_save_location)() else {
             return false;
@@ -243,7 +244,11 @@ impl App {
             && let Err(err) = project_files::copy_sources(
                 &self.project_folder,
                 &folder,
-                self.project.project().sources(),
+                self.project
+                    .project()
+                    .sources()
+                    .iter()
+                    .chain(self.project.undone_sources()),
             )
         {
             self.save_failed(&folder, &err);

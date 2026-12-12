@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::project::{PROJECT_FILE, RECOVERY_FOLDER};
+use crate::project::{PROJECT_FILE, RECORDINGS_FOLDER, RECOVERY_FOLDER, SOURCES_FOLDER};
 use crate::{Project, ProjectFileError};
 
 /// The name of a Project that was never saved.
@@ -107,7 +107,8 @@ impl UntitledProjects {
 
     /// Deletes the untitled Project in `folder`, if the folder exists: its recovery copy
     /// first, so an interrupted deletion leaves nothing to restore. A folder that holds
-    /// a `project.json` is kept: the user saved a Project there.
+    /// a `project.json` is kept: the user saved a Project there. So is every other folder
+    /// inside it, which may be a Project the user saved there.
     ///
     /// # Errors
     ///
@@ -118,10 +119,28 @@ impl UntitledProjects {
             return Ok(());
         }
         Project::discard_recovery(folder)?;
-        match fs::remove_dir_all(folder) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(failed(error)),
-            _ => Ok(()),
+        for sub in [SOURCES_FOLDER, RECORDINGS_FOLDER] {
+            delete_files(&folder.join(sub)).map_err(failed)?;
         }
+        delete_files(folder).map_err(failed)
+    }
+}
+
+/// Deletes the files in `folder`, then `folder` itself unless it still holds folders.
+fn delete_files(folder: &Path) -> io::Result<()> {
+    let entries = match fs::read_dir(folder) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    match fs::remove_dir(folder) {
+        Err(error) if error.kind() != io::ErrorKind::DirectoryNotEmpty => Err(error),
+        _ => Ok(()),
     }
 }
 
