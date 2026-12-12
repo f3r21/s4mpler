@@ -586,7 +586,7 @@ fn the_whole_pad_settings_panel_fits_the_window_above_the_shortcut_bar() {
     let mut harness = start_app_with_project(&device, project, sources);
     harness.get_by_label("Pad A1, key 1, Chop 500 ms").click();
     harness.run();
-    let window = Rect::from_min_size(Pos2::ZERO, s4mpler_app::WINDOW_SIZE);
+    let window = Rect::from_min_size(Pos2::ZERO, s4mpler_app::window_size());
     let space = s4mpler_ui::tokens().space;
     // The bar's inner margin lies above its keys.
     let bar_top = harness.get_by_label("⌘Z UNDO").rect().top() - space.s2;

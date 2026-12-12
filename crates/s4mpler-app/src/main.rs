@@ -1,8 +1,8 @@
 //! The s4mpler app: opens the main window on the default output device.
 
 use s4mpler_app::{
-    APP_NAME, App, IMPORT_EXTENSIONS, ProjectDialogs, SaveChanges, WINDOW_SIZE,
-    default_settings_path, default_untitled_directory, install_menu_bar, move_to_trash,
+    APP_NAME, App, IMPORT_EXTENSIONS, ProjectDialogs, SaveChanges, default_settings_path,
+    default_untitled_directory, install_menu_bar, move_to_trash, window_size,
 };
 use s4mpler_project::{PROJECT_EXTENSION, UNTITLED};
 
@@ -16,7 +16,7 @@ const CANCEL: &str = "Cancel";
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default().with_inner_size(WINDOW_SIZE),
+        viewport: eframe::egui::ViewportBuilder::default().with_inner_size(window_size()),
         ..eframe::NativeOptions::default()
     };
     eframe::run_native(

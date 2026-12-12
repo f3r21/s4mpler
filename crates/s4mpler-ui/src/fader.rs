@@ -11,9 +11,7 @@ use egui::{
 use crate::active_kit;
 use crate::choice::keep_arrows;
 use crate::readout::{Readout, ReadoutAlign};
-use crate::tokens::{
-    FADER_LABEL_WIDTH, FADER_READOUT_WIDTH, FADER_THUMB_HEIGHT, FADER_TICK_HEIGHT, tokens,
-};
+use crate::tokens::tokens;
 use crate::unit::Unit;
 use crate::widgets::corner;
 
@@ -261,9 +259,11 @@ impl Widget for Fader<'_> {
         let tokens = tokens();
         let height = tokens.size.control_h;
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-        let label = Rect::from_min_size(row.min, vec2(FADER_LABEL_WIDTH, height));
-        let readout =
-            Rect::from_min_max(pos2(row.right() - FADER_READOUT_WIDTH, row.top()), row.max);
+        let label = Rect::from_min_size(row.min, vec2(tokens.component.fader_label_w, height));
+        let readout = Rect::from_min_max(
+            pos2(row.right() - tokens.component.fader_readout_w, row.top()),
+            row.max,
+        );
         let track = Rect::from_min_max(
             pos2(label.right() + tokens.space.s2, row.top()),
             pos2(readout.left() - tokens.space.s4, row.bottom()),
@@ -367,7 +367,7 @@ impl Widget for Fader<'_> {
                     origin,
                     Rect::from_center_size(
                         pos2(origin, track.center().y),
-                        vec2(0.0, FADER_TICK_HEIGHT),
+                        vec2(0.0, tokens.component.fader_tick_h),
                     )
                     .y_range(),
                     Stroke::new(tokens.size.stroke, colors.edge),
@@ -375,7 +375,7 @@ impl Widget for Fader<'_> {
             }
             let thumb = Rect::from_center_size(
                 pos2(thumb_x, track.center().y),
-                vec2(thumb_width, FADER_THUMB_HEIGHT),
+                vec2(thumb_width, tokens.component.fader_thumb_h),
             );
             painter.rect_filled(thumb, corner(tokens.radius.r0), colors.text);
             if response.has_focus() {

@@ -66,7 +66,7 @@ Rules every Kit keeps, checked when a Kit is saved or imported (the app warns an
 
 **Space.** 4 px grid: `space-1` inside readouts, `space-2` between controls, `space-3` between rows, `space-4` panel padding, `space-6` between regions.
 
-**Shape.** `radius-1` everywhere. LEDs are 6 px squares (`led`), never circles. Fader thumbs are 6 × 14 px bars.
+**Shape.** `radius-1` everywhere. LEDs are 6 px squares (`led`), never circles. Fader thumbs are 6 × 14 px bars (`fader-thumb` × `fader-thumb-h`).
 
 **States.** Rest: `raised` fill, `edge` border. Hover: border `text-3`. Pressed: fill `line`. Latched (on): fill `text`, label `ground`. Disabled: label `edge`, no border change, no hover. Focus: 2 px `focus` ring, 2 px offset. Selected Pad or Chop: 1–2 px border in its Pad colour (Chop) or `text` (Pad).
 

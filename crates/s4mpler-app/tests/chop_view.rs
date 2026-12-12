@@ -272,7 +272,7 @@ fn m1_ac_06_the_zoom_shows_the_selected_chop_with_margins_and_the_strip_marks_it
         zoom.left() + zoom.width() * 2.0 / 3.0,
     );
     // Its edges' grab tabs reach half their width past each edge.
-    let tab = s4mpler_ui::ZOOM_TAB_WIDTH / 2.0 + 1.0;
+    let tab = s4mpler_ui::tokens().component.zoom_tab_w / 2.0 + 1.0;
     assert!(
         (left - third).abs() <= tab && (right - two_thirds).abs() <= tab,
         "A5 spans {third}..{two_thirds} of the Zoom: {left}..{right}"
@@ -706,7 +706,7 @@ fn the_whole_chop_view_with_all_16_pads_of_the_bank_fits_the_window() {
     let mut harness = chop_view(&device);
     harness.get_by_label("Chop A5, 1.00 s").click();
     harness.run();
-    let window = Rect::from_min_size(Pos2::ZERO, s4mpler_app::WINDOW_SIZE);
+    let window = Rect::from_min_size(Pos2::ZERO, s4mpler_app::window_size());
 
     let pads: Vec<Rect> = harness
         .get_all_by_label_contains("Pad A")
@@ -747,7 +747,7 @@ fn the_whole_chop_view_with_all_16_pads_of_the_bank_fits_the_window() {
     let ruler_height = tokens.text.value_sm.line_height + tokens.space.s1;
     // The Zoom is the main editing surface: at least 160 tall with its ruler, and at
     // least the least height its widget keeps.
-    let least = s4mpler_ui::ZOOM_MIN_HEIGHT.max(160.0);
+    let least = tokens.component.zoom_min_h.max(160.0);
     assert!(
         zoom.height() + ruler_height >= least,
         "the Zoom's ruler ({ruler_height}) and well ({zoom:?}) are at least {least} tall"
@@ -942,7 +942,7 @@ fn m1_ac_31_move_to_pad_moves_the_selected_chop_to_a_pad_of_another_bank_in_one_
         .get_by_role_and_label(Role::RadioButton, "C")
         .click();
     harness.run();
-    let window = Rect::from_min_size(Pos2::ZERO, s4mpler_app::WINDOW_SIZE);
+    let window = Rect::from_min_size(Pos2::ZERO, s4mpler_app::window_size());
     for (role, name) in [
         (Role::RadioButton, "A"),
         (Role::Button, "C1"),

@@ -32,12 +32,7 @@ pub use led_toggle::LedToggle;
 pub use readout::{Readout, ReadoutAlign};
 pub use source_item::{SourceItem, SourceItemState};
 pub use tokens::{
-    BUTTON_GLYPH, CHOP_STRIP_ENTRY_MAX_WIDTH, CHOP_STRIP_HEIGHT, FADER_LABEL_WIDTH,
-    FADER_READOUT_WIDTH, FADER_THUMB_HEIGHT, FADER_TICK_HEIGHT, OVERVIEW_HEIGHT,
-    OVERVIEW_MARKER_HEIGHT, PAD_BAR_HEIGHT, PAD_DROP_DASH, PAD_DROP_GAP, PAD_H_LARGE,
-    PAD_WAVEFORM_HEIGHT, Radius, SELECT_GLYPH, SOURCE_LIST_WIDTH, Sizes, Spacing, Tokens,
-    TypeStyle, TypeStyles, Typeface, ZOOM_HEIGHT, ZOOM_MIN_HEIGHT, ZOOM_RULER_SPACING,
-    ZOOM_TAB_HEIGHT, ZOOM_TAB_WIDTH, ZOOM_TINT, tokens,
+    ComponentSizes, Radius, Sizes, Spacing, Tokens, TypeStyle, TypeStyles, Typeface, tokens,
 };
 pub use unit::Unit;
 pub use waveform::{

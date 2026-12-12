@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use eframe::egui;
 use s4mpler_ui::{
-    Button, CHOP_STRIP_HEIGHT, Choice, ChopMark, ChopStrip, ChopStripEntry, Fader, Glyph, KeyCap,
-    KeyLegend, LedToggle, OVERVIEW_HEIGHT, Overview, OverviewState, Pad, PadDrop, PadPosition,
-    PadSize, PadState, PadTone, Readout, SOURCE_LIST_WIDTH, Segmented, Select, SourceItem,
-    SourceItemState, Unit, WaveFrame, Waveform, ZOOM_HEIGHT, Zoom, ZoomState, active_kit, tokens,
+    Button, Choice, ChopMark, ChopStrip, ChopStripEntry, Fader, Glyph, KeyCap, KeyLegend,
+    LedToggle, Overview, OverviewState, Pad, PadDrop, PadPosition, PadSize, PadState, PadTone,
+    Readout, Segmented, Select, SourceItem, SourceItemState, Unit, WaveFrame, Waveform, Zoom,
+    ZoomState, active_kit, tokens,
 };
 
 /// Room a KeyLegend story is drawn in: the Chop View's keys, the most a view lists, in
@@ -40,7 +40,9 @@ pub const CONTROL_STORY_SIZE: egui::Vec2 = egui::vec2(180.0, 60.0);
 
 /// Room a SourceItem story is drawn in: the Sources list's width, one row high, plus
 /// padding. A gallery canvas, not a design value.
-pub const SOURCE_ITEM_STORY_SIZE: egui::Vec2 = egui::vec2(SOURCE_LIST_WIDTH, 88.0);
+fn source_item_story_size() -> egui::Vec2 {
+    egui::vec2(tokens().component.source_list_w, 88.0)
+}
 
 /// One widget in one state.
 #[derive(Clone, Debug, PartialEq)]
@@ -886,11 +888,15 @@ impl Story {
             StoryInput::Pad(_, PadSize::Large) => LARGE_STORY_SIZE,
             StoryInput::Pad(_, PadSize::Compact) | StoryInput::KeyCap(_) => STORY_SIZE,
             StoryInput::Segmented { .. } | StoryInput::Select { .. } => CHOICE_STORY_SIZE,
-            StoryInput::SourceItem(_) => SOURCE_ITEM_STORY_SIZE,
+            StoryInput::SourceItem(_) => source_item_story_size(),
             StoryInput::Button(_) => BUTTON_STORY_SIZE,
-            StoryInput::Overview(_) => egui::vec2(WAVE_STORY_WIDTH, OVERVIEW_HEIGHT + 32.0),
-            StoryInput::Zoom(_) => egui::vec2(WAVE_STORY_WIDTH, ZOOM_HEIGHT + 52.0),
-            StoryInput::ChopStrip(_) => egui::vec2(WAVE_STORY_WIDTH, CHOP_STRIP_HEIGHT + 32.0),
+            StoryInput::Overview(_) => {
+                egui::vec2(WAVE_STORY_WIDTH, tokens().component.overview_h + 32.0)
+            }
+            StoryInput::Zoom(_) => egui::vec2(WAVE_STORY_WIDTH, tokens().component.zoom_h + 52.0),
+            StoryInput::ChopStrip(_) => {
+                egui::vec2(WAVE_STORY_WIDTH, tokens().component.chop_strip_h + 32.0)
+            }
             StoryInput::Fader { .. } => FADER_STORY_SIZE,
             StoryInput::Readout { .. } | StoryInput::LedToggle { .. } => CONTROL_STORY_SIZE,
             StoryInput::KeyLegend(_) => KEY_LEGEND_STORY_SIZE,
