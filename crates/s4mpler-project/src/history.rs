@@ -69,14 +69,14 @@ impl OpenProject {
         press: PadPress,
         quantize: Quantize,
     ) -> Result<Option<Hit>, EditError> {
-        let into = self
+        let target = self
             .project
             .pattern(pattern)
             .ok_or(EditError::UnknownPattern(pattern))?;
-        let Some(hit) = press.to_hit(into, quantize) else {
+        let Some(hit) = press.to_hit(target, quantize) else {
             return Ok(None);
         };
-        if into.find_hit(hit.pad, hit.tick).is_ok() {
+        if target.find_hit(hit.pad, hit.tick).is_ok() {
             return Ok(None);
         }
         self.apply(Edit::AddHit { pattern, hit })?;

@@ -1,6 +1,9 @@
 //! Overdub: the Hit that a Pad press during recording becomes, with Quantize.
 
+use crate::pattern::TICKS_PER_QUARTER;
 use crate::{Hit, PadId, Pattern, Ticks, Velocity};
+
+const SIXTEENTH: Ticks = Ticks(TICKS_PER_QUARTER / 4);
 
 /// When something happened in a Pattern, in ticks from the start of a pass. Unlike
 /// [`Ticks`] it falls between ticks too, is negative before the pass (in the Count-in),
@@ -8,7 +11,7 @@ use crate::{Hit, PadId, Pattern, Ticks, Velocity};
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 pub struct PatternTime(pub f64);
 
-/// The Step that recorded Hits move to, or none.
+/// The resolution whose Steps recorded Hits move to, or off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quantize {
     Off,
@@ -25,12 +28,12 @@ impl Quantize {
     fn step(self) -> Option<Ticks> {
         match self {
             Self::Off => None,
-            Self::Quarter => Some(Ticks(960)),
-            Self::Eighth => Some(Ticks(480)),
-            Self::Sixteenth => Some(Ticks(240)),
-            Self::ThirtySecond => Some(Ticks(120)),
-            Self::EighthTriplet => Some(Ticks(320)),
-            Self::SixteenthTriplet => Some(Ticks(160)),
+            Self::Quarter => Some(Ticks(TICKS_PER_QUARTER)),
+            Self::Eighth => Some(Ticks(TICKS_PER_QUARTER / 2)),
+            Self::Sixteenth => Some(SIXTEENTH),
+            Self::ThirtySecond => Some(Ticks(TICKS_PER_QUARTER / 8)),
+            Self::EighthTriplet => Some(Ticks(TICKS_PER_QUARTER / 3)),
+            Self::SixteenthTriplet => Some(Ticks(TICKS_PER_QUARTER / 6)),
         }
     }
 }
@@ -40,8 +43,9 @@ impl Quantize {
 pub struct PadPress {
     pub pad: PadId,
     pub pressed: PatternTime,
-    /// When a Gate Pad was released, past the Pattern's end if it was held across the
-    /// loop point; `None` for a One-shot Pad, which plays on whenever it is released.
+    /// When the Pad was released, if it was in Gate mode when pressed: past the Pattern's
+    /// end if it was held across the loop point. `None` if it was in One-shot mode, where
+    /// the release doesn't matter.
     pub released: Option<PatternTime>,
 }
 
@@ -81,7 +85,7 @@ impl PadPress {
     /// or 1/16 when Quantize is off.
     fn length(self, pattern_length: Ticks, quantize: Quantize) -> Ticks {
         let Some(released) = self.released else {
-            return quantize.step().unwrap_or(Ticks(240));
+            return quantize.step().unwrap_or(SIXTEENTH);
         };
         let step = quantize.step().unwrap_or(Ticks(1));
         let held = released.0 - self.pressed.0;

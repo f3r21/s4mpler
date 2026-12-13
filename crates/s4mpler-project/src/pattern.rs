@@ -6,7 +6,7 @@ use crate::pad::bounded;
 use crate::{OutOfRange, PadId};
 
 /// Ticks in a quarter note.
-const TICKS_PER_QUARTER: u32 = 960;
+pub(crate) const TICKS_PER_QUARTER: u32 = 960;
 
 /// A position or length inside a Pattern, in ticks: 960 to a quarter note.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
