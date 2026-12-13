@@ -120,8 +120,8 @@ pub enum Edit {
     AddSongEntry(SongEntry),
     /// Removes the Song Entry at an index of [`Project::song`].
     RemoveSongEntry(usize),
-    /// Moves the Song Entry at index `from` of [`Project::song`] so that it ends up at
-    /// index `to`. The others keep their order.
+    /// Moves the Song Entry at index `from` of [`Project::song`] to index `to`. `to` is
+    /// its index after the move; the others keep their order.
     MoveSongEntry { from: usize, to: usize },
     /// Sets how many times the Song Entry at `index` of [`Project::song`] repeats.
     SetSongEntryRepeats { index: usize, repeats: Repeats },
@@ -177,7 +177,7 @@ pub(crate) enum Undo {
     RemoveSource(SourceId),
     RestorePads(Vec<(PadId, Pad)>),
     RemovePattern(PatternId),
-    InsertPattern {
+    RestoreDeletedPattern {
         index: usize,
         pattern: Pattern,
         /// The Song when it still had the Song Entries of `pattern`.
@@ -396,7 +396,7 @@ impl Project {
                 }
                 let song = self.song.clone();
                 self.song.retain(|entry| entry.pattern != *id);
-                Ok(Undo::InsertPattern {
+                Ok(Undo::RestoreDeletedPattern {
                     index,
                     pattern: self.patterns.remove(index),
                     song,
@@ -504,7 +504,7 @@ impl Project {
                 }
             }
             Undo::RemovePattern(id) => self.patterns.retain(|pattern| pattern.id != id),
-            Undo::InsertPattern {
+            Undo::RestoreDeletedPattern {
                 index,
                 pattern,
                 song,
