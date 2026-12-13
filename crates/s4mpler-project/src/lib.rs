@@ -6,6 +6,7 @@
 //! the Project's `sources/` folder and adds them with [`Edit::AddSource`].
 
 mod history;
+mod overdub;
 mod pad;
 mod pattern;
 mod project;
@@ -14,6 +15,7 @@ mod source;
 mod untitled;
 
 pub use history::{HISTORY_DEPTH, OpenProject};
+pub use overdub::{PadPress, PatternTime, Quantize};
 pub use pad::{
     Attack, Bank, Cents, ChokeGroup, Cutoff, Filter, FilterType, OutOfRange, PADS_PER_BANK, Pad,
     PadId, PadSettings, Pan, Release, Resonance, Semitones, TriggerMode, UnknownPad, VoiceMode,

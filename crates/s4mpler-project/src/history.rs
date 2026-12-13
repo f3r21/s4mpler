@@ -4,7 +4,9 @@ use std::collections::VecDeque;
 use std::path::Path;
 
 use crate::project::Undo;
-use crate::{Applied, Edit, EditError, Project, ProjectFileError, Source};
+use crate::{
+    Applied, Edit, EditError, Hit, PadPress, PatternId, Project, ProjectFileError, Quantize, Source,
+};
 
 /// How many edits the history can undo.
 pub const HISTORY_DEPTH: usize = 200;
@@ -56,6 +58,29 @@ impl OpenProject {
         self.record(edit, undo);
         self.redo.clear();
         Ok(applied)
+    }
+
+    /// Records `press` into a Pattern as one edit, moved as `quantize` says, and returns
+    /// the Hit it added. Returns `None`, and changes neither the Project nor the history,
+    /// when the press was too early in the Count-in or its Pad already has a Hit there.
+    pub fn record_hit(
+        &mut self,
+        pattern: PatternId,
+        press: PadPress,
+        quantize: Quantize,
+    ) -> Result<Option<Hit>, EditError> {
+        let target = self
+            .project
+            .pattern(pattern)
+            .ok_or(EditError::UnknownPattern(pattern))?;
+        let Some(hit) = press.to_hit(target, quantize) else {
+            return Ok(None);
+        };
+        if target.find_hit(hit.pad, hit.tick).is_ok() {
+            return Ok(None);
+        }
+        self.apply(Edit::AddHit { pattern, hit })?;
+        Ok(Some(hit))
     }
 
     /// Undoes the most recent edit. Returns `false` when there is none.
