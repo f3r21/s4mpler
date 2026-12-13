@@ -13,6 +13,15 @@
 
 Both need `jq`. They don't see files written by shell commands, so CI stays the enforcement point.
 
+## /code-review before every pull request
+
+Run Claude Code's built-in `/code-review` on the branch before `land-ticket` opens the PR:
+
+- `/code-review high` when the diff touches `crates/s4mpler-engine` or any code reachable from the audio callback (ADR-0005).
+- `/code-review medium` for everything else.
+
+It hunts correctness bugs and, from `medium` up, broken rules of this file and `AGENTS.md`. Spec and `CONTRIBUTING.md` conformance are checked by `ticket-review` in CI, so there is no need to run that one locally too.
+
 ## /goal for tickets with a checkable end
 
 For a ticket whose acceptance criteria are tests, set the finish line with `/goal` instead of re-prompting. The evaluator only reads the conversation and runs nothing, so the condition asks for the output to be shown. For example:

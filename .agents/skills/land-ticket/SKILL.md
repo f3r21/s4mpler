@@ -11,7 +11,7 @@ One ticket per branch; the branch is done and committed. Run each `gh` and `git 
 
 - The ticket is labelled `ready-for-agent`: `gh issue view <N> --json labels --jq '[.labels[].name]'`. If it is still `needs-triage`, stop and tell the maintainer.
 - `cargo xtask ci` passes (in Claude Code's sandbox, see AGENTS.md, Commands, for the GPU snapshot tests).
-- The `code-review` skill has run against `master` and every finding is fixed, or answered in the PR body.
+- The branch has had its bug review (AGENTS.md, Review; `/code-review` in Claude Code) and every finding is fixed, or answered in the PR body.
 
 ## 2. Open the pull request
 
@@ -25,7 +25,7 @@ One ticket per branch; the branch is done and committed. Run each `gh` and `git 
 `gh pr checks <PR> --watch --required`
 
 - A failure in `ci` or `m0-scenario`: read the log (`gh run view <run-id> --log-failed`), fix on the branch, push, and wait again.
-- `claude-review` with blocking findings: fix them or answer each in a PR comment, push, and wait again.
+- `claude-review` (the `ticket-review` skill) with blocking findings: fix them or answer each in a PR comment, push, and wait again.
 - `snapshot-gate` failing because snapshot files changed: stop. Only the maintainer adds `snapshots-approved` (ADR-0011). Tell them which snapshots changed.
 - The same check failing three times in a row: stop and tell the maintainer what fails.
 
