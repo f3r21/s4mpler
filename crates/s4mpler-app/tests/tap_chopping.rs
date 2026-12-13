@@ -15,7 +15,7 @@ use s4mpler_project::{
     Bank, Channels, Chop, ContentHash, Edit, OpenProject, PadId, Project, Source, SourceFrames,
     SourceId,
 };
-use support::{BUFFER_FRAMES, SimulatedDevice, start_app_with_project};
+use support::{BUFFER_FRAMES, SimulatedDevice, at_full_velocity, start_app_with_project};
 
 const RATE: u64 = 48_000;
 /// The Source lasts 1 s.
@@ -118,10 +118,11 @@ fn chop_on(harness: &Harness<'static, App>, number: u8) -> Option<[u64; 2]> {
     Some([chop.start.0, chop.end.0])
 }
 
-/// Plays `key` once and returns the first buffer the device plays, then stops the Pad.
+/// Plays `key` once and returns the first buffer the device plays, at full velocity, then
+/// stops the Pad.
 fn play(harness: &mut Harness<'static, App>, device: &SimulatedDevice, key: Key) -> Vec<[f32; 2]> {
     press(harness, key);
-    let played = device.render_buffer();
+    let played = at_full_velocity(&device.render_buffer());
     harness.key_press_modifiers(Modifiers::SHIFT, key);
     harness.run();
     play_buffers(device, 2);
@@ -133,7 +134,7 @@ fn plays_from(played: &[[f32; 2]], start: u64) -> bool {
     played[..4]
         .iter()
         .enumerate()
-        .all(|(offset, frame)| frame[0] == sample(start + offset as u64))
+        .all(|(offset, frame)| (frame[0] - sample(start + offset as u64)).abs() <= 1e-6)
 }
 
 /// Taps T at 40, 100 and 133 buffers into the Source and stops it at 180.

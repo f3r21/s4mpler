@@ -1,11 +1,11 @@
-//! The real-time engine: 64 Pads and the Voices they start.
+//! The real-time engine: 64 Pads, the Voices they start and the Pattern that plays them.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{
-    Filter, FilterType, FrameCount, PadId, PadSettings, Pads, SampleRate, StereoBuffer,
-    TriggerMode, VoiceMode,
+    Filter, FilterType, FrameCount, Hit, PadId, PadSettings, Pads, Pattern, ProjectTempo,
+    SampleRate, StereoBuffer, TriggerMode, Velocity, VoiceMode,
 };
 
 /// At most this many Voices sound at once, besides stolen Voices in their 2 ms fade.
@@ -64,7 +64,7 @@ struct Voice {
     stage: Stage,
     /// The fall to silence the Voice is in, if any.
     fade: Option<Fade>,
-    /// The gain of the left and right channel, from volume and pan.
+    /// The gain of the left and right channel, from volume, pan and velocity.
     gains: [f32; 2],
     /// Whether the Voice plays its Chop from the end.
     reverse: bool,
@@ -158,8 +158,15 @@ impl Fade {
 }
 
 impl Voice {
-    /// A Voice of `pad` with its Pad Settings, played at `sample_rate`.
-    fn new(pad: PadId, started: u64, settings: &PadSettings, sample_rate: SampleRate) -> Self {
+    /// A Voice of `pad` with its Pad Settings, started at `velocity` and played at
+    /// `sample_rate`.
+    fn new(
+        pad: PadId,
+        velocity: Velocity,
+        started: u64,
+        settings: &PadSettings,
+        sample_rate: SampleRate,
+    ) -> Self {
         // 10^(dB / 20); −∞ dB gives silence.
         let volume = 10_f32.powf(settings.volume / 20.0);
         let pan = f32::from(settings.pan.clamp(-100, 100)) / 100.0;
@@ -176,7 +183,7 @@ impl Voice {
             attack: frames_in(settings.attack, sample_rate),
             stage: Stage::Sounding,
             fade: None,
-            gains: balance.map(|gain| gain * volume),
+            gains: balance.map(|gain| gain * volume * velocity.gain()),
             reverse: settings.reverse,
             loop_crossfade: settings
                 .looping
@@ -301,7 +308,42 @@ struct SourcePlayer {
     playing: bool,
 }
 
-/// Plays the 64 Pads and the shown Source. Lives on the audio thread once built.
+/// A Pattern as it plays in a loop.
+#[derive(Debug)]
+struct PatternPlayer {
+    pattern: Pattern,
+    tempo: ProjectTempo,
+    /// Frames rendered since playback started.
+    played: u64,
+    /// Where the current pass starts, in ticks since playback started.
+    pass_start: u64,
+    /// The index of the next Hit to start in the current pass.
+    next: usize,
+}
+
+impl PatternPlayer {
+    /// The next Hit and the frames left until it starts; `None` in a Pattern without
+    /// Hits.
+    fn next_hit(&self, sample_rate: SampleRate) -> Option<(Hit, u64)> {
+        let hit = *self.pattern.hits().get(self.next)?;
+        // From the start of playback, not from the last pass, so no error builds up.
+        let start = self
+            .tempo
+            .frame_at(self.pass_start + u64::from(hit.tick.0), sample_rate);
+        Some((hit, start - self.played))
+    }
+
+    /// Moves on to the Hit after the next one, in the next pass after the last.
+    fn advance(&mut self) {
+        self.next += 1;
+        if self.next == self.pattern.hits().len() {
+            self.next = 0;
+            self.pass_start += u64::from(self.pattern.length());
+        }
+    }
+}
+
+/// Plays the 64 Pads, a Pattern and the shown Source. Lives on the audio thread once built.
 ///
 /// Every method but [`Engine::new`] runs on the audio thread and never allocates,
 /// frees, locks or blocks (ADR-0005).
@@ -321,6 +363,8 @@ pub struct Engine {
     started: u64,
     /// The Source last played, if any.
     source: Option<SourcePlayer>,
+    /// The playing Pattern, if any.
+    pattern: Option<PatternPlayer>,
 }
 
 impl Engine {
@@ -346,35 +390,17 @@ impl Engine {
             replaced: std::array::from_fn(|_| None),
             started: 0,
             source: None,
+            pattern: None,
         })
     }
 
-    /// Starts a Voice of `pad` at the next frame [`Engine::process`] renders. A Pad
-    /// without a Chop stays silent. When [`MAX_VOICES`] already sound, the oldest
-    /// Voice in release or fading out or, if none is, the oldest Voice makes room: it
-    /// fades out over 2 ms beside the others.
+    /// Starts a Voice of `pad` at the next frame [`Engine::process`] renders, at
+    /// (`velocity` / 127)² times the Pad's gain. A Pad without a Chop stays silent. When
+    /// [`MAX_VOICES`] already sound, the oldest Voice in release or fading out or, if
+    /// none is, the oldest Voice makes room: it fades out over 2 ms beside the others.
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
-    pub fn press_pad(&mut self, pad: PadId) {
-        real_time(|| {
-            let settings = self.pads[pad].settings;
-            if self.pads[pad].chop.is_none() {
-                return;
-            }
-            if settings.voice_mode == VoiceMode::Mono {
-                self.stop_voices(|voice, _| voice == pad);
-            }
-            if let Some(group) = settings.choke_group {
-                self.stop_voices(|voice, pads| {
-                    voice != pad && pads[voice].settings.choke_group == Some(group)
-                });
-            }
-            let slot = self.free_slot();
-            if let Some(voice) = self.voices[slot].take() {
-                self.steal(voice);
-            }
-            self.voices[slot] = Some(Voice::new(pad, self.started, &settings, self.sample_rate));
-            self.started += 1;
-        });
+    pub fn press_pad(&mut self, pad: PadId, velocity: Velocity) {
+        real_time(|| self.start_voice(pad, velocity));
     }
 
     /// Starts the release stage of the sounding Voices of `pad` if it is a Gate Pad.
@@ -519,59 +545,142 @@ impl Engine {
         })
     }
 
+    /// Plays `pattern` in a loop at `tempo`, from its start at the next frame
+    /// [`Engine::process`] renders. Each Hit plays its Pad as [`Engine::press_pad`] does,
+    /// at the frame of its tick; Hits at the same frame start in Pad order, after the
+    /// presses at that frame. Returns the Pattern played before, if any: the caller
+    /// drops it off the audio thread (ADR-0005).
+    #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn play_pattern(&mut self, pattern: Pattern, tempo: ProjectTempo) -> Option<Pattern> {
+        real_time(|| {
+            let player = PatternPlayer {
+                pattern,
+                tempo,
+                played: 0,
+                pass_start: 0,
+                next: 0,
+            };
+            self.pattern.replace(player).map(|old| old.pattern)
+        })
+    }
+
     /// Renders the next `out.len()` frames into `out`.
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn process(&mut self, out: &mut [[f32; 2]]) {
         real_time(|| {
-            out.fill([0.0, 0.0]);
-            for slot in self.voices.iter_mut().chain(&mut self.stolen) {
-                let Some(voice) = slot else { continue };
-                let chop = match voice.chop {
-                    ChopSlot::Pad => &self.pads[voice.pad].chop,
-                    ChopSlot::Replaced(index) => &self.replaced[index],
-                };
-                let Some(chop) = chop else {
-                    *slot = None;
-                    continue;
-                };
-                let chop = chop.frames();
-                for frame in out.iter_mut() {
-                    let Some(mut sample) = voice.next_frame(chop) else {
-                        *slot = None;
-                        break;
-                    };
-                    if let Some(filter) = &mut voice.filter {
-                        sample = filter.process(sample);
-                    }
-                    let [left, right] = sample;
-                    if voice.fade.is_some_and(|fade| fade.elapsed >= fade.length) {
-                        *slot = None;
-                        break;
-                    }
-                    let gain = voice.gain();
-                    frame[0] += left * gain * voice.gains[0];
-                    frame[1] += right * gain * voice.gains[1];
-                    voice.played += 1;
-                    if let Some(fade) = &mut voice.fade {
-                        fade.elapsed += 1;
-                    }
-                }
-            }
-            if let Some(player) = self.source.as_mut().filter(|player| player.playing) {
-                let frames = player.audio.frames();
-                let rest = frames.get(player.position..).unwrap_or_default();
-                for (frame, &[left, right]) in out.iter_mut().zip(rest) {
-                    frame[0] += left;
-                    frame[1] += right;
-                }
-                player.position += out.len().min(rest.len());
-                player.playing = player.position < frames.len();
+            let mut rest = out;
+            // Nothing starts in an empty buffer: a press may still come before the Hits
+            // of the next frame.
+            while !rest.is_empty() {
+                let frames = self.start_hits(rest.len());
+                let (now, later) = rest.split_at_mut(frames);
+                self.render(now);
+                rest = later;
             }
         });
     }
 }
 
 impl Engine {
+    /// Starts the Hits of the playing Pattern due at the next frame. Returns how many of
+    /// the next `limit` frames to render before the Hits after those.
+    fn start_hits(&mut self, limit: usize) -> usize {
+        loop {
+            let Some(player) = &mut self.pattern else {
+                return limit;
+            };
+            match player.next_hit(self.sample_rate) {
+                Some((hit, 0)) => {
+                    player.advance();
+                    self.start_voice(hit.pad, hit.velocity);
+                }
+                next => {
+                    let frames = next.map_or(limit, |(_, wait)| {
+                        usize::try_from(wait).map_or(limit, |wait| wait.min(limit))
+                    });
+                    player.played += frames as u64;
+                    return frames;
+                }
+            }
+        }
+    }
+
+    /// Renders the next `out.len()` frames of the Voices and the Source into `out`.
+    fn render(&mut self, out: &mut [[f32; 2]]) {
+        out.fill([0.0, 0.0]);
+        for slot in self.voices.iter_mut().chain(&mut self.stolen) {
+            let Some(voice) = slot else { continue };
+            let chop = match voice.chop {
+                ChopSlot::Pad => &self.pads[voice.pad].chop,
+                ChopSlot::Replaced(index) => &self.replaced[index],
+            };
+            let Some(chop) = chop else {
+                *slot = None;
+                continue;
+            };
+            let chop = chop.frames();
+            for frame in out.iter_mut() {
+                let Some(mut sample) = voice.next_frame(chop) else {
+                    *slot = None;
+                    break;
+                };
+                if let Some(filter) = &mut voice.filter {
+                    sample = filter.process(sample);
+                }
+                let [left, right] = sample;
+                if voice.fade.is_some_and(|fade| fade.elapsed >= fade.length) {
+                    *slot = None;
+                    break;
+                }
+                let gain = voice.gain();
+                frame[0] += left * gain * voice.gains[0];
+                frame[1] += right * gain * voice.gains[1];
+                voice.played += 1;
+                if let Some(fade) = &mut voice.fade {
+                    fade.elapsed += 1;
+                }
+            }
+        }
+        if let Some(player) = self.source.as_mut().filter(|player| player.playing) {
+            let frames = player.audio.frames();
+            let rest = frames.get(player.position..).unwrap_or_default();
+            for (frame, &[left, right]) in out.iter_mut().zip(rest) {
+                frame[0] += left;
+                frame[1] += right;
+            }
+            player.position += out.len().min(rest.len());
+            player.playing = player.position < frames.len();
+        }
+    }
+
+    /// [`Engine::press_pad`], also for a Hit.
+    fn start_voice(&mut self, pad: PadId, velocity: Velocity) {
+        let settings = self.pads[pad].settings;
+        if self.pads[pad].chop.is_none() {
+            return;
+        }
+        if settings.voice_mode == VoiceMode::Mono {
+            self.stop_voices(|voice, _| voice == pad);
+        }
+        if let Some(group) = settings.choke_group {
+            self.stop_voices(|voice, pads| {
+                voice != pad && pads[voice].settings.choke_group == Some(group)
+            });
+        }
+        let slot = self.free_slot();
+        if let Some(voice) = self.voices[slot].take() {
+            self.steal(voice);
+        }
+        self.voices[slot] = Some(Voice::new(
+            pad,
+            velocity,
+            self.started,
+            &settings,
+            self.sample_rate,
+        ));
+        self.started += 1;
+    }
+
     /// The index of a free Voice slot, or of the Voice to steal when none is free.
     fn free_slot(&self) -> usize {
         let oldest = |in_release: bool| {

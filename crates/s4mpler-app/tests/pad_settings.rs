@@ -14,7 +14,9 @@ use s4mpler_project::{
     Bank, Channels, Chop, ContentHash, Edit, OpenProject, PadId, Project, Source, SourceFrames,
     SourceId,
 };
-use support::{BUFFER_FRAMES, SimulatedDevice, start_app_with_project, wav::read_golden};
+use support::{
+    BUFFER_FRAMES, SimulatedDevice, at_full_velocity, start_app_with_project, wav::read_golden,
+};
 
 const SAMPLE_RATE: u32 = 48_000;
 
@@ -96,8 +98,10 @@ fn play_a1(
     played
 }
 
-/// Fails unless `played` matches `expected` within `tolerance`, frame by frame.
+/// Fails unless `played`, by keys and taken to full velocity, matches `expected` within
+/// `tolerance`, frame by frame.
 fn assert_matches(played: &[[f32; 2]], expected: &[[f32; 2]], tolerance: f32, what: &str) {
+    let played = at_full_velocity(played);
     assert_eq!(played.len(), expected.len(), "{what}: frame count");
     for (frame, (played, expected)) in played.iter().zip(expected).enumerate() {
         for channel in 0..2 {
