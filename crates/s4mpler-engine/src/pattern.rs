@@ -139,15 +139,15 @@ pub struct Hit {
     pub tick: Tick,
     pub pad: PadId,
     pub velocity: Velocity,
-    /// How long after its start the Hit releases its Voice if the Pad is a Gate Pad, also
-    /// past the Pattern's end. One-shot Pads don't use it.
+    /// How long a Gate Pad is held, also past the Pattern's end. One-shot Pads don't use
+    /// it.
     pub length: TickCount,
 }
 
 impl Hit {
     /// The tick at which the Hit ends, counted from the start of the pass it plays in.
-    pub(crate) fn end(&self) -> u32 {
-        self.tick.0.saturating_add(self.length.0)
+    pub(crate) fn end(&self) -> Tick {
+        Tick(self.tick.0.saturating_add(self.length.0))
     }
 }
 

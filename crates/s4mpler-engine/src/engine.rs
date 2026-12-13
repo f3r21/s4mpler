@@ -244,10 +244,16 @@ impl Voice {
         )
     }
 
-    /// The frames from `position`, where the Pattern is, until the Hit that started the
-    /// Voice ends at `tempo`; `None` when no Hit's end releases the Voice: a key or a click
-    /// started it, the Trigger Mode `mode` of its Pad is One-shot, or it is already falling
-    /// to silence.
+    /// Whether a Hit started the Voice, not a key or a click.
+    fn started_by_hit(&self) -> bool {
+        self.hit_end.is_some()
+    }
+
+    /// The frames until the end of its Hit releases the Voice, if it does.
+    ///
+    /// The Pattern is at `position` and plays at `tempo`; `mode` is the Trigger Mode of the
+    /// Voice's Pad. `None` when a key or a click started the Voice, its Pad is One-shot, or
+    /// it is already falling to silence.
     fn frames_until_hit_end(
         &self,
         mode: TriggerMode,
@@ -396,7 +402,7 @@ pub struct Engine {
     started: u64,
     /// The Source last played, if any.
     source: Option<SourcePlayer>,
-    /// The playing Pattern, if any.
+    /// The Pattern last played, if any.
     pattern: Option<PatternPlayer>,
 }
 
@@ -442,7 +448,7 @@ impl Engine {
     pub fn release_pad(&mut self, pad: PadId) {
         real_time(|| {
             self.release_voices(|voice, mode| {
-                voice.pad == pad && voice.hit_end.is_none() && mode == TriggerMode::Gate
+                voice.pad == pad && !voice.started_by_hit() && mode == TriggerMode::Gate
             });
         });
     }
@@ -708,7 +714,7 @@ impl Engine {
             }
             if let Some(&hit) = player.pattern.hits().get(player.next) {
                 player.next += 1;
-                let end = PatternPosition::of_tick(hit.end(), self.sample_rate);
+                let end = PatternPosition::of_tick(hit.end().0, self.sample_rate);
                 self.start_voice(hit.pad, hit.velocity, Some(end));
             } else {
                 let start = player.start_next_pass(self.sample_rate);
@@ -843,7 +849,7 @@ impl Engine {
 
     /// Starts the release stage of every sounding Voice started by a Hit.
     fn release_hits(&mut self) {
-        self.release_voices(|voice, _| voice.hit_end.is_some());
+        self.release_voices(|voice, _| voice.started_by_hit());
     }
 
     /// Starts the release stage of every sounding Voice that `releases` accepts, given

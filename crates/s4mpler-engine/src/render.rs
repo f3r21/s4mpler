@@ -14,7 +14,8 @@ pub enum PadEvent {
         velocity: Velocity,
         at: OutputFrame,
     },
-    /// `pad` is released at `at`: its Voices enter release if it is a Gate Pad.
+    /// `pad` is released at `at`: the Voices its presses started enter release if it is a
+    /// Gate Pad.
     Release { pad: PadId, at: OutputFrame },
     /// `pad` is stopped at `at`: every Voice of it fades out within 2 ms.
     Stop { pad: PadId, at: OutputFrame },
