@@ -26,16 +26,25 @@ pub enum TimeSignature {
 }
 
 impl TimeSignature {
-    /// The length of one bar, in ticks.
-    const fn bar_ticks(self) -> u32 {
-        let (numerator, denominator) = match self {
+    /// The beats of one bar and the part of a whole note each lasts.
+    const fn fraction(self) -> (u32, u32) {
+        match self {
             Self::ThreeFour => (3, 4),
             Self::FourFour => (4, 4),
             Self::FiveFour => (5, 4),
             Self::SixEight => (6, 8),
             Self::SevenEight => (7, 8),
-        };
-        numerator * 4 * TICKS_PER_QUARTER / denominator
+        }
+    }
+
+    /// The length of one beat of the denominator, in ticks.
+    const fn beat_ticks(self) -> u32 {
+        4 * TICKS_PER_QUARTER / self.fraction().1
+    }
+
+    /// The length of one bar, in ticks.
+    const fn bar_ticks(self) -> u32 {
+        self.fraction().0 * self.beat_ticks()
     }
 }
 
@@ -114,7 +123,7 @@ impl Swing {
             let percent = 2 * i64::from(self.amount.0 - SwingAmount::STRAIGHT.0);
             FineTicks(percent * FineTicks::of_ticks(step).0 / 100)
         } else {
-            FineTicks(0)
+            FineTicks::ZERO
         }
     }
 }
@@ -172,6 +181,8 @@ impl ProjectTempo {
 pub(crate) struct FineTicks(i64);
 
 impl FineTicks {
+    pub(crate) const ZERO: Self = Self(0);
+
     const PER_TICK: i64 = 50;
 
     fn of_ticks(ticks: u32) -> Self {
@@ -194,8 +205,6 @@ impl Add for FineTicks {
 pub(crate) struct PatternPosition(i64);
 
 impl PatternPosition {
-    pub(crate) const START: Self = Self(0);
-
     /// The position of `ticks` at `sample_rate`.
     pub(crate) fn new(ticks: FineTicks, sample_rate: SampleRate) -> Self {
         Self(ticks.0 * (600 / FineTicks::PER_TICK) * i64::from(sample_rate.hz()))
@@ -250,6 +259,8 @@ pub struct Pattern {
     length: u32,
     /// The length of one bar, in ticks.
     bar: u32,
+    /// The length of one beat of the Time Signature's denominator, in ticks.
+    beat: u32,
     swing: Swing,
     /// In the order they play: by when they start, with Swing, then by Pad.
     hits: Vec<Hit>,
@@ -283,6 +294,7 @@ impl Pattern {
         Ok(Self {
             length,
             bar,
+            beat: time_signature.beat_ticks(),
             swing: Swing::STRAIGHT,
             hits,
         })
@@ -302,6 +314,21 @@ impl Pattern {
     /// The length of one pass.
     pub(crate) fn length(&self) -> FineTicks {
         FineTicks::of_ticks(self.length)
+    }
+
+    /// The length of one beat of the Time Signature's denominator.
+    pub(crate) fn beat(&self) -> FineTicks {
+        FineTicks::of_ticks(self.beat)
+    }
+
+    /// Where a Count-in starts: one bar before the Pattern.
+    pub(crate) fn count_in_start(&self) -> FineTicks {
+        FineTicks(-FineTicks::of_ticks(self.bar).0)
+    }
+
+    /// Whether a bar starts at `position`.
+    pub(crate) fn is_bar_start(&self, position: FineTicks) -> bool {
+        position.0 % FineTicks::of_ticks(self.bar).0 == 0
     }
 
     /// When `hit` starts, with Swing, from the start of the pass it plays in.

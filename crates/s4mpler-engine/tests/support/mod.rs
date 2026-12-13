@@ -13,7 +13,7 @@ mod wav;
 
 use std::path::PathBuf;
 
-use s4mpler_engine::StereoBuffer;
+use s4mpler_engine::{SampleRate, StereoBuffer};
 use wav::{read_golden, wav_spec};
 
 #[global_allocator]
@@ -61,6 +61,33 @@ pub fn assert_matches_golden(name: &str, actual: &StereoBuffer, tolerance: f32) 
     assert!(
         difference <= tolerance,
         "{name}: sample {index} differs by {difference} (tolerance {tolerance})"
+    );
+}
+
+/// Fails unless `frame` is round(`tick` / 960 × 60 / T × `sample_rate`), with T being
+/// `tenths` / 10 BPM and halves rounded up. Checks the definition of rounding on whole
+/// numbers instead of dividing: the exact position is `tick` × 600 × rate over
+/// 960 × tenths, and it lies from half a frame before `frame` to less than half after.
+pub fn assert_frame_of_tick(frame: u64, tick: u64, tenths: u16, sample_rate: SampleRate) {
+    assert_frame_of_tenth_ticks(frame, 10 * tick, tenths, sample_rate);
+}
+
+/// [`assert_frame_of_tick`] for a position in tenths of a tick, where Swing can put a Hit.
+pub fn assert_frame_of_tenth_ticks(
+    frame: u64,
+    tenth_ticks: u64,
+    tenths: u16,
+    sample_rate: SampleRate,
+) {
+    let exact = i128::from(tenth_ticks) * 60 * i128::from(sample_rate.hz());
+    let one_frame = 960 * i128::from(tenths);
+    let twice_the_error = 2 * (exact - i128::from(frame) * one_frame);
+    assert!(
+        (-one_frame..one_frame).contains(&twice_the_error),
+        "tick {} at {tenths} tenths of a BPM and {} Hz started at frame {frame}, not at {}",
+        tenth_ticks as f64 / 10.0,
+        sample_rate.hz(),
+        exact as f64 / one_frame as f64
     );
 }
 

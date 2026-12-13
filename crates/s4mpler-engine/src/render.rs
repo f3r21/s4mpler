@@ -1,11 +1,12 @@
 //! Offline render: the engine driven by timed events instead of a device.
 
 use crate::{
-    Engine, EngineError, FrameCount, OutputFrame, PadId, Pads, Pattern, ProjectTempo, SampleRate,
-    StereoBuffer, Velocity,
+    Engine, EngineError, FrameCount, Metronome, OutputFrame, PadId, Pads, Pattern, ProjectTempo,
+    SampleRate, StereoBuffer, Velocity,
 };
 
-/// Something that happens to a Pad, or to the playing Pattern, at a given output frame.
+/// Something that happens to a Pad, to the playing Pattern or to the Metronome, at a given
+/// output frame.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PadEvent {
     /// `pad` is pressed at `velocity`: a Voice of it starts at `at`.
@@ -27,9 +28,9 @@ pub enum PadEvent {
         chop: Option<StereoBuffer>,
         at: OutputFrame,
     },
-    /// `pattern` is queued at `at`: it plays from the end of the current pass, in place of
-    /// any Pattern queued before. At the frame a pass starts, it still makes that pass.
-    /// Does nothing when no Pattern plays.
+    /// `pattern` is queued at `at`: it plays from the end of the current pass, or of the
+    /// Count-in, in place of any Pattern queued before. At the frame a pass starts, it still
+    /// makes that pass. Does nothing when no Pattern plays.
     QueuePattern { pattern: Pattern, at: OutputFrame },
     /// The Project Tempo becomes `tempo` at `at`: the playing Pattern goes on from the
     /// exact position it reached. Does nothing when no Pattern plays.
@@ -40,6 +41,18 @@ pub enum PadEvent {
     /// The playing Pattern stops at `at`, before its Hits at that frame: every Voice a Hit
     /// started enters release. Does nothing when no Pattern plays.
     StopPattern { at: OutputFrame },
+    /// `pattern` starts at `at` with a Count-in, at `tempo`, in place of any Pattern that
+    /// plays.
+    CountIn {
+        pattern: Pattern,
+        tempo: ProjectTempo,
+        at: OutputFrame,
+    },
+    /// The Metronome plays as `metronome` from `at` on, a beat at that frame included.
+    SetMetronome {
+        metronome: Metronome,
+        at: OutputFrame,
+    },
 }
 
 impl PadEvent {
@@ -51,7 +64,9 @@ impl PadEvent {
             | Self::SetChop { at, .. }
             | Self::QueuePattern { at, .. }
             | Self::SetTempo { at, .. }
-            | Self::StopPattern { at } => at,
+            | Self::StopPattern { at }
+            | Self::CountIn { at, .. }
+            | Self::SetMetronome { at, .. } => at,
         }
     }
 }
@@ -78,8 +93,8 @@ pub struct OfflineRender {
     pub released_chops: usize,
     /// How many Patterns the engine handed back once a Pattern queued by
     /// [`PadEvent::QueuePattern`] played in their place, or because
-    /// [`PadEvent::StopPattern`] came while they were queued. A queued Pattern replaced
-    /// before it played is dropped at once and not counted.
+    /// [`PadEvent::StopPattern`] or [`PadEvent::CountIn`] came while they were queued. A
+    /// queued Pattern replaced before it played is dropped at once and not counted.
     pub released_patterns: usize,
 }
 
@@ -177,6 +192,10 @@ fn render(
                 PadEvent::QueuePattern { pattern, .. } => drop(engine.queue_pattern(pattern)),
                 PadEvent::SetTempo { tempo, .. } => engine.set_tempo(tempo),
                 PadEvent::StopPattern { .. } => engine.stop_pattern(),
+                PadEvent::CountIn { pattern, tempo, .. } => {
+                    drop(engine.count_in_pattern(pattern, tempo));
+                }
+                PadEvent::SetMetronome { metronome, .. } => engine.set_metronome(metronome),
             }
         }
         process(&mut engine, &mut buffer[done..]);

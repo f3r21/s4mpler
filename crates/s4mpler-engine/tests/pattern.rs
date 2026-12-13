@@ -12,6 +12,7 @@ use s4mpler_engine::{
     SwingResolution, Tick, TickCount, TimeSignature, TriggerMode, Velocity, VoiceMode,
     render_offline, render_pattern_offline,
 };
+use support::{assert_frame_of_tenth_ticks, assert_frame_of_tick};
 
 const SAMPLE_RATE: SampleRate = SampleRate::from_hz(48_000);
 
@@ -207,28 +208,6 @@ fn starts_with(
             (frame, number.expect("one Pad starts at a time").0)
         })
         .collect()
-}
-
-/// Fails unless `frame` is round(`tick` / 960 × 60 / T × `sample_rate`), with T being
-/// `tenths` / 10 BPM and halves rounded up. Checks the definition of rounding on whole
-/// numbers instead of dividing: the exact position is `tick` × 600 × rate over
-/// 960 × tenths, and it lies from half a frame before `frame` to less than half after.
-fn assert_frame_of_tick(frame: u64, tick: u64, tenths: u16, sample_rate: SampleRate) {
-    assert_frame_of_tenth_ticks(frame, 10 * tick, tenths, sample_rate);
-}
-
-/// [`assert_frame_of_tick`] for a position in tenths of a tick, where Swing can put a Hit.
-fn assert_frame_of_tenth_ticks(frame: u64, tenth_ticks: u64, tenths: u16, sample_rate: SampleRate) {
-    let exact = i128::from(tenth_ticks) * 60 * i128::from(sample_rate.hz());
-    let one_frame = 960 * i128::from(tenths);
-    let twice_the_error = 2 * (exact - i128::from(frame) * one_frame);
-    assert!(
-        (-one_frame..one_frame).contains(&twice_the_error),
-        "tick {} at {tenths} tenths of a BPM and {} Hz started at frame {frame}, not at {}",
-        tenth_ticks as f64 / 10.0,
-        sample_rate.hz(),
-        exact as f64 / one_frame as f64
-    );
 }
 
 #[test]
