@@ -1,5 +1,7 @@
 //! Patterns, their Hits and the Project Tempo, as the engine plays them.
 
+use std::ops::Add;
+
 use crate::{PadId, SampleRate};
 
 /// Ticks in a quarter note: the resolution of every position inside a Pattern.
@@ -52,6 +54,66 @@ impl Bars {
     }
 }
 
+/// How late Swing plays odd Steps, as a percentage from 50 to 75: 50 is straight, 75 delays
+/// them by half a Step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SwingAmount(u8);
+
+impl SwingAmount {
+    /// Swing of `percent`%, or `None` unless `percent` is from 50 to 75.
+    pub const fn new(percent: u8) -> Option<Self> {
+        if percent >= 50 && percent <= 75 {
+            Some(Self(percent))
+        } else {
+            None
+        }
+    }
+}
+
+/// The length of the Steps that Swing delays every second one of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwingResolution {
+    Eighth,
+    Sixteenth,
+}
+
+impl SwingResolution {
+    /// The length of one Step, in ticks.
+    const fn step_ticks(self) -> u32 {
+        match self {
+            Self::Eighth => TICKS_PER_QUARTER / 2,
+            Self::Sixteenth => TICKS_PER_QUARTER / 4,
+        }
+    }
+}
+
+/// The Swing of a Pattern.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Swing {
+    pub amount: SwingAmount,
+    pub resolution: SwingResolution,
+}
+
+impl Swing {
+    /// No delay: how a Pattern plays until it gets another Swing.
+    const STRAIGHT: Self = Self {
+        amount: SwingAmount(50),
+        resolution: SwingResolution::Sixteenth,
+    };
+
+    /// How late a Hit at `tick` of a bar plays: (2 × swing − 1) × the Step when it is exactly
+    /// on an odd Step, zero otherwise.
+    fn delay(self, tick: Tick) -> FineTicks {
+        let step = self.resolution.step_ticks();
+        if tick.0 % (2 * step) == step {
+            // (2 × percent / 100 − 1) × step ticks, 50 to a tick.
+            FineTicks(i64::from(self.amount.0 - 50) * i64::from(step))
+        } else {
+            FineTicks(0)
+        }
+    }
+}
+
 /// How hard a Pad is played, from 1 to 127.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Velocity(u8);
@@ -99,6 +161,27 @@ impl ProjectTempo {
     }
 }
 
+/// A position or distance in a Pattern in fiftieths of a tick. Swing is a whole percentage,
+/// so it delays a Hit by a whole number of them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct FineTicks(i64);
+
+impl FineTicks {
+    const PER_TICK: i64 = 50;
+
+    fn of_ticks(ticks: u32) -> Self {
+        Self(i64::from(ticks) * Self::PER_TICK)
+    }
+}
+
+impl Add for FineTicks {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        Self(self.0 + other.0)
+    }
+}
+
 /// An exact position or distance in a Pattern, in units of 1 / (600 × sample rate) of a
 /// tick. One frame at `tenths` / 10 BPM lasts 960 × `tenths` of them, a whole number at
 /// any Project Tempo, so going on frame by frame never rounds.
@@ -108,9 +191,9 @@ pub(crate) struct PatternPosition(i64);
 impl PatternPosition {
     pub(crate) const START: Self = Self(0);
 
-    /// The position of `tick` at `sample_rate`.
-    pub(crate) fn of_tick(tick: u32, sample_rate: SampleRate) -> Self {
-        Self(i64::from(tick) * 600 * i64::from(sample_rate.hz()))
+    /// The position of `ticks` at `sample_rate`.
+    pub(crate) fn new(ticks: FineTicks, sample_rate: SampleRate) -> Self {
+        Self(ticks.0 * (600 / FineTicks::PER_TICK) * i64::from(sample_rate.hz()))
     }
 
     /// The whole frames from here to `target` at `tempo`, rounded to the nearest, halves
@@ -135,20 +218,13 @@ impl PatternPosition {
 /// One triggering of a Pad inside a Pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Hit {
-    /// Where in the Pattern the Pad plays.
+    /// Where in the Pattern the Pad plays, before Swing.
     pub tick: Tick,
     pub pad: PadId,
     pub velocity: Velocity,
     /// How long a Gate Pad is held, also past the Pattern's end. One-shot Pads don't use
     /// it.
     pub length: TickCount,
-}
-
-impl Hit {
-    /// The tick at which the Hit ends, counted from the start of the pass it plays in.
-    pub(crate) fn end(&self) -> Tick {
-        Tick(self.tick.0.saturating_add(self.length.0))
-    }
 }
 
 /// Why a [`Pattern`] can't be built.
@@ -167,19 +243,23 @@ pub enum PatternError {
 pub struct Pattern {
     /// The length in ticks.
     length: u32,
-    /// In the order they play: by tick, then by Pad.
+    /// The length of one bar, in ticks.
+    bar: u32,
+    swing: Swing,
+    /// In the order they play: by when they start, with Swing, then by Pad.
     hits: Vec<Hit>,
 }
 
 impl Pattern {
-    /// A Pattern of `bars` bars of `time_signature` with `hits`, in any order. Built
-    /// off the audio thread (ADR-0005).
+    /// A Pattern of `bars` bars of `time_signature` with `hits`, in any order, and without
+    /// Swing. Built off the audio thread (ADR-0005).
     pub fn new(
         bars: Bars,
         time_signature: TimeSignature,
         mut hits: Vec<Hit>,
     ) -> Result<Self, PatternError> {
-        let length = u32::from(bars.0) * time_signature.bar_ticks();
+        let bar = time_signature.bar_ticks();
+        let length = u32::from(bars.0) * bar;
         hits.sort_unstable_by_key(|hit| (hit.tick, hit.pad));
         if let Some(&Hit { pad, tick, .. }) = hits.last()
             && tick.0 >= length
@@ -195,12 +275,40 @@ impl Pattern {
                 tick: *tick,
             });
         }
-        Ok(Self { length, hits })
+        Ok(Self {
+            length,
+            bar,
+            swing: Swing::STRAIGHT,
+            hits,
+        })
     }
 
-    /// The length of one pass, in ticks.
-    pub(crate) fn length(&self) -> u32 {
-        self.length
+    /// The same Pattern played with `swing`. Its Hits keep their ticks.
+    #[must_use]
+    pub fn with_swing(mut self, swing: Swing) -> Self {
+        self.swing = swing;
+        // A late Hit can start after Hits at later ticks.
+        let mut hits = std::mem::take(&mut self.hits);
+        hits.sort_unstable_by_key(|hit| (self.start_of(hit), hit.pad, hit.tick));
+        self.hits = hits;
+        self
+    }
+
+    /// The length of one pass.
+    pub(crate) fn length(&self) -> FineTicks {
+        FineTicks::of_ticks(self.length)
+    }
+
+    /// When `hit` starts, with Swing, from the start of the pass it plays in.
+    pub(crate) fn start_of(&self, hit: &Hit) -> FineTicks {
+        // From the start of the bar, so beat 1 is never late, also in 7/8 at 1/8.
+        let in_bar = Tick(hit.tick.0 % self.bar);
+        FineTicks::of_ticks(hit.tick.0) + self.swing.delay(in_bar)
+    }
+
+    /// When `hit` ends, its length after it starts, from the start of the pass it plays in.
+    pub(crate) fn end_of(&self, hit: &Hit) -> FineTicks {
+        self.start_of(hit) + FineTicks::of_ticks(hit.length.0)
     }
 
     /// The Hits in the order they play.

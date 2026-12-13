@@ -1,5 +1,5 @@
 //! Seam 1 of ADR-0010: offline render of a Pattern playing in a loop (#79) and of
-//! changes to it while it plays (#81). Expected frames come from the formula of the M2
+//! changes to it while it plays (#81), and of Swing (#82). Expected frames come from the formula of the M2
 //! spec (#78) in whole numbers, or are worked out by hand.
 
 mod support;
@@ -8,8 +8,9 @@ use std::time::Duration;
 
 use s4mpler_engine::{
     Bank, Bars, ChokeGroup, Engine, FrameCount, Hit, OutputFrame, PadEvent, PadId, Pads, Pattern,
-    PatternError, ProjectTempo, RenderSettings, SampleRate, StereoBuffer, Tick, TickCount,
-    TimeSignature, TriggerMode, Velocity, VoiceMode, render_offline, render_pattern_offline,
+    PatternError, ProjectTempo, RenderSettings, SampleRate, StereoBuffer, Swing, SwingAmount,
+    SwingResolution, Tick, TickCount, TimeSignature, TriggerMode, Velocity, VoiceMode,
+    render_offline, render_pattern_offline,
 };
 
 const SAMPLE_RATE: SampleRate = SampleRate::from_hz(48_000);
@@ -135,6 +136,11 @@ fn starts(
     )
     .expect("rates match")
     .audio;
+    sounding_frames(&output)
+}
+
+/// The frames of `output` that are not silent.
+fn sounding_frames(output: &StereoBuffer) -> Vec<u64> {
     (0..)
         .zip(output.frames())
         .filter(|(_, frame)| **frame != [0.0, 0.0])
@@ -208,12 +214,18 @@ fn starts_with(
 /// numbers instead of dividing: the exact position is `tick` × 600 × rate over
 /// 960 × tenths, and it lies from half a frame before `frame` to less than half after.
 fn assert_frame_of_tick(frame: u64, tick: u64, tenths: u16, sample_rate: SampleRate) {
-    let exact = i128::from(tick) * 600 * i128::from(sample_rate.hz());
+    assert_frame_of_tenth_ticks(frame, 10 * tick, tenths, sample_rate);
+}
+
+/// [`assert_frame_of_tick`] for a position in tenths of a tick, where Swing can put a Hit.
+fn assert_frame_of_tenth_ticks(frame: u64, tenth_ticks: u64, tenths: u16, sample_rate: SampleRate) {
+    let exact = i128::from(tenth_ticks) * 60 * i128::from(sample_rate.hz());
     let one_frame = 960 * i128::from(tenths);
     let twice_the_error = 2 * (exact - i128::from(frame) * one_frame);
     assert!(
         (-one_frame..one_frame).contains(&twice_the_error),
-        "tick {tick} at {tenths} tenths of a BPM and {} Hz started at frame {frame}, not at {}",
+        "tick {} at {tenths} tenths of a BPM and {} Hz started at frame {frame}, not at {}",
+        tenth_ticks as f64 / 10.0,
         sample_rate.hz(),
         exact as f64 / one_frame as f64
     );
@@ -1247,4 +1259,255 @@ fn issue_80_a_hit_takes_the_place_of_a_voice_that_ends_at_its_frame() {
         [0.75; 2],
         "a quarter into the release"
     );
+}
+
+fn swing(percent: u8, resolution: SwingResolution) -> Swing {
+    Swing {
+        amount: SwingAmount::new(percent).expect("Swing goes from 50% to 75%"),
+        resolution,
+    }
+}
+
+#[test]
+fn m2_ac_09_swung_hits_start_at_the_frames_worked_out_by_hand() {
+    // At 62% a 1/16 of 240 ticks is delayed by 0.24 × 240 = 57.6 ticks and a 1/8 of 480 by
+    // 115.2. At 93.7 BPM and 48 kHz a tick is 32.017 075 8 frames: tick 297.6 is at 9528.28
+    // and tick 595.2 at 19 056.56. Rounding the delay to 58 or 115 ticks would give 9541
+    // and 19 050.
+    let straight = pattern_of(1, TimeSignature::FourFour, 1, &[0, 240, 480, 960]);
+
+    let sixteenths = straight
+        .clone()
+        .with_swing(swing(62, SwingResolution::Sixteenth));
+    assert_eq!(
+        starts_with(&sixteenths, 937, &[], 40_000),
+        [(0, 1), (9_528, 1), (15_368, 1), (30_736, 1)]
+    );
+
+    let eighths = straight.with_swing(swing(62, SwingResolution::Eighth));
+    assert_eq!(
+        starts_with(&eighths, 937, &[], 40_000),
+        [(0, 1), (7_684, 1), (19_057, 1), (30_736, 1)]
+    );
+}
+
+#[test]
+fn m2_ac_09_odd_steps_are_counted_from_the_start_of_each_bar() {
+    // A bar of 7/8 has seven 1/8 Steps, so the second one starts on the eighth Step of the
+    // Pattern, and it is not late. At 75% every second Step of a bar is 240 ticks late.
+    let steps: Vec<u32> = (0..14).map(|step| step * 480).collect();
+    let pattern = pattern_of(2, TimeSignature::SevenEight, 1, &steps)
+        .with_swing(swing(75, SwingResolution::Eighth));
+
+    let first_bar = [0, 720, 960, 1_680, 1_920, 2_640, 2_880];
+    let second_bar = [3_360, 4_080, 4_320, 5_040, 5_280, 6_000, 6_240];
+    let next_pass = [6_720, 7_440];
+    // At 250 BPM and 48 kHz a tick is 12 frames.
+    let expected: Vec<(u64, u8)> = [&first_bar[..], &second_bar, &next_pass]
+        .concat()
+        .into_iter()
+        .map(|tick| (tick * 12, 1))
+        .collect();
+    assert_eq!(starts_with(&pattern, 2_500, &[], 7_500 * 12), expected);
+}
+
+#[test]
+fn m2_ac_09_hits_off_the_odd_steps_play_on_time_also_before_a_swung_one() {
+    // At 75% the Hit at tick 240 plays at tick 360, after those that follow it closely.
+    let others = [239, 241, 359, 361, 480].map(|tick| hit(tick, pad(Bank::A, 2)));
+    let mut hits = vec![hit(240, pad(Bank::A, 1))];
+    hits.extend(others);
+    let pattern = Pattern::new(bars(1), TimeSignature::FourFour, hits)
+        .expect("the Hits fit")
+        .with_swing(swing(75, SwingResolution::Sixteenth));
+
+    // At 250 BPM and 48 kHz a tick is 12 frames.
+    assert_eq!(
+        starts_with(&pattern, 2_500, &[], 6_000),
+        [
+            (2_868, 2),
+            (2_892, 2),
+            (4_308, 2),
+            (4_320, 1),
+            (4_332, 2),
+            (5_760, 2)
+        ]
+    );
+}
+
+/// Two Pads of one Choke Group: each start stops the other, so the Pad that goes on
+/// sounding is the one that started last.
+#[test]
+fn m2_ac_09_a_swung_hit_starts_in_pad_order_with_the_one_it_lands_on() {
+    let (a1, a2) = (pad(Bank::A, 1), pad(Bank::A, 2));
+    let mut pads = Pads::new();
+    for (pad, level) in [(a1, 0.1), (a2, 0.2)] {
+        pads[pad].chop = Some(constant(level, 2_000));
+        pads[pad].settings.choke_group = ChokeGroup::new(1);
+    }
+    for (swung, on_time) in [(a1, a2), (a2, a1)] {
+        // At 75% tick 240 plays at tick 360: frame 4320 at 250 BPM.
+        let hits = vec![hit(240, swung), hit(360, on_time)];
+        let pattern = Pattern::new(bars(1), TimeSignature::FourFour, hits)
+            .expect("the Hits fit")
+            .with_swing(swing(75, SwingResolution::Sixteenth));
+
+        let output = render_pattern_offline(settings(6_000), &pads, &pattern, tempo(2_500), &[])
+            .expect("rates match")
+            .audio;
+
+        assert_eq!(output.frames()[4_319], [0.0; 2]);
+        assert_eq!(output.frames()[5_000], [0.2; 2], "A2, with {swung} swung");
+    }
+}
+
+#[test]
+fn m2_ac_09_a_swung_gate_hit_keeps_its_length() {
+    let a1 = pad(Bank::A, 1);
+    for (percent, tenths, hit, expected) in [
+        // At 62% tick 240 plays at tick 297.6 and ends at 537.6: at 93.7 BPM, with
+        // 32.017 075 8 frames per tick, frames 9528.28 and 17 212.38.
+        (
+            62,
+            937,
+            long_hit(240, 240, a1),
+            [(9_528, 1.0), (17_212, 0.0)],
+        ),
+        // At 75% tick 3600 plays at tick 3720 and ends at 4200, in the next pass: at 250
+        // BPM a tick is 12 frames.
+        (
+            75,
+            2_500,
+            long_hit(3_600, 480, a1),
+            [(44_640, 1.0), (50_400, 0.0)],
+        ),
+    ] {
+        let pattern = Pattern::new(bars(1), TimeSignature::FourFour, vec![hit])
+            .expect("the Hit fits")
+            .with_swing(swing(percent, SwingResolution::Sixteenth));
+
+        let output = render_pattern_offline(
+            settings(60_000),
+            &gate_pads(SAMPLE_RATE, 100_000),
+            &pattern,
+            tempo(tenths),
+            &[],
+        )
+        .expect("rates match")
+        .audio;
+
+        assert_eq!(level_changes(&output), expected, "at {percent}%");
+    }
+}
+
+#[test]
+fn issue_82_swing_outside_50_to_75_percent_is_refused() {
+    assert!(SwingAmount::new(49).is_none() && SwingAmount::new(76).is_none());
+}
+
+/// Percentages of Swing and how late each plays an odd 1/16 and an odd 1/8, in tenths of a
+/// tick: (2 × swing − 1) × 240 and × 480 ticks, worked out by hand.
+const DELAYS_IN_TENTH_TICKS: [(u8, u64, u64); 5] = [
+    (50, 0, 0),
+    (51, 48, 96),
+    (62, 576, 1_152),
+    (67, 816, 1_632),
+    (75, 1_200, 2_400),
+];
+
+#[test]
+fn m2_ac_09_swing_delays_odd_steps_at_every_tempo_without_drift() {
+    const PASSES: u64 = 3;
+    // Ticks of a bar of 4/4, each with whether it is an odd 1/16 and an odd 1/8.
+    let hits = [
+        (0, false, false),
+        (240, true, false),
+        (480, false, true),
+        (1_200, true, false),
+        (1_921, false, false),
+        (2_400, false, true),
+        (3_120, true, false),
+        (3_360, false, true),
+    ];
+    for sample_rate in [SampleRate::from_hz(44_100), SAMPLE_RATE] {
+        for tenths in [400, 937, 1_200, 2_500] {
+            for (percent, late_sixteenth, late_eighth) in DELAYS_IN_TENTH_TICKS {
+                for resolution in [SwingResolution::Sixteenth, SwingResolution::Eighth] {
+                    let ticks = hits.map(|(tick, _, _)| tick);
+                    let pattern = pattern_of(1, TimeSignature::FourFour, 1, &ticks)
+                        .with_swing(swing(percent, resolution));
+                    let render_settings = RenderSettings {
+                        sample_rate,
+                        // The whole frames in the passes, which leave out the next one.
+                        length: FrameCount(
+                            (PASSES * 3_840 * 600 * u64::from(sample_rate.hz())
+                                / (960 * u64::from(tenths))) as usize,
+                        ),
+                        ..settings(0)
+                    };
+
+                    let output = render_pattern_offline(
+                        render_settings,
+                        &one_frame_pads(sample_rate),
+                        &pattern,
+                        tempo(tenths),
+                        &[],
+                    )
+                    .expect("rates match")
+                    .audio;
+
+                    let starts = sounding_frames(&output);
+                    let expected: Vec<u64> = (0..PASSES)
+                        .flat_map(|pass| {
+                            hits.map(|(tick, odd_sixteenth, odd_eighth)| {
+                                let late = match resolution {
+                                    SwingResolution::Sixteenth if odd_sixteenth => late_sixteenth,
+                                    SwingResolution::Eighth if odd_eighth => late_eighth,
+                                    _ => 0,
+                                };
+                                10 * (pass * 3_840 + u64::from(tick)) + late
+                            })
+                        })
+                        .collect();
+                    assert_eq!(starts.len(), expected.len(), "{percent}% {resolution:?}");
+                    for (start, tenth_ticks) in starts.into_iter().zip(expected) {
+                        assert_frame_of_tenth_ticks(start, tenth_ticks, tenths, sample_rate);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn m2_ac_09_a_pattern_with_swing_renders_the_same_audio_at_any_buffer_size() {
+    let a1 = pad(Bank::A, 1);
+    let mut pads = gate_pads(SAMPLE_RATE, 20_000);
+    pads[a1].settings.voice_mode = VoiceMode::Poly;
+    // At 250 BPM and 75% tick 2640 plays at tick 2760; the queued Pattern is straight.
+    let hits = vec![hit(0, a1), hit(240, a1), hit(300, a1), hit(2_640, a1)];
+    let pattern = Pattern::new(bars(1), TimeSignature::ThreeFour, hits)
+        .expect("the Hits fit")
+        .with_swing(swing(75, SwingResolution::Sixteenth));
+    let straight = pattern_of(1, TimeSignature::ThreeFour, 1, &[0, 240]);
+    // The tempo changes at tick 300, between where the Hit at 240 is and where it plays.
+    let events = [set_tempo(937, 3_600), queue(&straight, 50_000)];
+    let render = |buffer_size| {
+        let settings = RenderSettings {
+            buffer_size: FrameCount(buffer_size),
+            ..settings(120_000)
+        };
+        render_pattern_offline(settings, &pads, &pattern, tempo(2_500), &events)
+            .expect("rates match")
+            .audio
+    };
+
+    let expected = render(128);
+
+    for buffer_size in [1, 7, 64, 441, 4_096, 120_000] {
+        assert!(
+            render(buffer_size) == expected,
+            "buffers of {buffer_size} frames sound different from buffers of 128"
+        );
+    }
 }

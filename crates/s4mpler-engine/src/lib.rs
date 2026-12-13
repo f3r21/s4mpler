@@ -21,7 +21,8 @@ pub use pad::{
     TriggerMode, VoiceMode,
 };
 pub use pattern::{
-    Bars, Hit, Pattern, PatternError, ProjectTempo, Tick, TickCount, TimeSignature, Velocity,
+    Bars, Hit, Pattern, PatternError, ProjectTempo, Swing, SwingAmount, SwingResolution, Tick,
+    TickCount, TimeSignature, Velocity,
 };
 pub use render::{OfflineRender, PadEvent, RenderSettings, render_offline, render_pattern_offline};
 pub use test_sound::test_sound;

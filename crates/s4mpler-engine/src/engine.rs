@@ -359,8 +359,8 @@ impl PatternPlayer {
     /// Hit, until the next pass does.
     fn wait(&self, sample_rate: SampleRate) -> u64 {
         let hit = self.pattern.hits().get(self.next);
-        let tick = hit.map_or(self.pattern.length(), |hit| hit.tick.0);
-        let target = PatternPosition::of_tick(tick, sample_rate);
+        let next = hit.map_or(self.pattern.length(), |hit| self.pattern.start_of(hit));
+        let target = PatternPosition::new(next, sample_rate);
         self.position.frames_until(target, self.tempo)
     }
 
@@ -369,7 +369,7 @@ impl PatternPlayer {
     fn start_next_pass(&mut self, sample_rate: SampleRate) -> PatternPosition {
         // From the exact end of the pass, not from the frame nearest to it, so no error
         // builds up.
-        let end = PatternPosition::of_tick(self.pattern.length(), sample_rate);
+        let end = PatternPosition::new(self.pattern.length(), sample_rate);
         self.position = self.position.since(end);
         self.next = 0;
         if self.queued
@@ -578,12 +578,12 @@ impl Engine {
 
     /// Plays `pattern` in a loop at `tempo`, from its start at the next frame
     /// [`Engine::process`] renders. Each Hit plays its Pad as [`Engine::press_pad`] does,
-    /// at the frame of its tick; Hits at the same frame start in Pad order, after the
-    /// presses at that frame. On a Gate Pad, a Hit's Voice enters release when the Hit's
-    /// length has passed. A Pattern that still plays stops first, as
-    /// [`Engine::stop_pattern`] does. Returns the Pattern played before, if any: the caller
-    /// drops it off the audio thread (ADR-0005). A Pattern that was queued won't play and
-    /// comes back through [`Engine::released_pattern`].
+    /// at the frame of its tick, or later by the Pattern's Swing; Hits at the same frame
+    /// start in Pad order, after the presses at that frame. On a Gate Pad, a Hit's Voice
+    /// enters release when the Hit's length has passed. A Pattern that still plays stops
+    /// first, as [`Engine::stop_pattern`] does. Returns the Pattern played before, if any:
+    /// the caller drops it off the audio thread (ADR-0005). A Pattern that was queued won't
+    /// play and comes back through [`Engine::released_pattern`].
     #[must_use = "the Pattern played before must be dropped off the audio thread (ADR-0005)"]
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn play_pattern(&mut self, pattern: Pattern, tempo: ProjectTempo) -> Option<Pattern> {
@@ -714,7 +714,7 @@ impl Engine {
             }
             if let Some(&hit) = player.pattern.hits().get(player.next) {
                 player.next += 1;
-                let end = PatternPosition::of_tick(hit.end().0, self.sample_rate);
+                let end = PatternPosition::new(player.pattern.end_of(&hit), self.sample_rate);
                 self.start_voice(hit.pad, hit.velocity, Some(end));
             } else {
                 let start = player.start_next_pass(self.sample_rate);
