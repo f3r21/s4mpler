@@ -1,15 +1,17 @@
-//! The real-time engine: 64 Pads, the Voices they start, the Pattern that plays them and
-//! the Metronome.
+//! The real-time engine: 64 Pads, the Voices they start, the Pattern or the Song that plays
+//! them and the Metronome.
 
 use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{
     Filter, FilterType, FrameCount, Hit, Metronome, PadId, PadSettings, Pads, Pattern,
-    ProjectTempo, SampleRate, StereoBuffer, TriggerMode, Velocity, VoiceMode,
+    ProjectTempo, SampleRate, Song, StereoBuffer, TriggerMode, Velocity, VoiceMode,
     audio::gain,
+    handover::Handover,
     metronome::ClickPlayer,
     pattern::{FineTicks, PatternPosition},
+    song::SongPosition,
 };
 
 /// At most this many Voices sound at once, besides stolen Voices in their 2 ms fade.
@@ -338,17 +340,19 @@ struct SourcePlayer {
     playing: bool,
 }
 
-/// A Pattern as it plays in a loop.
+/// What playback plays.
+#[derive(Clone, Copy, Debug)]
+enum Playing {
+    /// `Engine::pattern`, in a loop.
+    Pattern,
+    /// `Engine::song`, once, at this position.
+    Song(SongPosition),
+}
+
+/// How far playback is in the current pass of a Pattern, in a loop or in the Song.
 #[derive(Debug)]
-struct PatternPlayer {
-    /// Kept when playback stops, until the next one that starts hands it back.
-    pattern: Pattern,
-    playing: bool,
-    /// The Pattern that plays from the next pass when `queued`. Otherwise the one that
-    /// played before, until it is handed back. One place does for both, so the engine
-    /// always has room for the Pattern it stops playing.
-    other: Option<Pattern>,
-    queued: bool,
+struct Playback {
+    playing: Playing,
     tempo: ProjectTempo,
     /// Whether the Count-in plays, not a pass yet. It lasts until position zero.
     counting_in: bool,
@@ -363,65 +367,57 @@ struct PatternPlayer {
     next_beat: FineTicks,
 }
 
-impl PatternPlayer {
-    /// Where the current pass, or the Count-in, ends.
-    fn end(&self) -> FineTicks {
+impl Playback {
+    /// Where the current pass of `pattern`, or the Count-in, ends.
+    fn end(&self, pattern: &Pattern) -> FineTicks {
         if self.counting_in {
             FineTicks::ZERO
         } else {
-            self.pattern.length()
+            pattern.length()
         }
     }
 
-    /// The next Hit of the current pass to start: none after its last one, nor during the
-    /// Count-in.
-    fn next_hit(&self) -> Option<&Hit> {
-        self.pattern
-            .hits()
-            .get(self.next)
-            .filter(|_| !self.counting_in)
+    /// The next Hit of the current pass of `pattern` to start: none after its last one, nor
+    /// during the Count-in.
+    fn next_hit<'a>(&self, pattern: &'a Pattern) -> Option<&'a Hit> {
+        pattern.hits().get(self.next).filter(|_| !self.counting_in)
     }
 
-    /// The frames left until the next Hit of the current pass starts or, after its last
-    /// Hit or during the Count-in, until the next pass does.
-    fn wait(&self, sample_rate: SampleRate) -> u64 {
+    /// The frames left until the next Hit of the current pass of `pattern` starts or, after
+    /// its last Hit or during the Count-in, until the pass or the Count-in ends.
+    fn wait(&self, pattern: &Pattern, sample_rate: SampleRate) -> u64 {
         let next = self
-            .next_hit()
-            .map_or(self.end(), |hit| self.pattern.start_of(hit));
+            .next_hit(pattern)
+            .map_or(self.end(pattern), |hit| pattern.start_of(hit));
         let target = PatternPosition::new(next, sample_rate);
         self.position.frames_until(target, self.tempo)
     }
 
-    /// The frames left until the next beat of the current pass or the Count-in, or `None`
-    /// after its last one.
-    fn wait_for_beat(&self, sample_rate: SampleRate) -> Option<u64> {
-        (self.next_beat < self.end()).then(|| {
+    /// The frames left until the next beat of the current pass of `pattern` or the
+    /// Count-in, or `None` after its last one.
+    fn wait_for_beat(&self, pattern: &Pattern, sample_rate: SampleRate) -> Option<u64> {
+        (self.next_beat < self.end(pattern)).then(|| {
             let target = PatternPosition::new(self.next_beat, sample_rate);
             self.position.frames_until(target, self.tempo)
         })
     }
 
-    /// Starts the next pass, the first one after a Count-in, with the queued Pattern if
-    /// there is one. Returns where it starts, from the start of the pass that ends.
-    fn start_next_pass(&mut self, sample_rate: SampleRate) -> PatternPosition {
+    /// Goes on to the next pass, the first one after a Count-in, at the end of the one of
+    /// `pattern`. Returns where it starts, from the start of the pass that ends.
+    fn start_next_pass(&mut self, pattern: &Pattern, sample_rate: SampleRate) -> PatternPosition {
         // From the exact end of the pass, not from the frame nearest to it, so no error
         // builds up.
-        let end = PatternPosition::new(self.end(), sample_rate);
+        let end = PatternPosition::new(self.end(pattern), sample_rate);
         self.position = self.position.since(end);
         self.counting_in = false;
         self.next = 0;
         self.next_beat = FineTicks::ZERO;
-        if self.queued
-            && let Some(queued) = &mut self.other
-        {
-            std::mem::swap(&mut self.pattern, queued);
-            self.queued = false;
-        }
         end
     }
 }
 
-/// Plays the 64 Pads, a Pattern and the shown Source. Lives on the audio thread once built.
+/// Plays the 64 Pads, a Pattern or the Song, and the shown Source. Lives on the audio thread
+/// once built.
 ///
 /// Every method but [`Engine::new`] runs on the audio thread and never allocates,
 /// frees, locks or blocks (ADR-0005).
@@ -442,7 +438,11 @@ pub struct Engine {
     /// The Source last played, if any.
     source: Option<SourcePlayer>,
     /// The Pattern last played, if any.
-    pattern: Option<PatternPlayer>,
+    pattern: Option<Handover<Pattern>>,
+    /// The Song last played, if any.
+    song: Option<Handover<Song>>,
+    /// `None` while neither plays.
+    playback: Option<Playback>,
     clicks: ClickPlayer,
 }
 
@@ -470,6 +470,8 @@ impl Engine {
             started: 0,
             source: None,
             pattern: None,
+            song: None,
+            playback: None,
             clicks: ClickPlayer::new(sample_rate),
         })
     }
@@ -621,10 +623,13 @@ impl Engine {
     /// [`Engine::process`] renders. Each Hit plays its Pad as [`Engine::press_pad`] does,
     /// at the frame of its tick, or later by the Pattern's Swing; Hits at the same frame
     /// start in Pad order, after the presses at that frame. On a Gate Pad, a Hit's Voice
-    /// enters release when the Hit's length has passed. A Pattern that still plays stops
-    /// first, as [`Engine::stop_pattern`] does. Returns the Pattern played before, if any:
-    /// the caller drops it off the audio thread (ADR-0005). A Pattern that was queued won't
-    /// play and comes back through [`Engine::released_pattern`].
+    /// enters release when the Hit's length has passed.
+    ///
+    /// What played before stops first, as [`Engine::stop_playback`] does: Voices that still
+    /// play out after the end of the Song enter release too. Returns the Pattern played
+    /// before, if any: the caller drops it off the audio thread (ADR-0005). The engine keeps
+    /// the Song played before until [`Engine::play_song`] returns it. What was queued won't
+    /// play and comes back through [`Engine::released_pattern`] or [`Engine::released_song`].
     #[must_use = "the Pattern played before must be dropped off the audio thread (ADR-0005)"]
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn play_pattern(&mut self, pattern: Pattern, tempo: ProjectTempo) -> Option<Pattern> {
@@ -644,61 +649,121 @@ impl Engine {
         })
     }
 
+    /// Plays `song` once at `tempo`, from its Song Entry at index `from` on, which starts at
+    /// the next frame [`Engine::process`] renders. Every entry plays its Pattern as
+    /// [`Engine::play_pattern`] does, as many times as it repeats, each pass right after the
+    /// one before. After the last entry playback stops: the looping Voices that Hits started
+    /// and those of Gate Pads enter release, and the others play to the end of their Chops.
+    /// Nothing plays when `song` has no entry at `from`.
+    ///
+    /// What played before stops first, as [`Engine::stop_playback`] does: Voices that still
+    /// play out after the end of a Song enter release too. Returns the Song played before, if
+    /// any: the caller drops it off the audio thread (ADR-0005). The engine keeps the Pattern
+    /// played before until [`Engine::play_pattern`] or [`Engine::count_in_pattern`] returns
+    /// it. What was queued won't play and comes back through [`Engine::released_pattern`] or
+    /// [`Engine::released_song`].
+    #[must_use = "the Song played before must be dropped off the audio thread (ADR-0005)"]
+    #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn play_song(&mut self, song: Song, from: usize, tempo: ProjectTempo) -> Option<Song> {
+        real_time(|| {
+            self.stop();
+            let position = SongPosition::new(from);
+            self.start_playback(Playing::Song(position), tempo, FineTicks::ZERO);
+            Handover::start(&mut self.song, song)
+        })
+    }
+
+    /// Plays the edited Patterns of `song` from the next pass on, the first one of the next
+    /// Song Entry included, in place of any Song queued before. The Song it replaces comes
+    /// back through [`Engine::released_song`] then.
+    ///
+    /// `song` is the Song as [`Engine::play_song`] got it, with only its Patterns edited.
+    /// Changes to its list of entries apply when it starts again: until then, pass the
+    /// entries it started with, in the same order, those since moved or removed included. The
+    /// engine goes on at the entry and the repeat it reached, and keeps the repeats `song`
+    /// started with, whatever the ones passed here. It refuses a Song with more or fewer
+    /// entries. It can't tell entries that were moved: each one plays the Pattern passed at
+    /// its index.
+    ///
+    /// Returns the Song to drop now, off the audio thread (ADR-0005): the one queued before,
+    /// the one played before if it was not taken back yet, or `song` itself when it is
+    /// refused or no Song plays, which changes nothing.
+    #[must_use = "the Song returned must be dropped off the audio thread (ADR-0005)"]
+    #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn queue_song(&mut self, mut song: Song) -> Option<Song> {
+        real_time(|| match (&self.playback, &mut self.song) {
+            (
+                Some(Playback {
+                    playing: Playing::Song(_),
+                    ..
+                }),
+                Some(songs),
+            ) if song.take_repeats_of(&songs.current) => songs.queue(song),
+            _ => Some(song),
+        })
+    }
+
     /// Plays `pattern`, another Pattern or an edited version of the playing one, from the
     /// end of the current pass, or of the Count-in, in place of any Pattern queued before.
     /// The Pattern it replaces comes back through [`Engine::released_pattern`] then.
     ///
     /// Returns the Pattern to drop now, off the audio thread (ADR-0005): the one queued
     /// before, the one played before if it was not taken back yet, or `pattern` itself
-    /// when no Pattern plays.
+    /// when no Pattern plays in a loop: the Song goes on unchanged.
     #[must_use = "the Pattern returned must be dropped off the audio thread (ADR-0005)"]
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn queue_pattern(&mut self, pattern: Pattern) -> Option<Pattern> {
-        real_time(|| {
-            let Some(player) = self.pattern.as_mut().filter(|player| player.playing) else {
-                return Some(pattern);
-            };
-            player.queued = true;
-            player.other.replace(pattern)
+        real_time(|| match (&self.playback, &mut self.pattern) {
+            (
+                Some(Playback {
+                    playing: Playing::Pattern,
+                    ..
+                }),
+                Some(patterns),
+            ) => patterns.queue(pattern),
+            _ => Some(pattern),
         })
     }
 
-    /// Stops the Pattern. Every sounding Voice a Hit started enters release, whatever the
-    /// Trigger Mode of its Pad; Voices [`Engine::press_pad`] started go on. The engine
-    /// keeps the Pattern until [`Engine::play_pattern`] or [`Engine::count_in_pattern`]
-    /// returns it. A Pattern that was queued won't play and comes back through
-    /// [`Engine::released_pattern`]. Does nothing when no Pattern plays.
+    /// Stops the Pattern or the Song. Every sounding Voice a Hit started enters release,
+    /// whatever the Trigger Mode of its Pad, also those that still play out after the end of
+    /// the Song; Voices [`Engine::press_pad`] started go on. The engine keeps the Pattern
+    /// until [`Engine::play_pattern`] or [`Engine::count_in_pattern`] returns it, and the
+    /// Song until [`Engine::play_song`] does. What was queued won't play and comes back
+    /// through [`Engine::released_pattern`] or [`Engine::released_song`].
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
-    pub fn stop_pattern(&mut self) {
-        real_time(|| {
-            if let Some(player) = &mut self.pattern {
-                player.playing = false;
-                player.queued = false;
-            }
-            self.release_hits();
-        });
+    pub fn stop_playback(&mut self) {
+        real_time(|| self.stop());
     }
 
     /// A Pattern the engine let go of, if any: one that a queued Pattern replaced, or one
-    /// that [`Engine::play_pattern`], [`Engine::count_in_pattern`] or
-    /// [`Engine::stop_pattern`] kept from playing. The caller drops it off the audio thread
+    /// that [`Engine::play_pattern`], [`Engine::count_in_pattern`], [`Engine::play_song`] or
+    /// [`Engine::stop_playback`] kept from playing. The caller drops it off the audio thread
     /// (ADR-0005).
     #[must_use = "the Pattern returned must be dropped off the audio thread (ADR-0005)"]
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn released_pattern(&mut self) -> Option<Pattern> {
-        real_time(|| {
-            let player = self.pattern.as_mut().filter(|player| !player.queued)?;
-            player.other.take()
-        })
+        real_time(|| self.pattern.as_mut()?.released())
     }
 
-    /// Goes on playing the Pattern at `tempo`, from the exact position it reached, from
-    /// the next frame [`Engine::process`] renders. Does nothing when no Pattern plays.
+    /// A Song the engine let go of, if any: one that a queued Song replaced, or one that
+    /// [`Engine::play_song`], [`Engine::play_pattern`], [`Engine::count_in_pattern`] or
+    /// [`Engine::stop_playback`] kept from playing. The caller drops it off the audio thread
+    /// (ADR-0005).
+    #[must_use = "the Song returned must be dropped off the audio thread (ADR-0005)"]
+    #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn released_song(&mut self) -> Option<Song> {
+        real_time(|| self.song.as_mut()?.released())
+    }
+
+    /// Goes on playing the Pattern or the Song at `tempo`, from the exact position it
+    /// reached, from the next frame [`Engine::process`] renders. Does nothing when neither
+    /// plays.
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn set_tempo(&mut self, tempo: ProjectTempo) {
         real_time(|| {
-            if let Some(player) = &mut self.pattern {
-                player.tempo = tempo;
+            if let Some(playback) = &mut self.playback {
+                playback.tempo = tempo;
             }
         });
     }
@@ -737,50 +802,85 @@ impl Engine {
         tempo: ProjectTempo,
         start: FineTicks,
     ) -> Option<Pattern> {
-        self.release_hits();
-        let (old, other) = match self.pattern.take() {
-            Some(player) => (Some(player.pattern), player.other),
-            None => (None, None),
-        };
-        self.pattern = Some(PatternPlayer {
-            pattern,
-            playing: true,
-            other,
-            queued: false,
+        self.stop();
+        self.start_playback(Playing::Pattern, tempo, start);
+        Handover::start(&mut self.pattern, pattern)
+    }
+
+    /// Starts playing what `playing` says at `tempo`, from the position `start` of its first
+    /// pass, which is negative for a Count-in.
+    fn start_playback(&mut self, playing: Playing, tempo: ProjectTempo, start: FineTicks) {
+        self.playback = Some(Playback {
+            playing,
             tempo,
             counting_in: start < FineTicks::ZERO,
             position: PatternPosition::new(start, self.sample_rate),
             next: 0,
             next_beat: start,
         });
-        old
+    }
+
+    /// [`Engine::stop_playback`], also before something else plays.
+    fn stop(&mut self) {
+        self.playback = None;
+        if let Some(patterns) = &mut self.pattern {
+            patterns.cancel();
+        }
+        if let Some(songs) = &mut self.song {
+            songs.cancel();
+        }
+        self.release_voices(|voice, _| voice.started_by_hit());
+    }
+
+    /// Stops playback at the Song's own end: looping Voices and those of Gate Pads enter
+    /// release, and the other ones that Hits started play out, unless their Pad turns into a
+    /// Gate Pad.
+    fn end_song(&mut self) {
+        self.playback = None;
+        self.release_voices(|voice, mode| {
+            voice.started_by_hit() && (voice.loop_crossfade.is_some() || mode == TriggerMode::Gate)
+        });
     }
 
     /// Releases the Voices whose Hits end at the next frame, then starts the Hits of the
-    /// playing Pattern and the click due there, and the next pass if it is due. Returns how
-    /// many of the next `limit` frames to render before the next of any of these.
+    /// playing Pattern and the click due there, and the next pass if it is due, or stops at
+    /// the Song's end. Returns how many of the next `limit` frames to render before the next
+    /// of any of these.
     fn play_due(&mut self, limit: usize) -> usize {
-        let Some(player) = self.pattern.as_ref().filter(|player| player.playing) else {
+        let Some(playback) = &self.playback else {
+            // Only Voices that play out after the Song's own end still sound: one whose Pad
+            // turns into a Gate Pad enters release, as at the end.
+            self.release_voices(|voice, mode| voice.started_by_hit() && mode == TriggerMode::Gate);
             return limit;
         };
-        let (position, tempo) = (player.position, player.tempo);
+        let (position, tempo) = (playback.position, playback.tempo);
         self.release_voices(|voice, mode| {
             voice.frames_until_hit_end(mode, position, tempo) == Some(0)
         });
         loop {
-            let Some(player) = &mut self.pattern else {
+            let Some(playback) = &mut self.playback else {
                 return limit;
             };
-            let wait_for_beat = player.wait_for_beat(self.sample_rate);
+            let pattern = match playback.playing {
+                Playing::Pattern => self.pattern.as_ref().map(|patterns| &patterns.current),
+                Playing::Song(position) => self
+                    .song
+                    .as_ref()
+                    .and_then(|songs| position.pattern(&songs.current)),
+            };
+            let Some(pattern) = pattern else {
+                self.end_song();
+                return limit;
+            };
+            let wait_for_beat = playback.wait_for_beat(pattern, self.sample_rate);
             if wait_for_beat == Some(0) {
-                if self.clicks.metronome.on || player.counting_in {
-                    self.clicks
-                        .start(player.pattern.is_bar_start(player.next_beat));
+                if self.clicks.metronome.on || playback.counting_in {
+                    self.clicks.start(pattern.is_bar_start(playback.next_beat));
                 }
-                player.next_beat = player.next_beat + player.pattern.beat();
+                playback.next_beat = playback.next_beat + pattern.beat();
                 continue;
             }
-            let wait = player.wait(self.sample_rate);
+            let wait = playback.wait(pattern, self.sample_rate);
             if wait > 0 {
                 let wait = self
                     .voices
@@ -788,20 +888,33 @@ impl Engine {
                     .flatten()
                     .filter_map(|voice| {
                         let mode = self.pads[voice.pad].settings.trigger_mode;
-                        voice.frames_until_hit_end(mode, player.position, player.tempo)
+                        voice.frames_until_hit_end(mode, playback.position, playback.tempo)
                     })
                     .chain(wait_for_beat)
                     .fold(wait, u64::min);
                 let frames = usize::try_from(wait).map_or(limit, |wait| wait.min(limit));
-                player.position.advance(frames, player.tempo);
+                playback.position.advance(frames, playback.tempo);
                 return frames;
             }
-            if let Some(&hit) = player.next_hit() {
-                player.next += 1;
-                let end = PatternPosition::new(player.pattern.end_of(&hit), self.sample_rate);
+            if let Some(&hit) = playback.next_hit(pattern) {
+                playback.next += 1;
+                let end = PatternPosition::new(pattern.end_of(&hit), self.sample_rate);
                 self.start_voice(hit.pad, hit.velocity, Some(end));
             } else {
-                let start = player.start_next_pass(self.sample_rate);
+                let start = playback.start_next_pass(pattern, self.sample_rate);
+                match &mut playback.playing {
+                    Playing::Pattern => {
+                        if let Some(patterns) = &mut self.pattern {
+                            patterns.start_next_pass();
+                        }
+                    }
+                    Playing::Song(position) => {
+                        if let Some(songs) = &mut self.song {
+                            songs.start_next_pass();
+                            position.start_next_pass(&songs.current);
+                        }
+                    }
+                }
                 for voice in self.voices.iter_mut().flatten() {
                     voice.hit_end = voice.hit_end.map(|end| end.since(start));
                 }
@@ -931,11 +1044,6 @@ impl Engine {
                 voice.stop(frames);
             }
         }
-    }
-
-    /// Starts the release stage of every sounding Voice started by a Hit.
-    fn release_hits(&mut self) {
-        self.release_voices(|voice, _| voice.started_by_hit());
     }
 
     /// Starts the release stage of every sounding Voice that `releases` accepts, given
