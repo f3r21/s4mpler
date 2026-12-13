@@ -36,6 +36,9 @@ pub enum PadEvent {
         tempo: ProjectTempo,
         at: OutputFrame,
     },
+    /// The playing Pattern stops at `at`, before its Hits at that frame: every Voice a Hit
+    /// started enters release. Does nothing when no Pattern plays.
+    StopPattern { at: OutputFrame },
 }
 
 impl PadEvent {
@@ -46,7 +49,8 @@ impl PadEvent {
             | Self::Stop { at, .. }
             | Self::SetChop { at, .. }
             | Self::QueuePattern { at, .. }
-            | Self::SetTempo { at, .. } => at,
+            | Self::SetTempo { at, .. }
+            | Self::StopPattern { at } => at,
         }
     }
 }
@@ -72,8 +76,9 @@ pub struct OfflineRender {
     /// Voice played when it was replaced is dropped at once and not counted.
     pub released_chops: usize,
     /// How many Patterns the engine handed back once a Pattern queued by
-    /// [`PadEvent::QueuePattern`] played in their place. A queued Pattern replaced before
-    /// it played is dropped at once and not counted.
+    /// [`PadEvent::QueuePattern`] played in their place, or because
+    /// [`PadEvent::StopPattern`] came while they were queued. A queued Pattern replaced
+    /// before it played is dropped at once and not counted.
     pub released_patterns: usize,
 }
 
@@ -170,6 +175,7 @@ fn render(
                 PadEvent::SetChop { pad, chop, .. } => drop(engine.set_chop(pad, chop)),
                 PadEvent::QueuePattern { pattern, .. } => drop(engine.queue_pattern(pattern)),
                 PadEvent::SetTempo { tempo, .. } => engine.set_tempo(tempo),
+                PadEvent::StopPattern { .. } => engine.stop_pattern(),
             }
         }
         process(&mut engine, &mut buffer[done..]);

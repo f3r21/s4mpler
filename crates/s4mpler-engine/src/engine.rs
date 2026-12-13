@@ -32,7 +32,8 @@ pub enum EngineError {
 enum Stage {
     /// Playing at full level.
     Sounding,
-    /// Falling to silence after a Gate Pad was released.
+    /// Falling to silence after a Gate Pad was released, or the Hit that started the
+    /// Voice ended or was stopped.
     Release,
     /// Fading out over [`STOP_FADE`] because it was stopped.
     Stopping,
@@ -55,6 +56,9 @@ struct Voice {
     chop: ChopSlot,
     /// When the Voice started, in Voices started by the engine: lower is older.
     started: u64,
+    /// Where the Hit that started the Voice ends, from the start of the current pass;
+    /// `None` when a key or a click started it.
+    hit_end: Option<PatternPosition>,
     /// Frames the Voice has played so far.
     played: usize,
     /// Chop frames per played frame, from tune.
@@ -164,6 +168,7 @@ impl Voice {
         pad: PadId,
         velocity: Velocity,
         started: u64,
+        hit_end: Option<PatternPosition>,
         settings: &PadSettings,
         sample_rate: SampleRate,
     ) -> Self {
@@ -178,6 +183,7 @@ impl Voice {
             pad,
             chop: ChopSlot::Pad,
             started,
+            hit_end,
             played: 0,
             rate: octaves.exp2(),
             attack: frames_in(settings.attack, sample_rate),
@@ -236,6 +242,21 @@ impl Voice {
             },
             Fade::gain,
         )
+    }
+
+    /// The frames from `position`, where the Pattern is, until the Hit that started the
+    /// Voice ends at `tempo`; `None` when no Hit's end releases the Voice: a key or a click
+    /// started it, the Trigger Mode `mode` of its Pad is One-shot, or it is already falling
+    /// to silence.
+    fn frames_until_hit_end(
+        &self,
+        mode: TriggerMode,
+        position: PatternPosition,
+        tempo: ProjectTempo,
+    ) -> Option<u64> {
+        let end = self.hit_end?;
+        (mode == TriggerMode::Gate && self.stage == Stage::Sounding)
+            .then(|| position.frames_until(end, tempo))
     }
 
     /// Makes the Voice fall linearly from its level to silence over `frames` frames,
@@ -311,7 +332,9 @@ struct SourcePlayer {
 /// A Pattern as it plays in a loop.
 #[derive(Debug)]
 struct PatternPlayer {
+    /// Kept when playback stops, until [`Engine::play_pattern`] hands it back.
     pattern: Pattern,
+    playing: bool,
     /// The Pattern that plays from the next pass when `queued`. Otherwise the one that
     /// played before, until it is handed back. One place does for both, so the engine
     /// always has room for the Pattern it stops playing.
@@ -335,8 +358,9 @@ impl PatternPlayer {
         self.position.frames_until(target, self.tempo)
     }
 
-    /// Starts the next pass, with the queued Pattern if there is one.
-    fn start_next_pass(&mut self, sample_rate: SampleRate) {
+    /// Starts the next pass, with the queued Pattern if there is one. Returns where it
+    /// starts, from the start of the pass that ends.
+    fn start_next_pass(&mut self, sample_rate: SampleRate) -> PatternPosition {
         // From the exact end of the pass, not from the frame nearest to it, so no error
         // builds up.
         let end = PatternPosition::of_tick(self.pattern.length(), sample_rate);
@@ -348,6 +372,7 @@ impl PatternPlayer {
             std::mem::swap(&mut self.pattern, queued);
             self.queued = false;
         }
+        end
     }
 }
 
@@ -408,25 +433,17 @@ impl Engine {
     /// none is, the oldest Voice makes room: it fades out over 2 ms beside the others.
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn press_pad(&mut self, pad: PadId, velocity: Velocity) {
-        real_time(|| self.start_voice(pad, velocity));
+        real_time(|| self.start_voice(pad, velocity, None));
     }
 
-    /// Starts the release stage of the sounding Voices of `pad` if it is a Gate Pad.
-    /// Releasing a One-shot Pad has no effect.
+    /// Starts the release stage of the sounding Voices that [`Engine::press_pad`] started
+    /// of `pad` if it is a Gate Pad. Releasing a One-shot Pad has no effect.
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn release_pad(&mut self, pad: PadId) {
         real_time(|| {
-            let settings = self.pads[pad].settings;
-            if settings.trigger_mode != TriggerMode::Gate {
-                return;
-            }
-            let frames = self.frames_in(settings.release);
-            for voice in self.voices.iter_mut().flatten() {
-                if voice.pad == pad && voice.stage == Stage::Sounding {
-                    voice.stage = Stage::Release;
-                    voice.fade_out(frames);
-                }
-            }
+            self.release_voices(|voice, mode| {
+                voice.pad == pad && voice.hit_end.is_none() && mode == TriggerMode::Gate
+            });
         });
     }
 
@@ -556,19 +573,23 @@ impl Engine {
     /// Plays `pattern` in a loop at `tempo`, from its start at the next frame
     /// [`Engine::process`] renders. Each Hit plays its Pad as [`Engine::press_pad`] does,
     /// at the frame of its tick; Hits at the same frame start in Pad order, after the
-    /// presses at that frame. Returns the Pattern played before, if any: the caller
+    /// presses at that frame. On a Gate Pad, a Hit's Voice enters release when the Hit's
+    /// length has passed. A Pattern that still plays stops first, as
+    /// [`Engine::stop_pattern`] does. Returns the Pattern played before, if any: the caller
     /// drops it off the audio thread (ADR-0005). A Pattern that was queued won't play and
     /// comes back through [`Engine::released_pattern`].
     #[must_use = "the Pattern played before must be dropped off the audio thread (ADR-0005)"]
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn play_pattern(&mut self, pattern: Pattern, tempo: ProjectTempo) -> Option<Pattern> {
         real_time(|| {
+            self.release_hits();
             let (old, other) = match self.pattern.take() {
                 Some(player) => (Some(player.pattern), player.other),
                 None => (None, None),
             };
             self.pattern = Some(PatternPlayer {
                 pattern,
+                playing: true,
                 other,
                 queued: false,
                 tempo,
@@ -590,7 +611,7 @@ impl Engine {
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn queue_pattern(&mut self, pattern: Pattern) -> Option<Pattern> {
         real_time(|| {
-            let Some(player) = &mut self.pattern else {
+            let Some(player) = self.pattern.as_mut().filter(|player| player.playing) else {
                 return Some(pattern);
             };
             player.queued = true;
@@ -598,9 +619,25 @@ impl Engine {
         })
     }
 
+    /// Stops the Pattern. Every sounding Voice a Hit started enters release, whatever the
+    /// Trigger Mode of its Pad; Voices [`Engine::press_pad`] started go on. The engine
+    /// keeps the Pattern until [`Engine::play_pattern`] returns it. A Pattern that was
+    /// queued won't play and comes back through [`Engine::released_pattern`]. Does nothing
+    /// when no Pattern plays.
+    #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn stop_pattern(&mut self) {
+        real_time(|| {
+            if let Some(player) = &mut self.pattern {
+                player.playing = false;
+                player.queued = false;
+            }
+            self.release_hits();
+        });
+    }
+
     /// A Pattern the engine let go of, if any: one that a queued Pattern replaced, or one
-    /// that [`Engine::play_pattern`] kept from playing. The caller drops it off the audio
-    /// thread (ADR-0005).
+    /// that [`Engine::play_pattern`] or [`Engine::stop_pattern`] kept from playing. The
+    /// caller drops it off the audio thread (ADR-0005).
     #[must_use = "the Pattern returned must be dropped off the audio thread (ADR-0005)"]
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn released_pattern(&mut self) -> Option<Pattern> {
@@ -629,7 +666,7 @@ impl Engine {
             // Nothing starts in an empty buffer: a press may still come before the Hits
             // of the next frame.
             while !rest.is_empty() {
-                let frames = self.start_hits(rest.len());
+                let frames = self.play_hits(rest.len());
                 let (now, later) = rest.split_at_mut(frames);
                 self.render(now);
                 rest = later;
@@ -639,25 +676,45 @@ impl Engine {
 }
 
 impl Engine {
-    /// Starts the Hits of the playing Pattern due at the next frame, and the next pass if
-    /// it is due. Returns how many of the next `limit` frames to render before the Hits or
-    /// the pass after those.
-    fn start_hits(&mut self, limit: usize) -> usize {
+    /// Releases the Voices whose Hits end at the next frame, then starts the Hits of the
+    /// playing Pattern due there, and the next pass if it is due. Returns how many of the
+    /// next `limit` frames to render before the next of any of these.
+    fn play_hits(&mut self, limit: usize) -> usize {
+        let Some(player) = self.pattern.as_ref().filter(|player| player.playing) else {
+            return limit;
+        };
+        let (position, tempo) = (player.position, player.tempo);
+        self.release_voices(|voice, mode| {
+            voice.frames_until_hit_end(mode, position, tempo) == Some(0)
+        });
         loop {
             let Some(player) = &mut self.pattern else {
                 return limit;
             };
             let wait = player.wait(self.sample_rate);
             if wait > 0 {
+                let wait = self
+                    .voices
+                    .iter()
+                    .flatten()
+                    .filter_map(|voice| {
+                        let mode = self.pads[voice.pad].settings.trigger_mode;
+                        voice.frames_until_hit_end(mode, player.position, player.tempo)
+                    })
+                    .fold(wait, u64::min);
                 let frames = usize::try_from(wait).map_or(limit, |wait| wait.min(limit));
                 player.position.advance(frames, player.tempo);
                 return frames;
             }
             if let Some(&hit) = player.pattern.hits().get(player.next) {
                 player.next += 1;
-                self.start_voice(hit.pad, hit.velocity);
+                let end = PatternPosition::of_tick(hit.end(), self.sample_rate);
+                self.start_voice(hit.pad, hit.velocity, Some(end));
             } else {
-                player.start_next_pass(self.sample_rate);
+                let start = player.start_next_pass(self.sample_rate);
+                for voice in self.voices.iter_mut().flatten() {
+                    voice.hit_end = voice.hit_end.map(|end| end.since(start));
+                }
             }
         }
     }
@@ -710,8 +767,8 @@ impl Engine {
         }
     }
 
-    /// [`Engine::press_pad`], also for a Hit.
-    fn start_voice(&mut self, pad: PadId, velocity: Velocity) {
+    /// [`Engine::press_pad`], also for a Hit, which ends at `hit_end`.
+    fn start_voice(&mut self, pad: PadId, velocity: Velocity, hit_end: Option<PatternPosition>) {
         let settings = self.pads[pad].settings;
         if self.pads[pad].chop.is_none() {
             return;
@@ -732,6 +789,7 @@ impl Engine {
             pad,
             velocity,
             self.started,
+            hit_end,
             &settings,
             self.sample_rate,
         ));
@@ -779,6 +837,23 @@ impl Engine {
         for voice in self.voices.iter_mut().flatten() {
             if stops(voice.pad, &self.pads) {
                 voice.stop(frames);
+            }
+        }
+    }
+
+    /// Starts the release stage of every sounding Voice started by a Hit.
+    fn release_hits(&mut self) {
+        self.release_voices(|voice, _| voice.hit_end.is_some());
+    }
+
+    /// Starts the release stage of every sounding Voice that `releases` accepts, given
+    /// the Trigger Mode of its Pad.
+    fn release_voices(&mut self, releases: impl Fn(&Voice, TriggerMode) -> bool) {
+        for voice in self.voices.iter_mut().flatten() {
+            let settings = &self.pads[voice.pad].settings;
+            if voice.stage == Stage::Sounding && releases(voice, settings.trigger_mode) {
+                voice.stage = Stage::Release;
+                voice.fade_out(frames_in(settings.release, self.sample_rate));
             }
         }
     }
