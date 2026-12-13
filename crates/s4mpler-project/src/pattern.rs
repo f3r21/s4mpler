@@ -125,7 +125,8 @@ pub struct Hit {
     pub tick: Ticks,
     pub pad: PadId,
     pub velocity: Velocity,
-    /// How long a Gate Pad is held, at least 1 tick; One-shot Pads don't use it.
+    /// How long a Gate Pad is held, 1 to [`crate::MAX_HIT_LENGTH`] ticks; One-shot Pads don't
+    /// use it.
     pub length: Ticks,
 }
 

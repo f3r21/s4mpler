@@ -22,7 +22,8 @@ pub use pattern::{
     TimeSignature, Velocity,
 };
 pub use project::{
-    Applied, Edit, EditError, MAX_PATTERNS, Project, ProjectFileError, SCHEMA_VERSION,
+    Applied, Edit, EditError, MAX_HIT_LENGTH, MAX_PATTERNS, Project, ProjectFileError,
+    SCHEMA_VERSION,
 };
 pub use source::{
     Channels, Chop, ContentHash, Source, SourceFrames, SourceId, UnsupportedChannels,

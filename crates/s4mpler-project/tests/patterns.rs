@@ -233,7 +233,7 @@ fn a_second_hit_of_a_pad_at_a_tick_is_refused() {
 }
 
 #[test]
-fn a_hit_outside_its_pattern_or_without_length_is_refused() {
+fn a_hit_past_the_end_of_its_pattern_is_refused() {
     let a1 = pad(Bank::A, 1);
     // One bar of 4/4 is 3840 ticks, so its last tick is 3839.
     let (mut open, pattern) = pattern_with(&[hit(3839, a1)]);
@@ -243,14 +243,6 @@ fn a_hit_outside_its_pattern_or_without_length_is_refused() {
         hit: hit(3840, a1),
     };
     assert_refused(&mut open, past_end, EditError::HitPastEnd(Ticks(3840)));
-    let no_length = Edit::AddHit {
-        pattern,
-        hit: Hit {
-            length: Ticks(0),
-            ..hit(0, a1)
-        },
-    };
-    assert_refused(&mut open, no_length, EditError::NoHitLength);
 }
 
 #[test]
@@ -311,7 +303,6 @@ fn m2_ac_20_set_hit_length_undoes_and_redoes() {
         ..hit(0, a2)
     };
     assert_eq!(hits(&open, pattern), [hit(0, a1), changed]);
-    assert_refused(&mut open, set_length(Ticks(0)), EditError::NoHitLength);
 }
 
 #[test]
@@ -464,4 +455,41 @@ fn m2_ac_20_set_metronome_volume_undoes_and_redoes() {
     apply_undo_and_redo(&mut open, Edit::SetMetronomeVolume(Volume::SILENT));
 
     assert_eq!(open.project().metronome_volume(), Volume::SILENT);
+}
+
+#[test]
+fn a_hit_lasts_1_to_19200_ticks() {
+    // The longest Pattern, 4 bars of 5/4, is 4 × 5 × 960 = 19200 ticks.
+    let a1 = pad(Bank::A, 1);
+    let tick = Ticks(0);
+    for length in [Ticks(1), Ticks(19_200)] {
+        let (mut open, pattern) = pattern_with(&[]);
+        let hit = Hit {
+            length,
+            ..hit(0, a1)
+        };
+        open.apply(Edit::AddHit { pattern, hit }).expect("add Hit");
+        assert_eq!(hits(&open, pattern), [hit]);
+    }
+    let (mut open, pattern) = pattern_with(&[hit(0, a1)]);
+    let set_length = |length| Edit::SetHitLength {
+        pattern,
+        pad: a1,
+        tick,
+        length,
+    };
+    for length in [Ticks(0), Ticks(19_201)] {
+        let add = Edit::AddHit {
+            pattern,
+            hit: Hit {
+                length,
+                ..hit(240, a1)
+            },
+        };
+        for edit in [add, set_length(length)] {
+            assert_refused(&mut open, edit, EditError::InvalidHitLength(length));
+        }
+    }
+    open.apply(set_length(Ticks(19_200))).expect("the longest");
+    assert_eq!(hits(&open, pattern)[0].length, Ticks(19_200));
 }

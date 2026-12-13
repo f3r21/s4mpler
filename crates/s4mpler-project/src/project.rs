@@ -17,6 +17,9 @@ pub const SCHEMA_VERSION: u32 = 1;
 /// How many Patterns a Project can hold.
 pub const MAX_PATTERNS: usize = 99;
 
+/// The longest a Hit can last: the length of the longest Pattern, 4 bars of 5/4.
+pub const MAX_HIT_LENGTH: Ticks = Ticks(19_200);
+
 /// Name of the Project file inside a Project folder.
 pub(crate) const PROJECT_FILE: &str = "project.json";
 /// Folders every Project folder holds (ADR-0006).
@@ -84,8 +87,8 @@ pub enum Edit {
     },
     /// Replaces the Swing of a Pattern. Its Hits keep their positions.
     SetSwing { pattern: PatternId, swing: Swing },
-    /// Adds `hit` to a Pattern. It starts before the Pattern ends, lasts at least 1 tick,
-    /// and its Pad has no Hit at the same tick.
+    /// Adds `hit` to a Pattern. It starts before the Pattern ends, lasts 1 to
+    /// [`MAX_HIT_LENGTH`] ticks, and its Pad has no Hit at the same tick.
     AddHit { pattern: PatternId, hit: Hit },
     /// Removes the Hit of `pad` at `tick`.
     RemoveHit {
@@ -100,7 +103,7 @@ pub enum Edit {
         tick: Ticks,
         velocity: Velocity,
     },
-    /// Sets the length of the Hit of `pad` at `tick`, at least 1 tick.
+    /// Sets the length of the Hit of `pad` at `tick`, 1 to [`MAX_HIT_LENGTH`] ticks.
     SetHitLength {
         pattern: PatternId,
         pad: PadId,
@@ -145,8 +148,8 @@ pub enum EditError {
     DuplicateHit { pad: PadId, tick: Ticks },
     #[error("Pad {pad:?} has no Hit at tick {}", tick.0)]
     NoHit { pad: PadId, tick: Ticks },
-    #[error("a Hit lasts at least 1 tick")]
-    NoHitLength,
+    #[error("a Hit lasts 1 to {} ticks, not {}", MAX_HIT_LENGTH.0, .0.0)]
+    InvalidHitLength(Ticks),
 }
 
 /// What restores a Project to its state before an edit.
@@ -658,8 +661,8 @@ fn existing_hit(pattern: &Pattern, pad: PadId, tick: Ticks) -> Result<usize, Edi
 }
 
 fn check_hit_length(length: Ticks) -> Result<(), EditError> {
-    if length == Ticks(0) {
-        return Err(EditError::NoHitLength);
+    if !(Ticks(1)..=MAX_HIT_LENGTH).contains(&length) {
+        return Err(EditError::InvalidHitLength(length));
     }
     Ok(())
 }
