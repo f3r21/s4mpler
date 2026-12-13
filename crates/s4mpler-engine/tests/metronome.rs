@@ -9,6 +9,7 @@ use s4mpler_engine::{
     ProjectTempo, RenderSettings, SampleRate, StereoBuffer, Swing, SwingAmount, SwingResolution,
     Tick, TickCount, TimeSignature, Velocity, VoiceMode, render_offline, render_pattern_offline,
 };
+use support::assert_frame_of_tick;
 
 const SAMPLE_RATE: SampleRate = SampleRate::from_hz(48_000);
 
@@ -175,21 +176,6 @@ fn press(at: u64) -> PadEvent {
         velocity: Velocity::MAX,
         at: OutputFrame(at),
     }
-}
-
-/// Fails unless `frame` is round(`tick` / 960 × 60 / T × `sample_rate`), with T being
-/// `tenths` / 10 BPM and halves rounded up. Checks the definition of rounding on whole
-/// numbers instead of dividing.
-fn assert_frame_of_tick(frame: u64, tick: u64, tenths: u16, sample_rate: SampleRate) {
-    let exact = i128::from(tick) * 600 * i128::from(sample_rate.hz());
-    let one_frame = 960 * i128::from(tenths);
-    let twice_the_error = 2 * (exact - i128::from(frame) * one_frame);
-    assert!(
-        (-one_frame..one_frame).contains(&twice_the_error),
-        "tick {tick} at {tenths} tenths of a BPM and {} Hz was at frame {frame}, not at {}",
-        sample_rate.hz(),
-        exact as f64 / one_frame as f64
-    );
 }
 
 #[test]

@@ -93,8 +93,8 @@ pub struct OfflineRender {
     pub released_chops: usize,
     /// How many Patterns the engine handed back once a Pattern queued by
     /// [`PadEvent::QueuePattern`] played in their place, or because
-    /// [`PadEvent::StopPattern`] came while they were queued. A queued Pattern replaced
-    /// before it played is dropped at once and not counted.
+    /// [`PadEvent::StopPattern`] or [`PadEvent::CountIn`] came while they were queued. A
+    /// queued Pattern replaced before it played is dropped at once and not counted.
     pub released_patterns: usize,
 }
 
