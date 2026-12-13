@@ -25,8 +25,10 @@ impl Bank {
 /// Number of Pads in a Bank.
 pub const PADS_PER_BANK: u8 = 16;
 
-/// The position of one of the 64 Pads: a Bank and a Pad number from 1 to 16.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// The position of one of the 64 Pads: a Bank and a Pad number from 1 to 16. Saved as
+/// its name, `A1` to `D16`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct PadId {
     bank: Bank,
     number: u8,
@@ -64,6 +66,35 @@ impl PadId {
     /// Position of this Pad in [`PadId::all`].
     pub(crate) fn index(self) -> usize {
         self.bank.index() * usize::from(PADS_PER_BANK) + usize::from(self.number - 1)
+    }
+}
+
+/// A text that is not the name of a Pad.
+#[derive(Debug, thiserror::Error)]
+#[error("{0:?} is not a Pad, A1 to D16")]
+pub struct UnknownPad(String);
+
+impl TryFrom<String> for PadId {
+    type Error = UnknownPad;
+
+    fn try_from(name: String) -> Result<Self, UnknownPad> {
+        let bank = match name.get(..1) {
+            Some("A") => Bank::A,
+            Some("B") => Bank::B,
+            Some("C") => Bank::C,
+            Some("D") => Bank::D,
+            _ => return Err(UnknownPad(name)),
+        };
+        let number = name[1..].parse().ok();
+        number
+            .and_then(|number| Self::new(bank, number))
+            .ok_or(UnknownPad(name))
+    }
+}
+
+impl From<PadId> for String {
+    fn from(pad: PadId) -> Self {
+        format!("{:?}{}", pad.bank, pad.number)
     }
 }
 

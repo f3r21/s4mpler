@@ -5,10 +5,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use s4mpler_project::{
-    Attack, Bank, Cents, Channels, ChokeGroup, Chop, ContentHash, Cutoff, Edit, EditError, Filter,
-    FilterType, OpenProject, Pad, PadId, PadSettings, Pan, Project, Release, Resonance, Semitones,
-    Source, SourceFrames, SourceId, TriggerMode, UntitledProjects, VoiceMode, Volume,
+    Attack, Bank, Bars, Cents, Channels, ChokeGroup, Chop, ContentHash, Cutoff, Edit, EditError,
+    Filter, FilterType, Hit, OpenProject, Pad, PadId, PadSettings, Pan, PatternId, Project,
+    ProjectTempo, Release, Repeats, Resonance, Semitones, SongEntry, Source, SourceFrames,
+    SourceId, Swing, SwingAmount, SwingResolution, Ticks, TimeSignature, TriggerMode,
+    UntitledProjects, Velocity, VoiceMode, Volume,
 };
+use serde_json::json;
 
 fn pad(bank: Bank, number: u8) -> PadId {
     PadId::new(bank, number).expect("a Pad number from 1 to 16")
@@ -125,6 +128,74 @@ fn golden_project() -> OpenProject {
     open
 }
 
+/// The Project described by `tests/golden/project_v2.json`: the one of version 1 with
+/// three Patterns and a Song.
+fn golden_sequencer_project() -> OpenProject {
+    let mut open = golden_project();
+    let [first, second] = [0, 1].map(PatternId);
+    let hit = |tick, pad, velocity, length| Hit {
+        tick: Ticks(tick),
+        pad,
+        velocity: Velocity::new(velocity).unwrap(),
+        length: Ticks(length),
+    };
+    let entry = |pattern, repeats| {
+        Edit::AddSongEntry(SongEntry {
+            pattern,
+            repeats: Repeats::new(repeats).unwrap(),
+        })
+    };
+    let edits = [
+        Edit::AddHit {
+            pattern: first,
+            hit: hit(0, pad(Bank::A, 1), 100, 240),
+        },
+        Edit::AddHit {
+            pattern: first,
+            hit: hit(960, pad(Bank::A, 2), 127, 19_200),
+        },
+        Edit::AddHit {
+            pattern: first,
+            hit: hit(960, pad(Bank::D, 16), 1, 1),
+        },
+        Edit::CreatePattern,
+        Edit::RenamePattern {
+            pattern: second,
+            name: "Verse “6/8”".into(),
+        },
+        Edit::SetPatternBars {
+            pattern: second,
+            bars: Bars::new(4).unwrap(),
+        },
+        Edit::SetTimeSignature {
+            pattern: second,
+            time_signature: TimeSignature::SixEight,
+        },
+        Edit::SetSwing {
+            pattern: second,
+            swing: Swing {
+                amount: SwingAmount::new(62).unwrap(),
+                resolution: SwingResolution::Eighth,
+            },
+        },
+        // Four bars of 6/8 end at tick 11520.
+        Edit::AddHit {
+            pattern: second,
+            hit: hit(11_519, pad(Bank::B, 5), 64, 480),
+        },
+        Edit::CreatePattern,
+        entry(second, 99),
+        entry(first, 1),
+        entry(second, 2),
+        Edit::SetProjectTempo(ProjectTempo::from_tenths(937).unwrap()),
+        Edit::SetMetronomeVolume(Volume::new(-4.5).unwrap()),
+    ];
+    for edit in edits {
+        open.apply(edit).expect("golden edit");
+    }
+    open
+}
+
 #[test]
 fn m1_ac_23_empty_project_survives_save_and_load() {
     let temp = tempfile::tempdir().expect("temporary folder");
@@ -139,10 +210,31 @@ fn m1_ac_23_empty_project_survives_save_and_load() {
 
 #[test]
 fn m1_ac_23_golden_project_json_schema_version_1() {
-    let golden = golden_path("project_v1.json");
     let temp = tempfile::tempdir().expect("temporary folder");
     let folder = project_folder(&temp);
-    let expected = golden_project();
+    std::fs::create_dir_all(&folder).expect("create folder");
+    std::fs::copy(golden_path("project_v1.json"), folder.join("project.json"))
+        .expect("copy golden into the folder");
+
+    let loaded = OpenProject::load(&folder).expect("load golden project.json");
+
+    let project = loaded.project();
+    assert_eq!(project, golden_project().project());
+    assert_eq!(project.tempo().tenths(), 1200, "120.0 BPM");
+    assert_eq!(project.metronome_volume().decibels(), 0.0);
+    let [pattern] = project.patterns() else {
+        panic!("one Pattern, not {}", project.patterns().len());
+    };
+    assert_eq!(pattern.hits, []);
+    assert_eq!(project.song(), []);
+}
+
+#[test]
+fn m2_ac_21_golden_project_json_schema_version_2() {
+    let golden = golden_path("project_v2.json");
+    let temp = tempfile::tempdir().expect("temporary folder");
+    let folder = project_folder(&temp);
+    let expected = golden_sequencer_project();
 
     expected.save(&folder).expect("save");
     let written = std::fs::read_to_string(folder.join("project.json")).expect("read project.json");
@@ -156,9 +248,35 @@ fn m1_ac_23_golden_project_json_schema_version_1() {
         written, golden_text,
         "saved project.json differs from the golden file"
     );
-    std::fs::copy(&golden, folder.join("project.json")).expect("copy golden into the folder");
     let loaded = OpenProject::load(&folder).expect("load golden project.json");
     assert_eq!(loaded.project(), expected.project());
+}
+
+#[test]
+fn a_version_1_project_json_is_saved_as_version_2() {
+    let temp = tempfile::tempdir().expect("temporary folder");
+    let folder = project_folder(&temp);
+    let recovery = folder.join(".recovery");
+    std::fs::create_dir_all(&recovery).expect("create folders");
+    for place in [&folder, &recovery] {
+        std::fs::copy(golden_path("project_v1.json"), place.join("project.json"))
+            .expect("copy golden into the folder");
+    }
+    let schema_version = |place: &Path| {
+        let json = std::fs::read_to_string(place.join("project.json")).expect("read project.json");
+        let json: serde_json::Value = serde_json::from_str(&json).expect("JSON");
+        json["schema_version"].clone()
+    };
+
+    let recovered = Project::load_recovery(&folder).expect("load the recovery copy");
+    assert_eq!(&recovered, golden_project().project());
+    recovered.save_recovery(&folder).expect("save the copy");
+    assert_eq!(schema_version(&recovery), 2);
+    assert_eq!(schema_version(&folder), 1, "the saved file stays");
+
+    let loaded = OpenProject::load(&folder).expect("load");
+    loaded.save(&folder).expect("save");
+    assert_eq!(schema_version(&folder), 2);
 }
 
 #[test]
@@ -176,9 +294,10 @@ fn m1_ac_23_save_creates_the_project_folder_layout() {
 mod strategies {
     use proptest::prelude::*;
     use s4mpler_project::{
-        Attack, Bank, Cents, Channels, ChokeGroup, Chop, ContentHash, Cutoff, Edit, Filter,
-        FilterType, PadId, PadSettings, Pan, Release, Resonance, Semitones, Source, SourceFrames,
-        SourceId, TriggerMode, VoiceMode, Volume,
+        Attack, Bank, Bars, Cents, Channels, ChokeGroup, Chop, ContentHash, Cutoff, Edit, Filter,
+        FilterType, Hit, PadId, PadSettings, Pan, PatternId, ProjectTempo, Release, Repeats,
+        Resonance, Semitones, SongEntry, Source, SourceFrames, SourceId, Swing, SwingAmount,
+        SwingResolution, Ticks, TimeSignature, TriggerMode, Velocity, VoiceMode, Volume,
     };
 
     pub fn pad_id() -> impl Strategy<Value = PadId> {
@@ -323,6 +442,82 @@ mod strategies {
                 edits
             })
     }
+
+    /// One of the first Patterns of a Project.
+    fn pattern_id() -> impl Strategy<Value = PatternId> {
+        (0..5_u32).prop_map(PatternId)
+    }
+
+    prop_compose! {
+        /// A Hit anywhere in the longest Pattern.
+        fn hit()(
+            tick in 0..19_200_u32,
+            pad in pad_id(),
+            velocity in 1..=127_u8,
+            length in 1..=19_200_u32,
+        ) -> Hit {
+            Hit {
+                tick: Ticks(tick),
+                pad,
+                velocity: Velocity::new(velocity).unwrap(),
+                length: Ticks(length),
+            }
+        }
+    }
+
+    fn swing() -> impl Strategy<Value = Swing> {
+        (50..=75_u8, any::<bool>()).prop_map(|(amount, eighth)| Swing {
+            amount: SwingAmount::new(amount).unwrap(),
+            resolution: if eighth {
+                SwingResolution::Eighth
+            } else {
+                SwingResolution::Sixteenth
+            },
+        })
+    }
+
+    fn sequencer_edit() -> impl Strategy<Value = Edit> {
+        let time_signature = proptest::sample::select(vec![
+            TimeSignature::ThreeFour,
+            TimeSignature::FourFour,
+            TimeSignature::FiveFour,
+            TimeSignature::SixEight,
+            TimeSignature::SevenEight,
+        ]);
+        prop_oneof![
+            2 => Just(Edit::CreatePattern),
+            1 => pattern_id().prop_map(Edit::DuplicatePattern),
+            1 => pattern_id().prop_map(Edit::DeletePattern),
+            1 => (pattern_id(), any::<String>())
+                .prop_map(|(pattern, name)| Edit::RenamePattern { pattern, name }),
+            2 => (pattern_id(), 1..=4_u8).prop_map(|(pattern, bars)| Edit::SetPatternBars {
+                pattern,
+                bars: Bars::new(bars).unwrap(),
+            }),
+            2 => (pattern_id(), time_signature).prop_map(|(pattern, time_signature)| {
+                Edit::SetTimeSignature { pattern, time_signature }
+            }),
+            1 => (pattern_id(), swing())
+                .prop_map(|(pattern, swing)| Edit::SetSwing { pattern, swing }),
+            20 => (pattern_id(), hit()).prop_map(|(pattern, hit)| Edit::AddHit { pattern, hit }),
+            5 => (pattern_id(), 1..=99_u8).prop_map(|(pattern, repeats)| {
+                Edit::AddSongEntry(SongEntry {
+                    pattern,
+                    repeats: Repeats::new(repeats).unwrap(),
+                })
+            }),
+            1 => (400..=2_500_u16).prop_map(|tenths| {
+                Edit::SetProjectTempo(ProjectTempo::from_tenths(tenths).unwrap())
+            }),
+            1 => volume().prop_map(Edit::SetMetronomeVolume),
+        ]
+    }
+
+    /// Random edits of the Patterns, the Song, the Project Tempo and the Metronome
+    /// volume. Some are refused (a Pattern that doesn't exist, a Hit past its end).
+    pub fn sequencer_edits() -> impl Strategy<Value = Vec<Edit>> {
+        proptest::collection::vec(sequencer_edit(), 0..200)
+    }
 }
 
 proptest::proptest! {
@@ -342,6 +537,27 @@ proptest::proptest! {
         let loaded = OpenProject::load(&folder).expect("load");
 
         proptest::prop_assert_eq!(loaded.project(), open.project());
+    }
+
+    #[test]
+    fn m2_ac_21_random_patterns_and_song_survive_save_and_load(
+        edits in strategies::sequencer_edits(),
+    ) {
+        let mut open = OpenProject::new(Project::new());
+        for edit in edits {
+            // A refused edit leaves the Project unchanged; the rest build it up.
+            let _ = open.apply(edit);
+        }
+        let temp = tempfile::tempdir().expect("temporary folder");
+        let folder = project_folder(&temp);
+
+        open.save(&folder).expect("save");
+        let loaded = OpenProject::load(&folder).expect("load");
+        proptest::prop_assert_eq!(loaded.project(), open.project());
+
+        open.project().save_recovery(&folder).expect("save the recovery copy");
+        let recovered = Project::load_recovery(&folder).expect("load the recovery copy");
+        proptest::prop_assert_eq!(&recovered, open.project());
     }
 }
 
@@ -570,6 +786,82 @@ fn out_of_range_pad_setting_in_project_json_is_refused() {
     let error = OpenProject::load(&folder).expect_err("choke group 9 is out of range");
 
     assert!(error.to_string().contains("choke group"), "{error}");
+}
+
+/// Why the version 2 golden `project.json` can't be loaded once `change` has changed it.
+fn refusal_of_golden_with(change: impl FnOnce(&mut serde_json::Value)) -> String {
+    let golden = std::fs::read_to_string(golden_path("project_v2.json")).expect("read golden");
+    let mut json: serde_json::Value = serde_json::from_str(&golden).expect("JSON");
+    change(&mut json);
+    let temp = tempfile::tempdir().expect("temporary folder");
+    let folder = project_folder(&temp);
+    std::fs::create_dir_all(&folder).expect("create folder");
+    std::fs::write(folder.join("project.json"), json.to_string()).expect("write project.json");
+
+    let error = OpenProject::load(&folder).expect_err("the changed file is refused");
+    error.to_string()
+}
+
+#[test]
+fn sequencer_data_past_the_limits_in_project_json_is_refused() {
+    for (place, value, reason) in [
+        ("/patterns", json!([]), "holds no Pattern"),
+        ("/patterns/1/id", json!(0), "two Patterns have the id 0"),
+        ("/patterns/0/bars", json!(5), "bars 5 is outside"),
+        ("/patterns/0/time_signature", json!("9/8"), "9/8"),
+        ("/patterns/0/swing/amount", json!(76), "swing 76 is outside"),
+        ("/patterns/0/swing/resolution", json!("1/4"), "1/4"),
+        ("/patterns/0/hits/0/pad", json!("A17"), "\"A17\" is not"),
+        ("/patterns/0/hits/0/pad", json!("E1"), "\"E1\" is not"),
+        ("/patterns/0/hits/0/pad", json!(""), "\"\" is not"),
+        ("/patterns/0/hits/0/pad", json!("é1"), "\"é1\" is not"),
+        ("/patterns/0/hits/0/velocity", json!(0), "velocity 0 is"),
+        ("/patterns/0/hits/0/length", json!(0), "not 0"),
+        ("/patterns/0/hits/0/length", json!(19_201), "not 19201"),
+        // One bar of 4/4 ends at tick 3840, four bars of 6/8 at 11520.
+        ("/patterns/0/hits/0/tick", json!(3_840), "tick 3840 is past"),
+        ("/patterns/1/hits/0/tick", json!(11_520), "tick 11520 is"),
+        ("/patterns/0/hits/2/pad", json!("A2"), "already has a Hit"),
+        ("/song/0/pattern", json!(3), "no Pattern with id"),
+        ("/song/0/repeats", json!(100), "repeats 100 is outside"),
+        ("/tempo_tenths", json!(399), "Project Tempo 39.9 is"),
+        ("/metronome_volume", json!(6.5), "volume 6.5 is outside"),
+    ] {
+        let error = refusal_of_golden_with(|json| {
+            *json.pointer_mut(place).expect("in the golden file") = value.clone();
+        });
+        assert!(error.contains(reason), "{place} = {value}: {error}");
+    }
+}
+
+#[test]
+fn m2_ac_01_m2_ac_19_too_many_patterns_or_song_entries_in_project_json_are_refused() {
+    let patterns = refusal_of_golden_with(|json| {
+        let pattern = json["patterns"][2].clone();
+        json["patterns"] = (0..100)
+            .map(|id| {
+                let mut pattern = pattern.clone();
+                pattern["id"] = json!(id);
+                pattern
+            })
+            .collect();
+    });
+    assert!(patterns.contains("at most 99 Patterns"), "{patterns}");
+
+    let song = refusal_of_golden_with(|json| {
+        json["song"] = vec![json["song"][0].clone(); 257].into();
+    });
+    assert!(song.contains("at most 256 Song Entries"), "{song}");
+}
+
+#[test]
+fn project_json_of_a_newer_version_is_refused_with_both_versions() {
+    let error = refusal_of_golden_with(|json| json["schema_version"] = json!(3));
+
+    assert_eq!(
+        error,
+        "project.json has schema version 3; this version of s4mpler reads up to version 2"
+    );
 }
 
 /// Writes a recovery copy, dated `age` ago, and a Source file into `directory/name`.
