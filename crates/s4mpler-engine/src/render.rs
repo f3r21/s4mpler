@@ -28,9 +28,9 @@ pub enum PadEvent {
         chop: Option<StereoBuffer>,
         at: OutputFrame,
     },
-    /// `pattern` is queued at `at`: it plays from the end of the current pass, in place of
-    /// any Pattern queued before. At the frame a pass starts, it still makes that pass.
-    /// Does nothing when no Pattern plays.
+    /// `pattern` is queued at `at`: it plays from the end of the current pass, or of the
+    /// Count-in, in place of any Pattern queued before. At the frame a pass starts, it still
+    /// makes that pass. Does nothing when no Pattern plays.
     QueuePattern { pattern: Pattern, at: OutputFrame },
     /// The Project Tempo becomes `tempo` at `at`: the playing Pattern goes on from the
     /// exact position it reached. Does nothing when no Pattern plays.

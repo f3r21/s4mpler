@@ -347,32 +347,115 @@ fn issue_83_a_count_in_replaces_the_pattern_that_plays() {
     );
 }
 
+fn queue(pattern: &Pattern, at: u64) -> PadEvent {
+    PadEvent::QueuePattern {
+        pattern: pattern.clone(),
+        at: OutputFrame(at),
+    }
+}
+
 #[test]
 fn issue_83_the_metronome_follows_the_time_signature_of_a_queued_pattern() {
-    // At 250 BPM a quarter is 11 520 frames and an eighth 5760. The Pattern queued in the
-    // Count-in plays after the first pass, which ends at 69 120.
+    // At 250 BPM a quarter is 11 520 frames and an eighth 5760. The Count-in ends in the
+    // 3/4 it started in, at 34 560, where the first pass of the 6/8 Pattern starts.
     let events = [
         set_metronome(true, 0),
         count_in(&empty_pattern(1, TimeSignature::ThreeFour), 2_500, 0),
-        PadEvent::QueuePattern {
-            pattern: empty_pattern(1, TimeSignature::SixEight),
-            at: OutputFrame(100),
-        },
+        queue(&empty_pattern(1, TimeSignature::SixEight), 100),
     ];
 
     assert_eq!(
-        sounds_of(&events, 80_000),
+        sounds_of(&events, 70_000),
         [
             (0, ACCENT),
             (11_520, BEAT),
             (23_040, BEAT),
             (34_560, ACCENT),
+            (40_320, BEAT),
             (46_080, BEAT),
+            (51_840, BEAT),
             (57_600, BEAT),
-            (69_120, ACCENT),
-            (74_880, BEAT)
+            (63_360, BEAT),
+            (69_120, ACCENT)
         ]
     );
+}
+
+/// The Count-in of a bar of 3/4 at 250 BPM, without its Hits.
+const COUNT_IN: [(u64, f32); 3] = [(0, ACCENT), (11_520, BEAT), (23_040, BEAT)];
+
+#[test]
+fn m2_ac_11_an_edit_during_the_count_in_plays_from_the_first_pass() {
+    let pattern = pattern_of(TimeSignature::ThreeFour, &[0]);
+    let edited = pattern_of(TimeSignature::ThreeFour, &[0, 960]);
+
+    // At 250 BPM a beat is 11 520 frames: the passes start at 34 560 and 69 120. An edit at
+    // the frame a pass starts still makes that pass.
+    for (at, hits) in [
+        (0, &[34_560, 46_080, 69_120, 80_640][..]),
+        (100, &[34_560, 46_080, 69_120, 80_640]),
+        (34_559, &[34_560, 46_080, 69_120, 80_640]),
+        (34_560, &[34_560, 46_080, 69_120, 80_640]),
+        (34_561, &[34_560, 69_120, 80_640]),
+    ] {
+        let mut expected = COUNT_IN.to_vec();
+        expected.extend(hits.iter().map(|&frame| (frame, PAD)));
+        assert_eq!(
+            sounds_of(&[count_in(&pattern, 2_500, 0), queue(&edited, at)], 81_000),
+            expected,
+            "edited at {at}"
+        );
+    }
+}
+
+#[test]
+fn m2_ac_14_the_last_pattern_chosen_during_the_count_in_plays_once_it_ends() {
+    let first = pattern_of(TimeSignature::ThreeFour, &[0]);
+    let second = pattern_of(TimeSignature::FourFour, &[0, 960]);
+    let third = pattern_of(TimeSignature::SevenEight, &[480]);
+    let events = [
+        count_in(&first, 2_500, 0),
+        queue(&second, 100),
+        queue(&third, 20_000),
+    ];
+
+    let render = render_offline(settings(81_000), &one_frame_pads(), &events).expect("rates match");
+
+    // At 250 BPM an eighth is 5760 frames: passes of 7/8 start at 34 560 and 74 880.
+    let mut expected = COUNT_IN.to_vec();
+    expected.extend([(40_320, PAD), (80_640, PAD)]);
+    assert_eq!(sounds(&render.audio), expected);
+    // The second was replaced before it played, so only the first comes back.
+    assert_eq!(render.released_patterns, 1);
+}
+
+#[test]
+fn issue_83_stopping_the_count_in_hands_back_a_queued_pattern_that_never_plays() {
+    let first = pattern_of(TimeSignature::ThreeFour, &[0]);
+    let second = pattern_of(TimeSignature::ThreeFour, &[0, 960]);
+    let events = [
+        count_in(&first, 2_500, 0),
+        queue(&second, 100),
+        PadEvent::StopPattern {
+            at: OutputFrame(5_000),
+        },
+        count_in(&first, 2_500, 10_000),
+    ];
+
+    let render = render_offline(settings(90_000), &one_frame_pads(), &events).expect("rates match");
+
+    assert_eq!(
+        sounds(&render.audio),
+        [
+            (0, ACCENT),
+            (10_000, ACCENT),
+            (21_520, BEAT),
+            (33_040, BEAT),
+            (44_560, PAD),
+            (79_120, PAD)
+        ]
+    );
+    assert_eq!(render.released_patterns, 1);
 }
 
 /// 64 Voices sound through the first click, and more presses steal some of them while it
@@ -424,7 +507,8 @@ fn issue_83_the_metronome_and_the_count_in_render_the_same_audio_at_any_buffer_s
     };
     // At 250 BPM the Count-in ends at frame 40 320, a multiple of 128.
     let events = [
-        count_in(&pattern, 2_500, 0),
+        count_in(&empty_pattern(1, TimeSignature::SevenEight), 2_500, 0),
+        queue(&pattern, 1_000),
         press(5_760),
         set_metronome(true, 40_320),
         slower,

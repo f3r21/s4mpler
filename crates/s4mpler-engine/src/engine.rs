@@ -5,8 +5,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{
-    Filter, FilterType, FrameCount, Metronome, PadId, PadSettings, Pads, Pattern, ProjectTempo,
-    SampleRate, StereoBuffer, TriggerMode, Velocity, VoiceMode,
+    Filter, FilterType, FrameCount, Hit, Metronome, PadId, PadSettings, Pads, Pattern,
+    ProjectTempo, SampleRate, StereoBuffer, TriggerMode, Velocity, VoiceMode,
     audio::gain,
     metronome::ClickPlayer,
     pattern::{FineTicks, PatternPosition},
@@ -350,6 +350,8 @@ struct PatternPlayer {
     other: Option<Pattern>,
     queued: bool,
     tempo: ProjectTempo,
+    /// Whether the Count-in plays, not a pass yet. It lasts until position zero.
+    counting_in: bool,
     /// The position of the next frame to render, from the start of the current pass.
     /// Negative during a Count-in, and when the pass starts less than half a frame after
     /// that frame.
@@ -357,35 +359,56 @@ struct PatternPlayer {
     /// The index of the next Hit to start in the current pass.
     next: usize,
     /// The next beat the Metronome clicks on, from the start of the current pass; the end of
-    /// the pass after its last beat. Negative during a Count-in.
+    /// the pass, or of the Count-in, after its last beat. Negative during a Count-in.
     next_beat: FineTicks,
 }
 
 impl PatternPlayer {
+    /// Where the current pass, or the Count-in, ends.
+    fn end(&self) -> FineTicks {
+        if self.counting_in {
+            FineTicks::ZERO
+        } else {
+            self.pattern.length()
+        }
+    }
+
+    /// The next Hit of the current pass to start: none after its last one, nor during the
+    /// Count-in.
+    fn next_hit(&self) -> Option<&Hit> {
+        self.pattern
+            .hits()
+            .get(self.next)
+            .filter(|_| !self.counting_in)
+    }
+
     /// The frames left until the next Hit of the current pass starts or, after its last
-    /// Hit, until the next pass does.
+    /// Hit or during the Count-in, until the next pass does.
     fn wait(&self, sample_rate: SampleRate) -> u64 {
-        let hit = self.pattern.hits().get(self.next);
-        let next = hit.map_or(self.pattern.length(), |hit| self.pattern.start_of(hit));
+        let next = self
+            .next_hit()
+            .map_or(self.end(), |hit| self.pattern.start_of(hit));
         let target = PatternPosition::new(next, sample_rate);
         self.position.frames_until(target, self.tempo)
     }
 
-    /// The frames left until the next beat of the current pass, or `None` after its last one.
+    /// The frames left until the next beat of the current pass or the Count-in, or `None`
+    /// after its last one.
     fn wait_for_beat(&self, sample_rate: SampleRate) -> Option<u64> {
-        (self.next_beat < self.pattern.length()).then(|| {
+        (self.next_beat < self.end()).then(|| {
             let target = PatternPosition::new(self.next_beat, sample_rate);
             self.position.frames_until(target, self.tempo)
         })
     }
 
-    /// Starts the next pass, with the queued Pattern if there is one. Returns where it
-    /// starts, from the start of the pass that ends.
+    /// Starts the next pass, the first one after a Count-in, with the queued Pattern if
+    /// there is one. Returns where it starts, from the start of the pass that ends.
     fn start_next_pass(&mut self, sample_rate: SampleRate) -> PatternPosition {
         // From the exact end of the pass, not from the frame nearest to it, so no error
         // builds up.
-        let end = PatternPosition::new(self.pattern.length(), sample_rate);
+        let end = PatternPosition::new(self.end(), sample_rate);
         self.position = self.position.since(end);
+        self.counting_in = false;
         self.next = 0;
         self.next_beat = FineTicks::ZERO;
         if self.queued
@@ -610,7 +633,8 @@ impl Engine {
 
     /// [`Engine::play_pattern`] after a Count-in: one bar of Metronome in the Time Signature
     /// of `pattern`, audible even while the Metronome is off, then `pattern` from its start.
-    /// A Pattern queued meanwhile plays after the first pass of `pattern`.
+    /// A Pattern queued during the Count-in plays in place of `pattern` once the Count-in,
+    /// which keeps the Time Signature it started in, is over.
     #[must_use = "the Pattern played before must be dropped off the audio thread (ADR-0005)"]
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn count_in_pattern(&mut self, pattern: Pattern, tempo: ProjectTempo) -> Option<Pattern> {
@@ -621,8 +645,8 @@ impl Engine {
     }
 
     /// Plays `pattern`, another Pattern or an edited version of the playing one, from the
-    /// end of the current pass, in place of any Pattern queued before. The Pattern it
-    /// replaces comes back through [`Engine::released_pattern`] once it has played.
+    /// end of the current pass, or of the Count-in, in place of any Pattern queued before.
+    /// The Pattern it replaces comes back through [`Engine::released_pattern`] then.
     ///
     /// Returns the Pattern to drop now, off the audio thread (ADR-0005): the one queued
     /// before, the one played before if it was not taken back yet, or `pattern` itself
@@ -724,6 +748,7 @@ impl Engine {
             other,
             queued: false,
             tempo,
+            counting_in: start < FineTicks::ZERO,
             position: PatternPosition::new(start, self.sample_rate),
             next: 0,
             next_beat: start,
@@ -748,8 +773,7 @@ impl Engine {
             };
             let wait_for_beat = player.wait_for_beat(self.sample_rate);
             if wait_for_beat == Some(0) {
-                let counting_in = player.next_beat < FineTicks::ZERO;
-                if self.clicks.metronome.on || counting_in {
+                if self.clicks.metronome.on || player.counting_in {
                     self.clicks
                         .start(player.pattern.is_bar_start(player.next_beat));
                 }
@@ -772,7 +796,7 @@ impl Engine {
                 player.position.advance(frames, player.tempo);
                 return frames;
             }
-            if let Some(&hit) = player.pattern.hits().get(player.next) {
+            if let Some(&hit) = player.next_hit() {
                 player.next += 1;
                 let end = PatternPosition::new(player.pattern.end_of(&hit), self.sample_rate);
                 self.start_voice(hit.pad, hit.velocity, Some(end));
