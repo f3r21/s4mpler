@@ -43,6 +43,9 @@ pub fn import(
         |name| name.to_string_lossy().into_owned(),
     );
     let refused = |reason: String| format!("{name} can't be imported: {reason}.");
+    let id = project
+        .next_source_id()
+        .ok_or_else(|| refused("no id is left for a new Source in this Project".to_owned()))?;
     let bytes = std::fs::read(path).map_err(|err| refused(format!("it can't be read ({err})")))?;
     let content_hash = ContentHash(s4mpler_media::content_hash(&bytes));
     let extension = path.extension().and_then(|extension| extension.to_str());
@@ -82,7 +85,7 @@ pub fn import(
         .to_string_lossy()
         .into_owned();
     let source = Source {
-        id: project.next_source_id(),
+        id,
         file_name,
         content_hash,
         sample_rate: audio.sample_rate(),

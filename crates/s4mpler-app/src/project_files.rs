@@ -172,7 +172,6 @@ pub fn open_failure_reason(error: &ProjectFileError) -> String {
         ProjectFileError::Json(_)
         | ProjectFileError::NoPattern
         | ProjectFileError::DuplicatePatternId(_)
-        | ProjectFileError::NoNextId(_)
         | ProjectFileError::Inconsistent(_) => "its project.json is damaged".to_owned(),
     }
 }

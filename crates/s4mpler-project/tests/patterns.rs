@@ -47,7 +47,7 @@ fn m2_ac_01_a_new_project_has_one_new_pattern() {
 #[test]
 fn m2_ac_01_m2_ac_20_create_pattern_adds_a_new_pattern_and_undoes() {
     let mut open = OpenProject::new(Project::new());
-    let id = open.project().next_pattern_id();
+    let id = open.project().next_pattern_id().expect("an id is left");
 
     apply_undo_and_redo(&mut open, Edit::CreatePattern);
 
@@ -69,7 +69,7 @@ fn m2_ac_01_a_100th_pattern_is_refused() {
 #[test]
 fn m2_ac_20_duplicate_pattern_adds_an_equal_pattern_after_it_and_undoes() {
     let (mut open, first) = pattern_with(&[hit(0, pad(Bank::A, 1))]);
-    let id = open.project().next_pattern_id();
+    let id = open.project().next_pattern_id().expect("an id is left");
 
     apply_undo_and_redo(&mut open, Edit::DuplicatePattern(first));
 

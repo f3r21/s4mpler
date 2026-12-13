@@ -153,6 +153,11 @@ pub enum EditError {
     NoChop(PadId),
     #[error("a Project holds at most {MAX_PATTERNS} Patterns")]
     TooManyPatterns,
+    #[error(
+        "no id is left for a new Pattern: a Pattern has the highest one, {}",
+        u32::MAX
+    )]
+    NoPatternIdLeft,
     #[error("no Pattern with id {0:?}")]
     UnknownPattern(PatternId),
     #[error("the last Pattern can't be deleted")]
@@ -245,10 +250,11 @@ impl Project {
         self.sources.iter().find(|source| source.id == id)
     }
 
-    /// An id no Source of this Project uses.
+    /// An id no Source of this Project uses, or `None` when a Source has the highest one
+    /// there is.
     #[must_use]
-    pub fn next_source_id(&self) -> SourceId {
-        SourceId(self.sources.iter().map(|s| s.id.0 + 1).max().unwrap_or(0))
+    pub fn next_source_id(&self) -> Option<SourceId> {
+        next_id(self.sources.iter().map(|source| source.id.0)).map(SourceId)
     }
 
     /// The Pad at `id`.
@@ -269,10 +275,11 @@ impl Project {
         self.patterns.iter().find(|pattern| pattern.id == id)
     }
 
-    /// The id the next Pattern created gets. No Pattern of this Project uses it.
+    /// The id the next Pattern created gets, or `None` when a Pattern has the highest one
+    /// there is. No Pattern of this Project uses it.
     #[must_use]
-    pub fn next_pattern_id(&self) -> PatternId {
-        PatternId(self.patterns.iter().map(|p| p.id.0 + 1).max().unwrap_or(0))
+    pub fn next_pattern_id(&self) -> Option<PatternId> {
+        next_id(self.patterns.iter().map(|pattern| pattern.id.0)).map(PatternId)
     }
 
     /// The Song: its Song Entries in the order they play.
@@ -372,14 +379,15 @@ impl Project {
                 Ok(self.change_pads(&[*pad], |pads| pads[0].settings = *settings))
             }
             Edit::CreatePattern => {
-                let pattern = Pattern::new(self.next_pattern_id(), self.new_pattern_name());
+                let id = self.next_pattern_id().ok_or(EditError::NoPatternIdLeft)?;
+                let pattern = Pattern::new(id, self.new_pattern_name());
                 self.insert_pattern(self.patterns.len(), pattern)
             }
             Edit::DuplicatePattern(id) => {
                 let index = self.pattern_index(*id)?;
                 let original = &self.patterns[index];
                 let copy = Pattern {
-                    id: self.next_pattern_id(),
+                    id: self.next_pattern_id().ok_or(EditError::NoPatternIdLeft)?,
                     name: format!("{} copy", original.name),
                     ..original.clone()
                 };
@@ -692,9 +700,6 @@ impl Project {
             ..Self::new()
         };
         for source in file.sources {
-            if source.id.0 == u32::MAX {
-                return Err(ProjectFileError::NoNextId("Source"));
-            }
             project.apply(&Edit::AddSource(source))?;
         }
         let pads = Bank::ALL.into_iter().zip(file.banks.into_array());
@@ -711,9 +716,6 @@ impl Project {
             return Err(ProjectFileError::NoPattern);
         }
         for mut pattern in file.patterns {
-            if pattern.id.0 == u32::MAX {
-                return Err(ProjectFileError::NoNextId("Pattern"));
-            }
             if project.pattern(pattern.id).is_some() {
                 return Err(ProjectFileError::DuplicatePatternId(pattern.id));
             }
@@ -752,6 +754,11 @@ impl Project {
             metronome_volume: self.metronome_volume,
         }
     }
+}
+
+/// The id after the highest of `ids`, if there is one.
+fn next_id(ids: impl Iterator<Item = u32>) -> Option<u32> {
+    ids.max().map_or(Some(0), |highest| highest.checked_add(1))
 }
 
 /// Adds `hit` to `pattern` in its place, unless it breaks a limit of [`Edit::AddHit`].
@@ -815,12 +822,6 @@ pub enum ProjectFileError {
     NoPattern,
     #[error("project.json is not consistent: two Patterns have the id {}", .0.0)]
     DuplicatePatternId(PatternId),
-    /// A Source or a Pattern, as named, has the highest id there is.
-    #[error(
-        "project.json is not consistent: a {0} has the id {max}, which leaves none for the next",
-        max = u32::MAX
-    )]
-    NoNextId(&'static str),
     #[error("project.json is not consistent: {0}")]
     Inconsistent(#[from] EditError),
 }
