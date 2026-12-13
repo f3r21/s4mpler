@@ -692,6 +692,9 @@ impl Project {
             ..Self::new()
         };
         for source in file.sources {
+            if source.id.0 == u32::MAX {
+                return Err(ProjectFileError::NoNextId("Source"));
+            }
             project.apply(&Edit::AddSource(source))?;
         }
         let pads = Bank::ALL.into_iter().zip(file.banks.into_array());
@@ -708,6 +711,9 @@ impl Project {
             return Err(ProjectFileError::NoPattern);
         }
         for mut pattern in file.patterns {
+            if pattern.id.0 == u32::MAX {
+                return Err(ProjectFileError::NoNextId("Pattern"));
+            }
             if project.pattern(pattern.id).is_some() {
                 return Err(ProjectFileError::DuplicatePatternId(pattern.id));
             }
@@ -809,6 +815,12 @@ pub enum ProjectFileError {
     NoPattern,
     #[error("project.json is not consistent: two Patterns have the id {}", .0.0)]
     DuplicatePatternId(PatternId),
+    /// A Source or a Pattern, as named, has the highest id there is.
+    #[error(
+        "project.json is not consistent: a {0} has the id {max}, which leaves none for the next",
+        max = u32::MAX
+    )]
+    NoNextId(&'static str),
     #[error("project.json is not consistent: {0}")]
     Inconsistent(#[from] EditError),
 }

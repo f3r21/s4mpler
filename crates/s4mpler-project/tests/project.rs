@@ -803,10 +803,12 @@ fn refusal_of_golden_with(change: impl FnOnce(&mut serde_json::Value)) -> String
 }
 
 #[test]
-fn sequencer_data_past_the_limits_in_project_json_is_refused() {
+fn data_past_the_limits_in_project_json_is_refused() {
     for (place, value, reason) in [
         ("/patterns", json!([]), "holds no Pattern"),
         ("/patterns/1/id", json!(0), "two Patterns have the id 0"),
+        ("/patterns/1/id", json!(u32::MAX), "a Pattern has the id"),
+        ("/sources/1/id", json!(u32::MAX), "a Source has the id"),
         ("/patterns/0/bars", json!(5), "bars 5 is outside"),
         ("/patterns/0/time_signature", json!("9/8"), "9/8"),
         ("/patterns/0/swing/amount", json!(76), "swing 76 is outside"),
