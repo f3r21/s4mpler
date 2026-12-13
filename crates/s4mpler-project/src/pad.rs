@@ -1,5 +1,7 @@
 //! Banks, Pads and Pad Settings, with the ranges and defaults of the M1 spec.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::Chop;
@@ -69,6 +71,13 @@ impl PadId {
     }
 }
 
+/// The Pad's name, `A1` to `D16`.
+impl fmt::Display for PadId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}{}", self.bank, self.number)
+    }
+}
+
 /// A text that is not the name of a Pad.
 #[derive(Debug, thiserror::Error)]
 #[error("{0:?} is not a Pad, A1 to D16")]
@@ -78,23 +87,15 @@ impl TryFrom<String> for PadId {
     type Error = UnknownPad;
 
     fn try_from(name: String) -> Result<Self, UnknownPad> {
-        let bank = match name.get(..1) {
-            Some("A") => Bank::A,
-            Some("B") => Bank::B,
-            Some("C") => Bank::C,
-            Some("D") => Bank::D,
-            _ => return Err(UnknownPad(name)),
-        };
-        let number = name[1..].parse().ok();
-        number
-            .and_then(|number| Self::new(bank, number))
+        Self::all()
+            .find(|pad| pad.to_string() == name)
             .ok_or(UnknownPad(name))
     }
 }
 
 impl From<PadId> for String {
     fn from(pad: PadId) -> Self {
-        format!("{:?}{}", pad.bank, pad.number)
+        pad.to_string()
     }
 }
 

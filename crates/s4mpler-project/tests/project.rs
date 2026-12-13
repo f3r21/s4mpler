@@ -248,7 +248,7 @@ fn m2_ac_21_golden_project_json_schema_version_2() {
         written, golden_text,
         "saved project.json differs from the golden file"
     );
-    let loaded = OpenProject::load(&folder).expect("load golden project.json");
+    let loaded = OpenProject::load(&folder).expect("load the same text as the golden file");
     assert_eq!(loaded.project(), expected.project());
 }
 
@@ -812,6 +812,7 @@ fn sequencer_data_past_the_limits_in_project_json_is_refused() {
         ("/patterns/0/swing/amount", json!(76), "swing 76 is outside"),
         ("/patterns/0/swing/resolution", json!("1/4"), "1/4"),
         ("/patterns/0/hits/0/pad", json!("A17"), "\"A17\" is not"),
+        ("/patterns/0/hits/0/pad", json!("A01"), "\"A01\" is not"),
         ("/patterns/0/hits/0/pad", json!("E1"), "\"E1\" is not"),
         ("/patterns/0/hits/0/pad", json!(""), "\"\" is not"),
         ("/patterns/0/hits/0/pad", json!("é1"), "\"é1\" is not"),
@@ -852,6 +853,20 @@ fn m2_ac_01_m2_ac_19_too_many_patterns_or_song_entries_in_project_json_are_refus
         json["song"] = vec![json["song"][0].clone(); 257].into();
     });
     assert!(song.contains("at most 256 Song Entries"), "{song}");
+}
+
+#[test]
+fn version_2_project_json_without_a_part_of_the_sequencer_data_is_refused() {
+    for part in ["patterns", "song", "tempo_tenths", "metronome_volume"] {
+        let error = refusal_of_golden_with(|json| {
+            let parts = json.as_object_mut().expect("an object");
+            parts.remove(part).expect("in the golden file");
+        });
+        assert!(
+            error.contains(&format!("missing field `{part}`")),
+            "{part}: {error}"
+        );
+    }
 }
 
 #[test]

@@ -833,6 +833,8 @@ struct ProjectFile {
     patterns: Vec<Pattern>,
     song: Vec<SongEntry>,
     tempo_tenths: ProjectTempo,
+    // Without this, serde reads a missing volume as `null`, which is silence.
+    #[serde(deserialize_with = "Volume::deserialize")]
     metronome_volume: Volume,
 }
 
