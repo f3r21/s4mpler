@@ -405,6 +405,57 @@ fn a_project_of_a_newer_version_is_refused_with_a_message_that_names_both_versio
 }
 
 #[test]
+fn importing_a_source_is_refused_with_a_message_when_no_id_is_left() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let folder = temp.path().join("Beat.s4mpler");
+    std::fs::create_dir_all(folder.join("sources")).expect("the sources folder is created");
+    let bytes = wav_bytes(4_410, 1.0);
+    std::fs::write(folder.join("sources/break.wav"), &bytes).expect("the Source is written");
+    let mut saved = OpenProject::new(Project::new());
+    saved
+        .apply(Edit::AddSource(Source {
+            id: SourceId(4_294_967_294),
+            file_name: "break.wav".to_owned(),
+            content_hash: ContentHash(s4mpler_media::content_hash(&bytes)),
+            sample_rate: 44_100,
+            channels: Channels::Mono,
+            length: SourceFrames(4_410),
+        }))
+        .expect("the Source is added");
+    saved.save(&folder).expect("the Project is saved");
+    let picked = temp.path().join("vox.wav");
+    std::fs::write(&picked, wav_bytes(4_410, 0.5)).expect("the file is written");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let untitled = temp.path().join("Untitled");
+    let mut harness = start(&device, &untitled, vec![picked], &script);
+    open(&mut harness, &script, &folder);
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
+
+    let full = harness.state().project().clone();
+    assert_eq!(full.sources().len(), 2);
+    assert_eq!(full.sources()[1].id, SourceId(4_294_967_295));
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::S);
+    let loaded = OpenProject::load(&folder).expect("the saved Project loads");
+    assert_eq!(loaded.project(), &full);
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::I);
+
+    harness
+        .get_by_label("vox.wav can't be imported: no id is left for a new Source in this Project.");
+    assert_eq!(harness.state().project(), &full);
+    let copies = std::fs::read_dir(folder.join("sources")).expect("sources/ is readable");
+    assert_eq!(copies.count(), 2, "the refused file is not copied");
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Z);
+    assert_eq!(
+        harness.state().project(),
+        saved.project(),
+        "undo takes back the import before the refused one"
+    );
+}
+
+#[test]
 fn m1_ac_24_an_open_project_writes_a_recovery_copy_every_60_s() {
     let temp = tempfile::tempdir().expect("a temporary folder");
     let files = tempfile::tempdir().expect("a temporary folder");

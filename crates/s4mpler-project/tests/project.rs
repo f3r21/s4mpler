@@ -7,8 +7,8 @@ use std::time::{Duration, SystemTime};
 use s4mpler_project::{
     Attack, Bank, Bars, Cents, Channels, ChokeGroup, Chop, ContentHash, Cutoff, Edit, EditError,
     Filter, FilterType, Hit, OpenProject, Pad, PadId, PadSettings, Pan, PatternId, Project,
-    ProjectTempo, Release, Repeats, Resonance, Semitones, SongEntry, Source, SourceFrames,
-    SourceId, Swing, SwingAmount, SwingResolution, Ticks, TimeSignature, TriggerMode,
+    ProjectFileError, ProjectTempo, Release, Repeats, Resonance, Semitones, SongEntry, Source,
+    SourceFrames, SourceId, Swing, SwingAmount, SwingResolution, Ticks, TimeSignature, TriggerMode,
     UntitledProjects, Velocity, VoiceMode, Volume,
 };
 use serde_json::json;
@@ -788,8 +788,10 @@ fn out_of_range_pad_setting_in_project_json_is_refused() {
     assert!(error.to_string().contains("choke group"), "{error}");
 }
 
-/// Why the version 2 golden `project.json` can't be loaded once `change` has changed it.
-fn refusal_of_golden_with(change: impl FnOnce(&mut serde_json::Value)) -> String {
+/// Loads the version 2 golden `project.json` once `change` has changed it.
+fn load_golden_with(
+    change: impl FnOnce(&mut serde_json::Value),
+) -> Result<OpenProject, ProjectFileError> {
     let golden = std::fs::read_to_string(golden_path("project_v2.json")).expect("read golden");
     let mut json: serde_json::Value = serde_json::from_str(&golden).expect("JSON");
     change(&mut json);
@@ -798,8 +800,85 @@ fn refusal_of_golden_with(change: impl FnOnce(&mut serde_json::Value)) -> String
     std::fs::create_dir_all(&folder).expect("create folder");
     std::fs::write(folder.join("project.json"), json.to_string()).expect("write project.json");
 
-    let error = OpenProject::load(&folder).expect_err("the changed file is refused");
+    OpenProject::load(&folder)
+}
+
+/// Why the version 2 golden `project.json` can't be loaded once `change` has changed it.
+fn refusal_of_golden_with(change: impl FnOnce(&mut serde_json::Value)) -> String {
+    let error = load_golden_with(change).expect_err("the changed file is refused");
     error.to_string()
+}
+
+/// The version 2 golden Project with the id of its last Pattern, "Pattern 2", changed
+/// to `id`.
+fn golden_with_last_pattern_id(id: u32) -> OpenProject {
+    load_golden_with(|json| json["patterns"][2]["id"] = json!(id)).expect("the id is valid")
+}
+
+/// Fails unless saving and loading `open` gives an equal Project.
+fn assert_round_trips(open: &OpenProject) {
+    let temp = tempfile::tempdir().expect("temporary folder");
+    let folder = project_folder(&temp);
+    open.save(&folder).expect("save");
+    let loaded = OpenProject::load(&folder).expect("load");
+    assert_eq!(loaded.project(), open.project());
+}
+
+#[test]
+fn project_json_with_the_highest_pattern_or_source_id_loads_and_round_trips() {
+    let highest_pattern = golden_with_last_pattern_id(4_294_967_295);
+    assert_eq!(
+        highest_pattern.project().patterns()[2].id,
+        PatternId(4_294_967_295)
+    );
+    assert_round_trips(&highest_pattern);
+
+    let highest_source = load_golden_with(|json| {
+        json["sources"][1]["id"] = json!(4_294_967_295_u32);
+        // Pad A2 plays the Source.
+        json["banks"]["A"][1]["chop"]["source"] = json!(4_294_967_295_u32);
+    })
+    .expect("the id is valid");
+    assert_eq!(
+        highest_source.project().sources()[1].id,
+        SourceId(4_294_967_295)
+    );
+    assert_round_trips(&highest_source);
+}
+
+#[test]
+fn m2_ac_01_a_new_pattern_is_refused_when_no_id_is_left() {
+    let mut open = golden_with_last_pattern_id(4_294_967_295);
+    let before = open.project().clone();
+
+    for edit in [
+        Edit::CreatePattern,
+        Edit::DuplicatePattern(PatternId(0)),
+        Edit::DuplicatePattern(PatternId(4_294_967_295)),
+    ] {
+        let error = open.apply(edit.clone()).expect_err("no id is left");
+        assert_eq!(
+            error.to_string(),
+            "no id is left for a new Pattern: a Pattern has the highest one, 4294967295",
+            "{edit:?}"
+        );
+    }
+
+    assert_eq!(open.project(), &before);
+    assert!(!open.undo(), "the history stays empty");
+}
+
+#[test]
+fn m2_ac_01_the_highest_id_goes_to_one_more_pattern() {
+    for edit in [Edit::CreatePattern, Edit::DuplicatePattern(PatternId(0))] {
+        let mut open = golden_with_last_pattern_id(4_294_967_294);
+
+        open.apply(edit.clone()).expect("one id is left");
+
+        assert!(open.project().pattern(PatternId(4_294_967_295)).is_some());
+        assert_round_trips(&open);
+        assert_eq!(open.apply(edit), Err(EditError::NoPatternIdLeft));
+    }
 }
 
 #[test]
@@ -807,8 +886,6 @@ fn data_past_the_limits_in_project_json_is_refused() {
     for (place, value, reason) in [
         ("/patterns", json!([]), "holds no Pattern"),
         ("/patterns/1/id", json!(0), "two Patterns have the id 0"),
-        ("/patterns/1/id", json!(u32::MAX), "a Pattern has the id"),
-        ("/sources/1/id", json!(u32::MAX), "a Source has the id"),
         ("/patterns/0/bars", json!(5), "bars 5 is outside"),
         ("/patterns/0/time_signature", json!("9/8"), "9/8"),
         ("/patterns/0/swing/amount", json!(76), "swing 76 is outside"),
