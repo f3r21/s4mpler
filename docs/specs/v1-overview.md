@@ -34,7 +34,7 @@ Plugin formats (ADR-0001); stem separation (ADR-0009); MIDI input, MIDI output a
 Each target is checked automatically on the CI runner (GitHub-hosted macOS, Apple Silicon) unless marked otherwise.
 
 - **NFR-1 Trigger latency.** A **Voice** starts in the first audio buffer the engine renders after it receives a Pad key event. The default buffer is 128 frames, which keeps press-to-sound under 10 ms at 48 kHz on the built-in output (device latency itself is not measured in CI).
-- **NFR-2 Audio headroom.** With 64 Voices sounding and all Master FX on, rendering one 128-frame buffer takes at most 25% of its real-time duration at the 99th percentile, measured over 10 minutes of offline render.
+- **NFR-2 Audio headroom.** With 64 Voices sounding and all Master FX on, rendering one 128-frame buffer takes at most 25% of its real-time duration at the 99th percentile, measured over 10 minutes of offline render. On the CI runner, the check takes the best 99th percentile of 3 such renders, all of which always run (#85).
 - **NFR-3 UI frame time.** While a 15-minute Source is shown and playing, building and tessellating one UI frame takes at most 16.7 ms at the 95th percentile (60 fps).
 - **NFR-4 Import time.** A 15-minute, 44.1 kHz stereo MP3 becomes playable from its Chops within 3 s of the import starting. Analysis may finish later in the background. On the CI runner, the check takes the fastest of 3 imports, each into a fresh app and Project (#50).
 - **NFR-5 Memory.** Sources are held in memory as 32-bit float. When the Sources of a Project add up to more than 2 GB, the app warns the user.
