@@ -54,12 +54,16 @@ impl Bars {
     }
 }
 
-/// How late Swing plays odd Steps, as a percentage from 50 to 75: 50 is straight, 75 delays
-/// them by half a Step.
+/// How late Swing plays odd Steps, as a percentage from 50 to 75.
+///
+/// 50 is straight; 75 delays them by half a Step.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SwingAmount(u8);
 
 impl SwingAmount {
+    /// The amount that delays nothing.
+    const STRAIGHT: Self = Self(50);
+
     /// Swing of `percent`%, or `None` unless `percent` is from 50 to 75.
     pub const fn new(percent: u8) -> Option<Self> {
         if percent >= 50 && percent <= 75 {
@@ -97,7 +101,7 @@ pub struct Swing {
 impl Swing {
     /// No delay: how a Pattern plays until it gets another Swing.
     const STRAIGHT: Self = Self {
-        amount: SwingAmount(50),
+        amount: SwingAmount::STRAIGHT,
         resolution: SwingResolution::Sixteenth,
     };
 
@@ -106,8 +110,9 @@ impl Swing {
     fn delay(self, tick: Tick) -> FineTicks {
         let step = self.resolution.step_ticks();
         if tick.0 % (2 * step) == step {
-            // (2 × percent / 100 − 1) × step ticks, 50 to a tick.
-            FineTicks(i64::from(self.amount.0 - 50) * i64::from(step))
+            // 2 × swing − 1 is twice the percentage over 50%, so this division is exact.
+            let percent = 2 * i64::from(self.amount.0 - SwingAmount::STRAIGHT.0);
+            FineTicks(percent * FineTicks::of_ticks(step).0 / 100)
         } else {
             FineTicks(0)
         }

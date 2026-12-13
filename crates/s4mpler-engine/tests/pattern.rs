@@ -1,6 +1,6 @@
-//! Seam 1 of ADR-0010: offline render of a Pattern playing in a loop (#79) and of
-//! changes to it while it plays (#81), and of Swing (#82). Expected frames come from the formula of the M2
-//! spec (#78) in whole numbers, or are worked out by hand.
+//! Seam 1 of ADR-0010: offline render of a Pattern playing in a loop (#79), of changes to
+//! it while it plays (#81) and of its Swing (#82). Expected frames come from the formula of
+//! the M2 spec (#78) in whole numbers, or are worked out by hand.
 
 mod support;
 
@@ -122,6 +122,11 @@ fn starts(
 ) -> Vec<u64> {
     let hits = ticks.iter().map(|&tick| hit(tick, pad(Bank::A, 1)));
     let pattern = Pattern::new(bars(count), time_signature, hits.collect()).expect("the Hits fit");
+    starts_of(&pattern, sample_rate, length, tenths)
+}
+
+/// [`starts`] of a `pattern` with Hits of Pad A1 only.
+fn starts_of(pattern: &Pattern, sample_rate: SampleRate, length: usize, tenths: u16) -> Vec<u64> {
     let settings = RenderSettings {
         sample_rate,
         buffer_size: FrameCount(128),
@@ -130,17 +135,12 @@ fn starts(
     let output = render_pattern_offline(
         settings,
         &one_frame_pads(sample_rate),
-        &pattern,
+        pattern,
         tempo(tenths),
         &[],
     )
     .expect("rates match")
     .audio;
-    sounding_frames(&output)
-}
-
-/// The frames of `output` that are not silent.
-fn sounding_frames(output: &StereoBuffer) -> Vec<u64> {
     (0..)
         .zip(output.frames())
         .filter(|(_, frame)| **frame != [0.0, 0.0])
@@ -1436,27 +1436,12 @@ fn m2_ac_09_swing_delays_odd_steps_at_every_tempo_without_drift() {
                     let ticks = hits.map(|(tick, _, _)| tick);
                     let pattern = pattern_of(1, TimeSignature::FourFour, 1, &ticks)
                         .with_swing(swing(percent, resolution));
-                    let render_settings = RenderSettings {
-                        sample_rate,
-                        // The whole frames in the passes, which leave out the next one.
-                        length: FrameCount(
-                            (PASSES * 3_840 * 600 * u64::from(sample_rate.hz())
-                                / (960 * u64::from(tenths))) as usize,
-                        ),
-                        ..settings(0)
-                    };
+                    // The whole frames in the passes, which leave out the next one.
+                    let length = PASSES * 3_840 * 600 * u64::from(sample_rate.hz())
+                        / (960 * u64::from(tenths));
 
-                    let output = render_pattern_offline(
-                        render_settings,
-                        &one_frame_pads(sample_rate),
-                        &pattern,
-                        tempo(tenths),
-                        &[],
-                    )
-                    .expect("rates match")
-                    .audio;
+                    let starts = starts_of(&pattern, sample_rate, length as usize, tenths);
 
-                    let starts = sounding_frames(&output);
                     let expected: Vec<u64> = (0..PASSES)
                         .flat_map(|pass| {
                             hits.map(|(tick, odd_sixteenth, odd_eighth)| {
@@ -1504,10 +1489,26 @@ fn m2_ac_09_a_pattern_with_swing_renders_the_same_audio_at_any_buffer_size() {
 
     let expected = render(128);
 
+    // At 93.7 BPM, with 32.017 075 8 frames per tick, tick 2760 is at frame 82 362.
+    assert_eq!(expected.frames()[82_361], [0.0; 2], "before the last Hit");
+    assert_eq!(expected.frames()[82_362], [1.0; 2], "the last Hit");
     for buffer_size in [1, 7, 64, 441, 4_096, 120_000] {
         assert!(
             render(buffer_size) == expected,
             "buffers of {buffer_size} frames sound different from buffers of 128"
         );
     }
+}
+
+#[test]
+fn m2_ac_09_a_tempo_change_while_a_swung_hit_is_due_moves_it() {
+    // At 75% tick 240 plays at tick 360. At 250 BPM a tick is 12 frames, so the tempo
+    // changes at tick 300; the 60 ticks left last 24 frames each at 125 BPM.
+    let pattern = pattern_of(1, TimeSignature::FourFour, 1, &[240])
+        .with_swing(swing(75, SwingResolution::Sixteenth));
+
+    assert_eq!(
+        starts_with(&pattern, 2_500, &[set_tempo(1_250, 3_600)], 20_000),
+        [(5_040, 1)]
+    );
 }
