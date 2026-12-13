@@ -1,11 +1,11 @@
-//! Seam 1 of ADR-0010: offline render of a Pattern playing in a loop (#79). Expected
-//! frames come from the formula of the M2 spec (#78) in whole numbers, or are worked out
-//! by hand.
+//! Seam 1 of ADR-0010: offline render of a Pattern playing in a loop (#79) and of
+//! changes to it while it plays (#81). Expected frames come from the formula of the M2
+//! spec (#78) in whole numbers, or are worked out by hand.
 
 mod support;
 
 use s4mpler_engine::{
-    Bank, Bars, ChokeGroup, FrameCount, Hit, OutputFrame, PadEvent, PadId, Pads, Pattern,
+    Bank, Bars, ChokeGroup, Engine, FrameCount, Hit, OutputFrame, PadEvent, PadId, Pads, Pattern,
     PatternError, ProjectTempo, RenderSettings, SampleRate, StereoBuffer, Tick, TimeSignature,
     Velocity, VoiceMode, render_offline, render_pattern_offline,
 };
@@ -136,6 +136,67 @@ fn starts(
         .zip(output.frames())
         .filter(|(_, frame)| **frame != [0.0, 0.0])
         .map(|(frame, _)| frame)
+        .collect()
+}
+
+/// The level of the one-frame Chop of each Pad of [`leveled_pads`], A1 to A3.
+const LEVELS: [f32; 3] = [1.0, 0.5, 0.25];
+
+/// Pads whose Pads A1 to A3 hold a Chop of a single frame at their level of [`LEVELS`],
+/// so that a frame tells which of them start at it.
+fn leveled_pads() -> Pads {
+    let mut pads = Pads::new();
+    for (number, level) in (1..).zip(LEVELS) {
+        pads[pad(Bank::A, number)].chop = Some(constant(level, 1));
+    }
+    pads
+}
+
+/// A Pattern of `count` bars of `time_signature` with a Hit of Pad `number` of Bank A at
+/// each of `ticks`.
+fn pattern_of(count: u8, time_signature: TimeSignature, number: u8, ticks: &[u32]) -> Pattern {
+    let hits = ticks.iter().map(|&tick| hit(tick, pad(Bank::A, number)));
+    Pattern::new(bars(count), time_signature, hits.collect()).expect("the Hits fit")
+}
+
+fn queue(pattern: &Pattern, at: u64) -> PadEvent {
+    PadEvent::QueuePattern {
+        pattern: pattern.clone(),
+        at: OutputFrame(at),
+    }
+}
+
+fn set_tempo(tenths: u16, at: u64) -> PadEvent {
+    PadEvent::SetTempo {
+        tempo: tempo(tenths),
+        at: OutputFrame(at),
+    }
+}
+
+/// The frames that sound, each with the Pad number of Bank A that starts there, while
+/// `pattern` plays from `tenths` for `length` frames of [`leveled_pads`] with `events`.
+fn starts_with(
+    pattern: &Pattern,
+    tenths: u16,
+    events: &[PadEvent],
+    length: usize,
+) -> Vec<(u64, u8)> {
+    let output = render_pattern_offline(
+        settings(length),
+        &leveled_pads(),
+        pattern,
+        tempo(tenths),
+        events,
+    )
+    .expect("rates match")
+    .audio;
+    (0..)
+        .zip(output.frames())
+        .filter(|(_, frame)| **frame != [0.0, 0.0])
+        .map(|(frame, &[level, _])| {
+            let number = (1..).zip(LEVELS).find(|&(_, pad)| pad == level);
+            (frame, number.expect("one Pad starts at a time").0)
+        })
         .collect()
 }
 
@@ -423,4 +484,290 @@ fn issue_79_values_outside_the_specs_ranges_are_refused() {
     assert!(Velocity::new(0).is_none() && Velocity::new(128).is_none());
     assert!(Bars::new(0).is_none() && Bars::new(5).is_none());
     assert!(ProjectTempo::from_tenths(399).is_none() && ProjectTempo::from_tenths(2_501).is_none());
+}
+
+#[test]
+fn m2_ac_11_an_edited_pattern_plays_from_the_start_of_the_next_pass() {
+    // At 250 BPM and 48 kHz a tick is 12 frames: the bar of 4/4 is 46 080.
+    let playing = pattern_of(1, TimeSignature::FourFour, 1, &[0, 1_920]);
+    // 7/8 is shorter, at 40 320 frames, and two bars of 6/8 longer, at 69 120.
+    let shorter = pattern_of(1, TimeSignature::SevenEight, 2, &[0, 240, 3_000]);
+    let longer = pattern_of(2, TimeSignature::SixEight, 2, &[10, 5_759]);
+
+    assert_eq!(
+        starts_with(&playing, 2_500, &[queue(&shorter, 100)], 89_281),
+        [
+            (0, 1),
+            (23_040, 1),
+            (46_080, 2),
+            (48_960, 2),
+            (82_080, 2),
+            (86_400, 2),
+            (89_280, 2)
+        ]
+    );
+    assert_eq!(
+        starts_with(&playing, 2_500, &[queue(&longer, 100)], 115_321),
+        [(0, 1), (23_040, 1), (46_200, 2), (115_188, 2), (115_320, 2)]
+    );
+}
+
+#[test]
+fn m2_ac_14_choosing_again_before_the_pass_ends_replaces_the_queued_pattern() {
+    let [first, second, third] =
+        [1, 2, 3].map(|number| pattern_of(1, TimeSignature::FourFour, number, &[0, 1_920]));
+
+    // The last frame of the pass, and twice at one frame.
+    for events in [
+        [queue(&second, 100), queue(&third, 46_079)],
+        [queue(&second, 100), queue(&third, 100)],
+    ] {
+        assert_eq!(
+            starts_with(&first, 2_500, &events, 69_121),
+            [(0, 1), (23_040, 1), (46_080, 3), (69_120, 3)]
+        );
+    }
+}
+
+#[test]
+fn m2_ac_14_a_queued_pattern_starts_where_the_next_pass_would() {
+    // One bar of 4/4 at 93.7 BPM is 122 945.57 frames, so the passes start at 122 946,
+    // 245 891 and 368 837. A change applies before the Hits at its frame: at the frame a
+    // pass starts, it still makes that pass.
+    let next = pattern_of(1, TimeSignature::FourFour, 2, &[0]);
+    for (playing, played) in [
+        // Every change comes after its last Hit.
+        (pattern_of(1, TimeSignature::FourFour, 1, &[0]), true),
+        (pattern_of(1, TimeSignature::FourFour, 1, &[]), false),
+    ] {
+        for (at, first) in [
+            (50_000, 122_946),
+            (122_945, 122_946),
+            (122_946, 122_946),
+            (122_947, 245_891),
+            (245_891, 245_891),
+        ] {
+            let expected: Vec<(u64, u8)> = [0, 122_946, 245_891, 368_837]
+                .into_iter()
+                .filter(|&start| start >= first || played)
+                .map(|start| (start, if start < first { 1 } else { 2 }))
+                .collect();
+
+            assert_eq!(
+                starts_with(&playing, 937, &[queue(&next, at)], 400_000),
+                expected,
+                "queued at {at}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m2_ac_15_a_new_tempo_goes_on_from_the_exact_position_reached() {
+    // At 48 kHz a tick is 24 frames at 125 BPM and 12 at 250. After one frame, tick 1 is
+    // 23/24 of a tick away: 11.5 frames, so it is at 12.5, and the next ones at 24.5, 36.5.
+    let ticks = pattern_of(1, TimeSignature::FourFour, 1, &[0, 1, 2, 3]);
+    assert_eq!(
+        starts_with(&ticks, 1_250, &[set_tempo(2_500, 1)], 1_000),
+        [(0, 1), (13, 1), (25, 1), (37, 1)],
+        "halves round up"
+    );
+    // At 120 BPM a tick is 25 frames and at 60 it is 50: from 0.4 ticks, tick 1 is 30 away.
+    assert_eq!(
+        starts_with(&ticks, 1_200, &[set_tempo(600, 10)], 1_000),
+        [(0, 1), (40, 1), (90, 1), (140, 1)]
+    );
+    // A change at the first frame: as if playback had started at the new tempo.
+    assert_eq!(
+        starts_with(&ticks, 1_200, &[set_tempo(600, 0)], 1_000),
+        [(0, 1), (50, 1), (100, 1), (150, 1)]
+    );
+}
+
+#[test]
+fn m2_ac_15_a_hit_due_at_the_frame_of_a_tempo_change_still_starts_there_once() {
+    // The second pass starts at 122 945.571, so at frame 122 946. The slower tempo takes
+    // effect at that frame, 0.429 frames into the pass, which are 1.005 frames at 40 BPM:
+    // the third pass, 288 000 frames long, starts at 410 944.995. Counting from the
+    // rounded frame would give 410 946.
+    let pattern = pattern_of(1, TimeSignature::FourFour, 1, &[0]);
+
+    assert_eq!(
+        starts_with(&pattern, 937, &[set_tempo(400, 122_946)], 500_000),
+        [(0, 1), (122_946, 1), (410_945, 1)]
+    );
+}
+
+/// Walks the render frame by frame with the position as a whole number of 1/(600 × rate)
+/// ticks, of which a frame at `tenths` / 10 BPM lasts 960 × `tenths`. A Hit starts at the
+/// first frame that is less than half a frame before it.
+#[test]
+fn m2_ac_15_no_error_builds_up_over_many_tempo_changes_and_passes() {
+    const LENGTH: usize = 1_500_000;
+    const TICK: i64 = 600 * 48_000;
+    let ticks = [0, 1, 333, 1_441, 2_879];
+    let pattern = pattern_of(1, TimeSignature::ThreeFour, 1, &ticks);
+    let tempos = [937, 2_499, 401, 1_203, 1_777, 2_500, 613];
+    // About 4000 changes, at all places of a buffer.
+    let changes: Vec<(u64, u16)> = (1..LENGTH as u64 / 373)
+        .zip(tempos.into_iter().cycle())
+        .map(|(index, tenths)| (index * 373, tenths))
+        .collect();
+    let events: Vec<PadEvent> = changes
+        .iter()
+        .map(|&(at, tenths)| set_tempo(tenths, at))
+        .collect();
+
+    let mut expected = Vec::new();
+    let mut hits = (0..).flat_map(|pass| ticks.map(|tick| pass * 2_880 + i64::from(tick)));
+    let mut next = hits.next().expect("passes never end");
+    let (mut position, mut tenths) = (0, 1_200);
+    let mut changes = changes.into_iter().peekable();
+    for frame in 0..LENGTH as u64 {
+        if let Some((_, new)) = changes.next_if(|&(at, _)| at == frame) {
+            tenths = new;
+        }
+        let one_frame = 960 * i64::from(tenths);
+        // Exactly half a frame away is not near enough: halves round up.
+        if 2 * (next * TICK - position) < one_frame {
+            expected.push((frame, 1));
+            next = hits.next().expect("passes never end");
+        }
+        position += one_frame;
+    }
+
+    assert!(expected.len() > 50, "ten passes: {}", expected.len());
+    assert_eq!(starts_with(&pattern, 1_200, &events, LENGTH), expected);
+}
+
+#[test]
+fn issue_81_changes_while_a_pattern_plays_render_the_same_audio_at_any_buffer_size() {
+    let mut pads = Pads::new();
+    for (number, level) in (1..).zip(LEVELS) {
+        pads[pad(Bank::A, number)].chop = Some(constant(level / 8.0, 9_000));
+        pads[pad(Bank::A, number)].settings.voice_mode = VoiceMode::Poly;
+    }
+    let playing = pattern_of(1, TimeSignature::ThreeFour, 1, &[0, 241, 2_879]);
+    let second = pattern_of(1, TimeSignature::SevenEight, 2, &[0, 7, 1_000]);
+    let third = pattern_of(2, TimeSignature::SixEight, 3, &[3, 5_759]);
+    // At 250 BPM the first pass ends at 34 560, a multiple of 128.
+    let events = [
+        queue(&second, 34_560),
+        set_tempo(937, 34_560),
+        set_tempo(1_201, 40_001),
+        queue(&playing, 60_000),
+        queue(&third, 60_001),
+        set_tempo(2_499, 130_000),
+    ];
+    let render = |buffer_size| {
+        let settings = RenderSettings {
+            buffer_size: FrameCount(buffer_size),
+            ..settings(250_000)
+        };
+        render_pattern_offline(settings, &pads, &playing, tempo(2_500), &events)
+            .expect("rates match")
+            .audio
+    };
+
+    let expected = render(128);
+
+    assert_eq!(expected.frames()[34_560], [0.0625 + 0.125; 2], "the second");
+    for buffer_size in [1, 7, 64, 441, 4_096, 250_000] {
+        assert!(
+            render(buffer_size) == expected,
+            "buffers of {buffer_size} frames sound different from buffers of 128"
+        );
+    }
+}
+
+#[test]
+fn issue_81_changes_without_a_playing_pattern_do_nothing() {
+    let pattern = pattern_of(1, TimeSignature::FourFour, 1, &[0]);
+    let events = [queue(&pattern, 0), set_tempo(2_500, 0)];
+
+    let output = render_offline(settings(50_000), &leveled_pads(), &events)
+        .expect("rates match")
+        .audio;
+
+    assert!(output.frames().iter().all(|&frame| frame == [0.0, 0.0]));
+}
+
+/// The engine hands back each Pattern it stops playing: processing aborts this test binary
+/// if it frees one itself (ADR-0005).
+#[test]
+fn issue_81_a_replaced_pattern_comes_back_once_the_queued_one_plays() {
+    let [first, second, third] =
+        [1, 2, 3].map(|number| pattern_of(1, TimeSignature::FourFour, number, &[0]));
+    // At 250 BPM a pass is 46 080 frames. The second is replaced before it plays, so only
+    // the first and then the third stop playing.
+    let events = [
+        queue(&second, 100),
+        queue(&third, 200),
+        queue(&first, 50_000),
+    ];
+
+    for (length, released) in [
+        (46_080, 0),
+        (46_081, 1),
+        (92_160, 1),
+        (92_161, 2),
+        (200_000, 2),
+    ] {
+        let output = render_pattern_offline(
+            settings(length),
+            &leveled_pads(),
+            &first,
+            tempo(2_500),
+            &events,
+        )
+        .expect("rates match");
+
+        assert_eq!(output.released_patterns, released, "in {length} frames");
+    }
+    assert_eq!(
+        starts_with(&first, 2_500, &events, 200_000),
+        [(0, 1), (46_080, 3), (92_160, 1), (138_240, 1), (184_320, 1)]
+    );
+}
+
+/// Drives [`Engine`] directly, which the maintainer approved under ADR-0010 for the two
+/// cases the offline render can't reach: it never plays a second Pattern, and it takes
+/// every Pattern back at once. Like a render, it aborts this test binary if the engine
+/// allocates or frees (ADR-0005).
+#[test]
+fn issue_81_every_pattern_comes_back_once_when_replaced_early_or_taken_back_late() {
+    let [first, second, third] =
+        [1, 2, 3].map(|number| pattern_of(1, TimeSignature::FourFour, number, &[0]));
+    // At 250 BPM and 48 kHz a pass is 46 080 frames.
+    let mut pass = vec![[0.0; 2]; 46_080];
+
+    // The third plays from its start while the second is queued.
+    let mut engine = Engine::new(SAMPLE_RATE, leveled_pads()).expect("rates match");
+    assert_eq!(engine.play_pattern(first.clone(), tempo(2_500)), None);
+    assert_eq!(engine.queue_pattern(second.clone()), None);
+    assert_eq!(
+        engine.play_pattern(third.clone(), tempo(2_500)),
+        Some(first.clone())
+    );
+    assert_eq!(engine.released_pattern(), Some(second.clone()));
+    for _ in 0..2 {
+        engine.process(&mut pass);
+        assert_eq!(pass[0], [LEVELS[2]; 2], "the third loops");
+        assert_eq!(engine.released_pattern(), None, "both came back already");
+    }
+
+    // The third is queued while the first, which the second replaced, was not taken back.
+    let mut engine = Engine::new(SAMPLE_RATE, leveled_pads()).expect("rates match");
+    assert_eq!(engine.play_pattern(first.clone(), tempo(2_500)), None);
+    assert_eq!(engine.queue_pattern(second.clone()), None);
+    for level in &LEVELS[..2] {
+        engine.process(&mut pass);
+        assert_eq!(pass[0], [*level; 2], "the first, then the second");
+    }
+    assert_eq!(engine.queue_pattern(third), Some(first));
+    assert_eq!(engine.released_pattern(), None, "the second still plays");
+    engine.process(&mut pass);
+    assert_eq!(pass[0], [LEVELS[2]; 2], "the third plays");
+    assert_eq!(engine.released_pattern(), Some(second));
+    assert_eq!(engine.released_pattern(), None, "both came back already");
 }
