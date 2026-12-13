@@ -11,7 +11,7 @@ use s4mpler_engine::{
     SwingAmount, SwingResolution, Tick, TickCount, TimeSignature, TriggerMode, Velocity, VoiceMode,
     render_offline, render_pattern_offline,
 };
-use support::assert_frame_of_tenth_ticks;
+use support::{LEVELS, assert_frame_of_tenth_ticks, level_changes, starts_in};
 
 const SAMPLE_RATE: SampleRate = SampleRate::from_hz(48_000);
 
@@ -78,9 +78,6 @@ fn play(song: &Song, from: usize, tenths: u16, at: u64) -> PadEvent {
     }
 }
 
-/// The level of the one-frame Chop of each Pad of [`leveled_pads`], A1 to A3.
-const LEVELS: [f32; 3] = [1.0, 0.5, 0.25];
-
 /// Pads whose Pads A1 to A3 hold a Chop of a single frame at their level of [`LEVELS`],
 /// so that a frame tells which of them starts at it.
 fn leveled_pads(sample_rate: SampleRate) -> Pads {
@@ -89,19 +86,6 @@ fn leveled_pads(sample_rate: SampleRate) -> Pads {
         pads[pad(number)].chop = Some(StereoBuffer::new(sample_rate, vec![[level; 2]]));
     }
     pads
-}
-
-/// The frames of `output` that sound, each with the Pad of [`leveled_pads`] that starts
-/// there.
-fn starts_in(output: &StereoBuffer) -> Vec<(u64, u8)> {
-    (0..)
-        .zip(output.frames())
-        .filter(|(_, frame)| **frame != [0.0, 0.0])
-        .map(|(frame, &[level, _])| {
-            let number = (1..).zip(LEVELS).find(|&(_, pad)| pad == level);
-            (frame, number.expect("one Pad starts at a time").0)
-        })
-        .collect()
 }
 
 /// [`starts_in`] `length` frames of [`leveled_pads`] with `events`.
@@ -330,18 +314,6 @@ fn sustained_pads() -> Pads {
     pads
 }
 
-/// The frames at which the level of `output` changes, each with its new level, from
-/// silence.
-fn level_changes(output: &StereoBuffer) -> Vec<(u64, f32)> {
-    let mut level = 0.0;
-    (0..)
-        .zip(output.frames())
-        .filter_map(|(frame, &[left, _])| {
-            (std::mem::replace(&mut level, left) != left).then_some((frame, left))
-        })
-        .collect()
-}
-
 /// [`level_changes`] of `length` frames of `pads` with `events`.
 fn levels(pads: &Pads, events: &[PadEvent], length: usize) -> Vec<(u64, f32)> {
     let output = render_offline(settings(length), pads, events)
@@ -399,7 +371,7 @@ fn issue_84_at_the_songs_own_end_looping_and_gate_voices_enter_release_and_other
 #[test]
 fn issue_84_at_the_songs_own_end_voices_fall_over_the_release_of_their_pad() {
     // 10 ms are 480 frames.
-    for number in [1, 2, 3] {
+    for (number, level) in [(1, GATE), (2, LOOPING), (3, ONE_SHOT)] {
         let mut pads = sustained_pads();
         pads[pad(number)].settings.release = Duration::from_millis(10);
         let song = song(&[(
@@ -411,7 +383,6 @@ fn issue_84_at_the_songs_own_end_voices_fall_over_the_release_of_their_pad() {
             .expect("rates match")
             .audio;
 
-        let level = LEVELS[usize::from(number) - 1];
         let [at_the_end, halfway, over] =
             [46_080, 46_320, 46_560].map(|frame| output.frames()[frame][0]);
         let expected = if number == 3 {

@@ -818,7 +818,8 @@ impl Engine {
     }
 
     /// Stops playback at the Song's own end: looping Voices and those of Gate Pads enter
-    /// release, and the other ones that Hits started play out.
+    /// release, and the other ones that Hits started play out, unless their Pad turns into a
+    /// Gate Pad.
     fn end_song(&mut self) {
         self.playback = None;
         self.release_voices(|voice, mode| {
@@ -832,6 +833,9 @@ impl Engine {
     /// of any of these.
     fn play_due(&mut self, limit: usize) -> usize {
         let Some(playback) = &self.playback else {
+            // Only Voices that play out after the Song's own end still sound: one whose Pad
+            // turns into a Gate Pad enters release, as at the end.
+            self.release_voices(|voice, mode| voice.started_by_hit() && mode == TriggerMode::Gate);
             return limit;
         };
         let (position, tempo) = (playback.position, playback.tempo);
