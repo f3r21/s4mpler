@@ -5,7 +5,7 @@
 mod support;
 
 use s4mpler_engine::{
-    Bank, Bars, ChokeGroup, FrameCount, Hit, OutputFrame, PadEvent, PadId, Pads, Pattern,
+    Bank, Bars, ChokeGroup, Engine, FrameCount, Hit, OutputFrame, PadEvent, PadId, Pads, Pattern,
     PatternError, ProjectTempo, RenderSettings, SampleRate, StereoBuffer, Tick, TimeSignature,
     Velocity, VoiceMode, render_offline, render_pattern_offline,
 };
@@ -728,4 +728,46 @@ fn issue_81_a_replaced_pattern_comes_back_once_the_queued_one_plays() {
         starts_with(&first, 2_500, &events, 200_000),
         [(0, 1), (46_080, 3), (92_160, 1), (138_240, 1), (184_320, 1)]
     );
+}
+
+/// Drives [`Engine`] directly, which the maintainer approved under ADR-0010 for the two
+/// cases the offline render can't reach: it never plays a second Pattern, and it takes
+/// every Pattern back at once. Like a render, it aborts this test binary if the engine
+/// allocates or frees (ADR-0005).
+#[test]
+fn issue_81_every_pattern_comes_back_once_when_replaced_early_or_taken_back_late() {
+    let [first, second, third] =
+        [1, 2, 3].map(|number| pattern_of(1, TimeSignature::FourFour, number, &[0]));
+    // At 250 BPM and 48 kHz a pass is 46 080 frames.
+    let mut pass = vec![[0.0; 2]; 46_080];
+
+    // The third plays from its start while the second is queued.
+    let mut engine = Engine::new(SAMPLE_RATE, leveled_pads()).expect("rates match");
+    assert_eq!(engine.play_pattern(first.clone(), tempo(2_500)), None);
+    assert_eq!(engine.queue_pattern(second.clone()), None);
+    assert_eq!(
+        engine.play_pattern(third.clone(), tempo(2_500)),
+        Some(first.clone())
+    );
+    assert_eq!(engine.released_pattern(), Some(second.clone()));
+    for _ in 0..2 {
+        engine.process(&mut pass);
+        assert_eq!(pass[0], [LEVELS[2]; 2], "the third loops");
+        assert_eq!(engine.released_pattern(), None, "both came back already");
+    }
+
+    // The third is queued while the first, which the second replaced, was not taken back.
+    let mut engine = Engine::new(SAMPLE_RATE, leveled_pads()).expect("rates match");
+    assert_eq!(engine.play_pattern(first.clone(), tempo(2_500)), None);
+    assert_eq!(engine.queue_pattern(second.clone()), None);
+    for level in &LEVELS[..2] {
+        engine.process(&mut pass);
+        assert_eq!(pass[0], [*level; 2], "the first, then the second");
+    }
+    assert_eq!(engine.queue_pattern(third), Some(first));
+    assert_eq!(engine.released_pattern(), None, "the second still plays");
+    engine.process(&mut pass);
+    assert_eq!(pass[0], [LEVELS[2]; 2], "the third plays");
+    assert_eq!(engine.released_pattern(), Some(second));
+    assert_eq!(engine.released_pattern(), None, "both came back already");
 }
