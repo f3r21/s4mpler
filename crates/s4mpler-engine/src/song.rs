@@ -45,12 +45,15 @@ impl Song {
     }
 }
 
-/// How far the Song played last is, unless something stopped or replaced it.
+/// What the engine reports about the Song: where it plays, or that it ended by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SongProgress {
     /// The Song plays.
     Playing {
-        /// The index in the Song of the Song Entry that plays.
+        /// The index of the Song Entry that plays, in the Song as [`Engine::play_song`] got
+        /// it: entries moved or removed since don't change it.
+        ///
+        /// [`Engine::play_song`]: crate::Engine::play_song
         entry: usize,
         /// Which of the entry's repeats plays, counted from 1.
         repeat: u8,

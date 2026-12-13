@@ -443,7 +443,7 @@ pub struct Engine {
     song: Option<Handover<Song>>,
     /// `None` while neither plays.
     playback: Option<Playback>,
-    /// Whether the Song ended by itself and nothing has started since.
+    /// Whether the Song ended by itself and neither it nor a Pattern was played since.
     song_ended: bool,
     clicks: ClickPlayer,
 }
@@ -740,10 +740,11 @@ impl Engine {
     /// start in one buffer, only the last one is reported. [`Engine::play_song`] makes it the
     /// entry the Song starts from at once. [`Engine::queue_song`] never changes it.
     ///
-    /// `None` while no Song plays, so during a Pattern or a Count-in too, after
-    /// [`Engine::stop_playback`] stopped the Song, and after [`Engine::play_song`] got a Song
-    /// without an entry to start from. [`SongProgress::Ended`] stays until something else is
-    /// played: [`Engine::stop_playback`] leaves it, as the Song was already over.
+    /// [`SongProgress::Ended`] stays until the next [`Engine::play_song`],
+    /// [`Engine::play_pattern`] or [`Engine::count_in_pattern`]: [`Engine::stop_playback`]
+    /// leaves it, as the Song was already over. Otherwise it is `None` while no Song plays:
+    /// during a Pattern or a Count-in, after [`Engine::stop_playback`] stopped the Song, and
+    /// after [`Engine::play_song`] got a Song without an entry to start from.
     #[must_use]
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn song_progress(&self) -> Option<SongProgress> {

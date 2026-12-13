@@ -1,5 +1,6 @@
-//! Seam 1 of ADR-0010: offline render of the Song (#84). Expected frames come from the
-//! formula of the M2 spec (#78) in whole numbers, or are worked out by hand.
+//! Seam 1 of ADR-0010: offline render of the Song (#84), and what the engine reports about it
+//! (#106). Expected frames come from the formula of the M2 spec (#78) in whole numbers, or are
+//! worked out by hand.
 
 mod support;
 
@@ -1043,6 +1044,7 @@ fn issue_106_the_song_is_reported_ended_while_one_shot_voices_play_out_and_after
 fn issue_106_a_stopped_or_replaced_song_is_told_apart_from_one_that_ended_by_itself() {
     let ended = Some(SongProgress::Ended);
     let looping = || pattern_of(4, TimeSignature::FourFour, 1, &[0]);
+    let long = || song(&[(&looping(), 1), (&looping(), 2)]);
     let play_song = |engine: &mut Engine, song, from| {
         drop(engine.play_song(song, from, tempo(2_500)));
     };
@@ -1076,8 +1078,8 @@ fn issue_106_a_stopped_or_replaced_song_is_told_apart_from_one_that_ended_by_its
             None,
         ),
         (
-            "play the Song again",
-            &|engine| play_song(engine, two_entries(), 1),
+            "play a Song again",
+            &|engine| play_song(engine, long(), 1),
             playing(1, 1),
             playing(1, 1),
         ),
@@ -1093,9 +1095,9 @@ fn issue_106_a_stopped_or_replaced_song_is_told_apart_from_one_that_ended_by_its
 
             action(&mut engine);
 
-            // At once, after the next buffer and, in a Pattern, after the Count-in.
+            // At once, after the next buffer and after the Count-in, which is 46 080 frames.
             assert_eq!(engine.song_progress(), expected, "{name} at {frames}");
-            for frames in [128, 20_000] {
+            for frames in [128, 50_000] {
                 let reported = progress_after(&mut engine, frames);
                 assert_eq!(reported, expected, "{name}, {frames} frames later");
             }
