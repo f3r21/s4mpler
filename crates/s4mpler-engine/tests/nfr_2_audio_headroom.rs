@@ -1,7 +1,9 @@
-//! NFR-2 as a benchmark with a fixed threshold (M2-AC-23), through seam 1 of ADR-0010:
-//! while 64 Voices sound from a dense Pattern, rendering one 128-frame buffer takes at
-//! most 25% of its real-time duration at the 99th percentile, over 10 minutes of offline
-//! render. Master FX don't exist yet; M6-AC-09 repeats the check with them on.
+//! NFR-2 as a benchmark with a fixed threshold (M2-AC-23): while 64 Voices sound from a
+//! dense Pattern, rendering one 128-frame buffer takes at most 25% of its real-time
+//! duration at the 99th percentile, over 10 minutes of offline render. Master FX don't
+//! exist yet; M6-AC-09 repeats the check with them on.
+//!
+//! Drives [`Engine`] directly: the offline render doesn't tell how long each buffer took.
 //!
 //! Timing means nothing in a debug build, so the test is ignored by `cargo test`;
 //! `cargo xtask ci` runs it with the optimised `benchmark` profile and `--ignored`.
@@ -35,8 +37,9 @@ const TOLERANCE: f32 = 1e-4;
 /// mix can't hide in [`TOLERANCE`].
 const AUDIBLE: f32 = 10.0 * TOLERANCE;
 
-/// A looping Pad, different for each `index` from 0 to 63: noise of 0.1 to 0.26 s, so its
-/// Voices loop before the next Hit restarts them, off its own pitch and through a filter.
+/// A looping Pad, different for each `index` from 0 to 63: noise of 0.1 to 0.26 s, off its
+/// own pitch and through a filter. Its Voices loop before the next Hit restarts them when
+/// that comes 1/4 later, as most do in [`dense_pattern`].
 fn looping_pad(index: usize) -> Pad {
     // xorshift, from a different seed for each Pad.
     let mut state = 0x2545_f491_u32 ^ index as u32;
