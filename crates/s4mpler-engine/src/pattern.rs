@@ -89,13 +89,42 @@ impl ProjectTempo {
         }
     }
 
-    /// The frame, at `sample_rate`, nearest to `ticks` ticks after playback started;
-    /// halves round up. Exact: the only rounding is this one.
-    pub(crate) fn frame_at(self, ticks: u64, sample_rate: SampleRate) -> u64 {
-        // ticks / 960 × 60 / (tenths / 10) × rate, as one fraction.
-        let numerator = ticks * 600 * u64::from(sample_rate.hz());
-        let denominator = u64::from(TICKS_PER_QUARTER) * u64::from(self.tenths);
-        (numerator + denominator / 2) / denominator
+    /// What one frame lasts, in the units of [`PatternPosition`].
+    fn frame_units(self) -> i64 {
+        i64::from(TICKS_PER_QUARTER) * i64::from(self.tenths)
+    }
+}
+
+/// An exact position or distance in a Pattern, in units of 1 / (600 × sample rate) of a
+/// tick. One frame at `tenths` / 10 BPM lasts 960 × `tenths` of them, a whole number at
+/// any Project Tempo, so going on frame by frame never rounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PatternPosition(i64);
+
+impl PatternPosition {
+    pub(crate) const START: Self = Self(0);
+
+    /// The position of `tick` at `sample_rate`.
+    pub(crate) fn of_tick(tick: u32, sample_rate: SampleRate) -> Self {
+        Self(i64::from(tick) * 600 * i64::from(sample_rate.hz()))
+    }
+
+    /// The whole frames from here to `target` at `tempo`, rounded to the nearest, halves
+    /// up; zero when `target` is already past.
+    pub(crate) fn frames_until(self, target: Self, tempo: ProjectTempo) -> u64 {
+        let frame = tempo.frame_units();
+        let frames = (2 * (target.0 - self.0) + frame).div_euclid(2 * frame);
+        u64::try_from(frames).unwrap_or(0)
+    }
+
+    /// Goes on by `frames` frames at `tempo`.
+    pub(crate) fn advance(&mut self, frames: usize, tempo: ProjectTempo) {
+        self.0 += frames as i64 * tempo.frame_units();
+    }
+
+    /// The same position counted from `start`; negative when it is before `start`.
+    pub(crate) fn since(self, start: Self) -> Self {
+        Self(self.0 - start.0)
     }
 }
 

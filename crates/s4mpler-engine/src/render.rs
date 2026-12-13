@@ -5,7 +5,7 @@ use crate::{
     StereoBuffer, Velocity,
 };
 
-/// Something that happens to a Pad at a given output frame.
+/// Something that happens to a Pad, or to the playing Pattern, at a given output frame.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PadEvent {
     /// `pad` is pressed at `velocity`: a Voice of it starts at `at`.
@@ -26,6 +26,16 @@ pub enum PadEvent {
         chop: Option<StereoBuffer>,
         at: OutputFrame,
     },
+    /// `pattern` is queued at `at`: it plays from the end of the current pass, in place of
+    /// any Pattern queued before. At the frame a pass starts, it still makes that pass.
+    /// Does nothing when no Pattern plays.
+    QueuePattern { pattern: Pattern, at: OutputFrame },
+    /// The Project Tempo becomes `tempo` at `at`: the playing Pattern goes on from the
+    /// exact position it reached. Does nothing when no Pattern plays.
+    SetTempo {
+        tempo: ProjectTempo,
+        at: OutputFrame,
+    },
 }
 
 impl PadEvent {
@@ -34,7 +44,9 @@ impl PadEvent {
             Self::Press { at, .. }
             | Self::Release { at, .. }
             | Self::Stop { at, .. }
-            | Self::SetChop { at, .. } => at,
+            | Self::SetChop { at, .. }
+            | Self::QueuePattern { at, .. }
+            | Self::SetTempo { at, .. } => at,
         }
     }
 }
@@ -140,6 +152,8 @@ fn render(
                 PadEvent::Release { pad, .. } => engine.release_pad(pad),
                 PadEvent::Stop { pad, .. } => engine.stop_pad(pad),
                 PadEvent::SetChop { pad, chop, .. } => drop(engine.set_chop(pad, chop)),
+                PadEvent::QueuePattern { pattern, .. } => drop(engine.queue_pattern(pattern)),
+                PadEvent::SetTempo { tempo, .. } => engine.set_tempo(tempo),
             }
         }
         released_chops += process(&mut engine, &mut buffer[done..]);
@@ -150,9 +164,11 @@ fn render(
     })
 }
 
-/// Renders `out`, then drops the Chops the engine let go of and returns how many.
+/// Renders `out`, then drops the Pattern and the Chops the engine let go of and returns
+/// how many Chops.
 fn process(engine: &mut Engine, out: &mut [[f32; 2]]) -> usize {
     engine.process(out);
+    drop(engine.released_pattern());
     let mut released = 0;
     while let Some(old) = engine.released_chop() {
         drop(old);
