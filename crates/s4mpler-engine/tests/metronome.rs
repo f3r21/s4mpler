@@ -292,7 +292,7 @@ fn issue_83_pads_can_be_played_during_the_count_in() {
 #[test]
 fn issue_83_stopping_during_the_count_in_plays_neither_clicks_nor_hits() {
     let pattern = pattern_of(TimeSignature::FourFour, &[0]);
-    let stop = PadEvent::StopPattern {
+    let stop = PadEvent::StopPlayback {
         at: OutputFrame(11_520),
     };
 
@@ -436,7 +436,7 @@ fn issue_83_stopping_the_count_in_hands_back_a_queued_pattern_that_never_plays()
     let events = [
         count_in(&first, 2_500, 0),
         queue(&second, 100),
-        PadEvent::StopPattern {
+        PadEvent::StopPlayback {
             at: OutputFrame(5_000),
         },
         count_in(&first, 2_500, 10_000),

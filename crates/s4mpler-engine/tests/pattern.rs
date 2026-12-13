@@ -897,7 +897,7 @@ fn issue_80_the_end_of_a_hit_leaves_the_voices_of_keys_unchanged() {
 }
 
 fn stop_pattern(at: u64) -> PadEvent {
-    PadEvent::StopPattern {
+    PadEvent::StopPlayback {
         at: OutputFrame(at),
     }
 }

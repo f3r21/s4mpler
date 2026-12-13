@@ -1,5 +1,5 @@
-//! Real-time playback engine of s4mpler: Voices, Pads, Patterns, the Metronome and offline
-//! render.
+//! Real-time playback engine of s4mpler: Voices, Pads, Patterns, the Song, the Metronome and
+//! offline render.
 //!
 //! No I/O, no UI and no device code live here (see `docs/specs/v1-overview.md`).
 //! [`Engine::process`] is the one processing entry point: the audio device
@@ -14,6 +14,7 @@ mod metronome;
 mod pad;
 mod pattern;
 mod render;
+mod song;
 mod test_sound;
 
 pub use audio::{FrameCount, OutputFrame, SampleRate, StereoBuffer};
@@ -28,4 +29,5 @@ pub use pattern::{
     TickCount, TimeSignature, Velocity,
 };
 pub use render::{OfflineRender, PadEvent, RenderSettings, render_offline, render_pattern_offline};
+pub use song::{Repeats, Song, SongEntry};
 pub use test_sound::test_sound;
