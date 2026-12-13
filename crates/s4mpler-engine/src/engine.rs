@@ -853,13 +853,21 @@ impl Engine {
     }
 
     /// Starts the release stage of every sounding Voice that `releases` accepts, given
-    /// the Trigger Mode of its Pad.
+    /// the Trigger Mode of its Pad. Without a release the Voice ends now, so one that starts
+    /// at the same frame takes its slot instead of stealing another.
     fn release_voices(&mut self, releases: impl Fn(&Voice, TriggerMode) -> bool) {
-        for voice in self.voices.iter_mut().flatten() {
+        for slot in &mut self.voices {
+            let Some(voice) = slot else { continue };
             let settings = &self.pads[voice.pad].settings;
-            if voice.stage == Stage::Sounding && releases(voice, settings.trigger_mode) {
+            if voice.stage != Stage::Sounding || !releases(voice, settings.trigger_mode) {
+                continue;
+            }
+            let frames = frames_in(settings.release, self.sample_rate);
+            if frames == 0 {
+                *slot = None;
+            } else {
                 voice.stage = Stage::Release;
-                voice.fade_out(frames_in(settings.release, self.sample_rate));
+                voice.fade_out(frames);
             }
         }
     }

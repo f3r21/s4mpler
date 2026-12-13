@@ -1209,3 +1209,42 @@ fn issue_80_a_one_shot_pad_turned_gate_after_its_hit_ended_releases_the_voice_at
         );
     }
 }
+
+/// 64 Voices, all silent but the oldest, a tail in release. One of them ends without a
+/// release at the frame a Hit starts, so the Hit takes its place and not the tail's.
+#[test]
+fn issue_80_a_hit_takes_the_place_of_a_voice_that_ends_at_its_frame() {
+    let [tail, held, ends, starts] = [1, 2, 3, 4].map(|number| pad(Bank::A, number));
+    let mut pads = Pads::new();
+    for (pad, level) in [(tail, 1.0), (held, 0.0), (ends, 0.0), (starts, 0.0)] {
+        pads[pad].chop = Some(constant(level, 100_000));
+        pads[pad].settings.trigger_mode = TriggerMode::Gate;
+        pads[pad].settings.voice_mode = VoiceMode::Poly;
+    }
+    // 1 s is 48 000 frames.
+    pads[tail].settings.release = Duration::from_secs(1);
+    let press = |pad| PadEvent::Press {
+        pad,
+        velocity: Velocity::MAX,
+        at: OutputFrame(0),
+    };
+    let mut events = vec![press(tail)];
+    events.extend((0..62).map(|_| press(held)));
+    events.push(PadEvent::Release {
+        pad: tail,
+        at: OutputFrame(0),
+    });
+    // At 250 BPM a tick is 12 frames: the first Hit ends at frame 2880.
+    let hits = vec![hit(0, ends), hit(240, starts)];
+    let pattern = Pattern::new(bars(1), TimeSignature::FourFour, hits).expect("the Hits fit");
+
+    let output = render_pattern_offline(settings(13_000), &pads, &pattern, tempo(2_500), &events)
+        .expect("rates match")
+        .audio;
+
+    assert_eq!(
+        output.frames()[12_000],
+        [0.75; 2],
+        "a quarter into the release"
+    );
+}
