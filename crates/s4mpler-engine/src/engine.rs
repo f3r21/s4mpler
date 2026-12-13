@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use crate::{
     Filter, FilterType, FrameCount, Hit, Metronome, PadId, PadSettings, Pads, Pattern,
-    ProjectTempo, SampleRate, Song, StereoBuffer, TriggerMode, Velocity, VoiceMode,
+    ProjectTempo, SampleRate, Song, SongProgress, StereoBuffer, TriggerMode, Velocity, VoiceMode,
     audio::gain,
     handover::Handover,
     metronome::ClickPlayer,
@@ -443,6 +443,8 @@ pub struct Engine {
     song: Option<Handover<Song>>,
     /// `None` while neither plays.
     playback: Option<Playback>,
+    /// Whether the Song ended by itself and neither it nor a Pattern was played since.
+    song_ended: bool,
     clicks: ClickPlayer,
 }
 
@@ -472,6 +474,7 @@ impl Engine {
             pattern: None,
             song: None,
             playback: None,
+            song_ended: false,
             clicks: ClickPlayer::new(sample_rate),
         })
     }
@@ -667,8 +670,12 @@ impl Engine {
     pub fn play_song(&mut self, song: Song, from: usize, tempo: ProjectTempo) -> Option<Song> {
         real_time(|| {
             self.stop();
+            self.song_ended = false;
             let position = SongPosition::new(from);
-            self.start_playback(Playing::Song(position), tempo, FineTicks::ZERO);
+            // A Song with nothing to play never starts, so it doesn't end by itself either.
+            if position.pattern(&song).is_some() {
+                self.start_playback(Playing::Song(position), tempo, FineTicks::ZERO);
+            }
             Handover::start(&mut self.song, song)
         })
     }
@@ -722,6 +729,31 @@ impl Engine {
                 Some(patterns),
             ) => patterns.queue(pattern),
             _ => Some(pattern),
+        })
+    }
+
+    /// Which Song Entry plays and which of its repeats, or that the Song ended by itself.
+    ///
+    /// After [`Engine::process`], this is the report of the last frame it rendered: it changes
+    /// with the buffer that has the first frame of a pass or, at the Song's end, the first
+    /// frame after the last pass, wherever in the buffer that frame is. When several passes
+    /// start in one buffer, only the last one is reported. [`Engine::play_song`] makes it the
+    /// entry the Song starts from at once. [`Engine::queue_song`] never changes it.
+    ///
+    /// [`SongProgress::Ended`] stays until the next [`Engine::play_song`],
+    /// [`Engine::play_pattern`] or [`Engine::count_in_pattern`]: [`Engine::stop_playback`]
+    /// leaves it, as the Song was already over. Otherwise it is `None` while no Song plays:
+    /// during a Pattern or a Count-in, after [`Engine::stop_playback`] stopped the Song, and
+    /// after [`Engine::play_song`] got a Song without an entry to start from.
+    #[must_use]
+    #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
+    pub fn song_progress(&self) -> Option<SongProgress> {
+        real_time(|| match &self.playback {
+            Some(Playback {
+                playing: Playing::Song(position),
+                ..
+            }) => Some(position.progress()),
+            _ => self.song_ended.then_some(SongProgress::Ended),
         })
     }
 
@@ -803,6 +835,7 @@ impl Engine {
         start: FineTicks,
     ) -> Option<Pattern> {
         self.stop();
+        self.song_ended = false;
         self.start_playback(Playing::Pattern, tempo, start);
         Handover::start(&mut self.pattern, pattern)
     }
@@ -837,6 +870,7 @@ impl Engine {
     /// Gate Pad.
     fn end_song(&mut self) {
         self.playback = None;
+        self.song_ended = true;
         self.release_voices(|voice, mode| {
             voice.started_by_hit() && (voice.loop_crossfade.is_some() || mode == TriggerMode::Gate)
         });

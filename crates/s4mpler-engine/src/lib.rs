@@ -30,5 +30,5 @@ pub use pattern::{
     TickCount, TimeSignature, Velocity,
 };
 pub use render::{OfflineRender, PadEvent, RenderSettings, render_offline, render_pattern_offline};
-pub use song::{Repeats, Song, SongEntry};
+pub use song::{Repeats, Song, SongEntry, SongProgress};
 pub use test_sound::test_sound;

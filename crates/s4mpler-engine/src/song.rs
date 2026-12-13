@@ -45,6 +45,23 @@ impl Song {
     }
 }
 
+/// What the engine reports about the Song: where it plays, or that it ended by itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SongProgress {
+    /// The Song plays.
+    Playing {
+        /// The index of the Song Entry that plays, in the Song as [`Engine::play_song`] got
+        /// it: entries moved or removed since don't change it.
+        ///
+        /// [`Engine::play_song`]: crate::Engine::play_song
+        entry: usize,
+        /// Which of the entry's repeats plays, counted from 1.
+        repeat: u8,
+    },
+    /// The Song ended by itself, after its last entry.
+    Ended,
+}
+
 /// Where playback is in a Song.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SongPosition {
@@ -63,6 +80,14 @@ impl SongPosition {
     /// The Pattern of `song` that plays here, or `None` once the Song is over.
     pub(crate) fn pattern(self, song: &Song) -> Option<&Pattern> {
         Some(&song.entries.get(self.entry)?.pattern)
+    }
+
+    /// The report that the Song plays here.
+    pub(crate) fn progress(self) -> SongProgress {
+        SongProgress::Playing {
+            entry: self.entry,
+            repeat: self.passes + 1,
+        }
     }
 
     /// Goes on to the next pass of `song`: of the same entry while it repeats, then of the
