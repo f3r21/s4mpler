@@ -5,7 +5,7 @@
 mod support;
 
 use s4mpler_engine::{
-    Bank, Bars, ChokeGroup, Engine, FrameCount, Hit, OutputFrame, PadEvent, PadId, Pads, Pattern,
+    Bank, Bars, ChokeGroup, FrameCount, Hit, OutputFrame, PadEvent, PadId, Pads, Pattern,
     PatternError, ProjectTempo, RenderSettings, SampleRate, StereoBuffer, Tick, TimeSignature,
     Velocity, VoiceMode, render_offline, render_pattern_offline,
 };
@@ -692,39 +692,40 @@ fn issue_81_changes_without_a_playing_pattern_do_nothing() {
     assert!(output.frames().iter().all(|&frame| frame == [0.0, 0.0]));
 }
 
-/// The caller frees every Pattern the engine lets go of: processing aborts this test
-/// binary if it frees one itself (ADR-0005).
+/// The engine hands back each Pattern it stops playing: processing aborts this test binary
+/// if it frees one itself (ADR-0005).
 #[test]
-fn issue_81_the_engine_hands_back_every_pattern_it_lets_go_of() {
+fn issue_81_a_replaced_pattern_comes_back_once_the_queued_one_plays() {
     let [first, second, third] =
         [1, 2, 3].map(|number| pattern_of(1, TimeSignature::FourFour, number, &[0]));
-    let mut engine = Engine::new(SAMPLE_RATE, leveled_pads()).expect("rates match");
-    let mut pass = vec![[0.0; 2]; 46_080];
+    // At 250 BPM a pass is 46 080 frames. The second is replaced before it plays, so only
+    // the first and then the third stop playing.
+    let events = [
+        queue(&second, 100),
+        queue(&third, 200),
+        queue(&first, 50_000),
+    ];
 
-    assert_eq!(engine.queue_pattern(first.clone()), Some(first.clone()));
-    assert_eq!(engine.play_pattern(first.clone(), tempo(2_500)), None);
-    assert_eq!(engine.queue_pattern(second.clone()), None);
-    assert_eq!(engine.queue_pattern(third.clone()), Some(second.clone()));
-    engine.process(&mut pass);
-    assert_eq!(engine.released_pattern(), None, "the first still plays");
-    engine.process(&mut pass);
-    assert_eq!(pass[0], [LEVELS[2]; 2], "the third plays");
-    assert_eq!(engine.released_pattern(), Some(first.clone()));
-    assert_eq!(engine.released_pattern(), None, "handed back once");
+    for (length, released) in [
+        (46_080, 0),
+        (46_081, 1),
+        (92_160, 1),
+        (92_161, 2),
+        (200_000, 2),
+    ] {
+        let output = render_pattern_offline(
+            settings(length),
+            &leveled_pads(),
+            &first,
+            tempo(2_500),
+            &events,
+        )
+        .expect("rates match");
 
-    // Not taken back in time, it comes back when the next Pattern is queued.
-    assert_eq!(engine.queue_pattern(first.clone()), None);
-    engine.process(&mut pass);
-    assert_eq!(engine.queue_pattern(second.clone()), Some(third.clone()));
-
-    // Playing a Pattern from its start leaves nothing queued.
-    assert_eq!(
-        engine.play_pattern(third.clone(), tempo(2_500)),
-        Some(first)
-    );
-    assert_eq!(engine.released_pattern(), Some(second));
-    for _ in 0..2 {
-        engine.process(&mut pass);
-        assert_eq!(pass[0], [LEVELS[2]; 2], "the third loops");
+        assert_eq!(output.released_patterns, released, "in {length} frames");
     }
+    assert_eq!(
+        starts_with(&first, 2_500, &events, 200_000),
+        [(0, 1), (46_080, 3), (92_160, 1), (138_240, 1), (184_320, 1)]
+    );
 }

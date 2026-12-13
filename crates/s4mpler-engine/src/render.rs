@@ -71,13 +71,17 @@ pub struct OfflineRender {
     /// faded out with them, then handed back once nothing played them. A Chop that no
     /// Voice played when it was replaced is dropped at once and not counted.
     pub released_chops: usize,
+    /// How many Patterns the engine handed back once a Pattern queued by
+    /// [`PadEvent::QueuePattern`] played in their place. A queued Pattern replaced before
+    /// it played is dropped at once and not counted.
+    pub released_patterns: usize,
 }
 
 /// Renders `length` frames of `pads`, with `events` applied at their frames, through the
 /// same processing as the audio device.
 ///
-/// Events may come in any order. Chops the engine lets go of are counted and dropped
-/// here, off its processing, as the audio device's caller does (ADR-0005).
+/// Events may come in any order. Chops and Patterns the engine lets go of are counted and
+/// dropped here, off its processing, as the audio device's caller does (ADR-0005).
 ///
 /// # Panics
 ///
@@ -138,14 +142,26 @@ fn render(
     let mut events = events.into_iter().peekable();
 
     let mut out = vec![[0.0; 2]; length];
-    let mut released_chops = 0;
+    let (mut released_chops, mut released_patterns) = (0, 0);
+    // Renders `out`, then counts and drops what the engine let go of.
+    let mut process = |engine: &mut Engine, out: &mut [[f32; 2]]| {
+        engine.process(out);
+        while let Some(old) = engine.released_chop() {
+            drop(old);
+            released_chops += 1;
+        }
+        if let Some(old) = engine.released_pattern() {
+            drop(old);
+            released_patterns += 1;
+        }
+    };
     for (index, buffer) in out.chunks_mut(buffer_size).enumerate() {
         let buffer_start = (index * buffer_size) as u64;
         // Events are sorted, so each one falls at or after `done` in this buffer.
         let mut done = 0;
         while let Some(event) = events.next_if(|e| e.at().0 < buffer_start + buffer.len() as u64) {
             let offset = (event.at().0 - buffer_start) as usize;
-            released_chops += process(&mut engine, &mut buffer[done..offset]);
+            process(&mut engine, &mut buffer[done..offset]);
             done = offset;
             match event {
                 PadEvent::Press { pad, velocity, .. } => engine.press_pad(pad, velocity),
@@ -156,23 +172,11 @@ fn render(
                 PadEvent::SetTempo { tempo, .. } => engine.set_tempo(tempo),
             }
         }
-        released_chops += process(&mut engine, &mut buffer[done..]);
+        process(&mut engine, &mut buffer[done..]);
     }
     Ok(OfflineRender {
         audio: StereoBuffer::new(settings.sample_rate, out),
         released_chops,
+        released_patterns,
     })
-}
-
-/// Renders `out`, then drops the Pattern and the Chops the engine let go of and returns
-/// how many Chops.
-fn process(engine: &mut Engine, out: &mut [[f32; 2]]) -> usize {
-    engine.process(out);
-    drop(engine.released_pattern());
-    let mut released = 0;
-    while let Some(old) = engine.released_chop() {
-        drop(old);
-        released += 1;
-    }
-    released
 }
