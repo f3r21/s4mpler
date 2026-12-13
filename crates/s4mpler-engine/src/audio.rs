@@ -50,3 +50,8 @@ impl StereoBuffer {
         &self.frames
     }
 }
+
+/// The gain of a level of `decibels`; −∞ dB gives silence.
+pub(crate) fn gain(decibels: f32) -> f32 {
+    10_f32.powf(decibels / 20.0)
+}
