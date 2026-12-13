@@ -24,7 +24,7 @@ use s4mpler_app::{App, ProjectDialogs};
 use s4mpler_project::{
     Bank, ChokeGroup, Chop, PadId, Project, Release, SourceFrames, SourceId, TriggerMode,
 };
-use support::{BUFFER_FRAMES, SimulatedDevice, start_app_with_dialogs};
+use support::{BUFFER_FRAMES, SimulatedDevice, at_full_velocity, start_app_with_dialogs};
 
 const RATE: u32 = 48_000;
 /// Both Sources last 1 s.
@@ -376,7 +376,8 @@ const SEQUENCE: [(usize, Act); 11] = [
 ];
 const BUFFERS: usize = 130;
 
-/// Plays [`SEQUENCE`] and returns what the device played, frame by frame.
+/// Plays [`SEQUENCE`] and returns what the device played, at full velocity, frame by
+/// frame.
 fn play_sequence(harness: &mut Harness<'static, App>, device: &SimulatedDevice) -> Vec<[f32; 2]> {
     let mut frames = Vec::new();
     for buffer in 0..BUFFERS {
@@ -389,7 +390,7 @@ fn play_sequence(harness: &mut Harness<'static, App>, device: &SimulatedDevice) 
             }
             harness.run();
         }
-        frames.extend(device.render_buffer());
+        frames.extend(at_full_velocity(&device.render_buffer()));
     }
     frames
 }

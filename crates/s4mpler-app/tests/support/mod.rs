@@ -29,6 +29,19 @@ pub use simulated_device::{BUFFER_FRAMES, SimulatedDevice};
 #[global_allocator]
 static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
+/// What the app multiplies a Pad's gain by when a key or a click plays it: velocity 100
+/// of 127 is (100 / 127)², about −4.2 dB (#79).
+pub const PLAYED_GAIN: f32 = 0.620_001_24;
+
+/// `played`, captured while keys or clicks played Pads, as it would sound at velocity
+/// 127: with [`PLAYED_GAIN`] taken out, so it compares with the Chops and the goldens.
+pub fn at_full_velocity(played: &[[f32; 2]]) -> Vec<[f32; 2]> {
+    played
+        .iter()
+        .map(|frame| frame.map(|sample| sample / PLAYED_GAIN))
+        .collect()
+}
+
 /// The app as it starts, on `device`, with the default settings. Its renderer starts
 /// only if the test takes a snapshot.
 pub fn start_app(device: &SimulatedDevice) -> Harness<'static, App> {

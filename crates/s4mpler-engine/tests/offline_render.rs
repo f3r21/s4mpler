@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use s4mpler_engine::{
     Bank, ChokeGroup, Filter, FilterType, FrameCount, OutputFrame, PadEvent, PadId, PadSettings,
-    Pads, RenderSettings, SampleRate, StereoBuffer, TriggerMode, VoiceMode, render_offline,
-    test_sound,
+    Pads, RenderSettings, SampleRate, StereoBuffer, TriggerMode, Velocity, VoiceMode,
+    render_offline, test_sound,
 };
 use support::{assert_matches_golden, in_child_process, run_in_child_process};
 
@@ -42,6 +42,7 @@ fn impulse(length: usize) -> StereoBuffer {
 fn press(pad: PadId, at: u64) -> PadEvent {
     PadEvent::Press {
         pad,
+        velocity: Velocity::MAX,
         at: OutputFrame(at),
     }
 }

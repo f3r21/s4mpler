@@ -1,8 +1,8 @@
-//! Real-time playback engine of s4mpler: Voices, Pads and offline render.
+//! Real-time playback engine of s4mpler: Voices, Pads, Patterns and offline render.
 //!
 //! No I/O, no UI and no device code live here (see `docs/specs/v1-overview.md`).
 //! [`Engine::process`] is the one processing entry point: the audio device
-//! callback and [`render_offline`] both call it.
+//! callback and offline render both call it.
 
 // The nightly RTSan job marks engine processing as non-blocking (ADR-0005).
 #![cfg_attr(s4mpler_rtsan, feature(sanitize))]
@@ -10,6 +10,7 @@
 mod audio;
 mod engine;
 mod pad;
+mod pattern;
 mod render;
 mod test_sound;
 
@@ -19,5 +20,6 @@ pub use pad::{
     Bank, ChokeGroup, Filter, FilterType, PAD_COUNT, PADS_PER_BANK, Pad, PadId, PadSettings, Pads,
     TriggerMode, VoiceMode,
 };
-pub use render::{OfflineRender, PadEvent, RenderSettings, render_offline};
+pub use pattern::{Bars, Hit, Pattern, PatternError, ProjectTempo, Tick, TimeSignature, Velocity};
+pub use render::{OfflineRender, PadEvent, RenderSettings, render_offline, render_pattern_offline};
 pub use test_sound::test_sound;

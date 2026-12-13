@@ -8,6 +8,7 @@ use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
 use cpal::{FromSample, SampleFormat, SizedSample, SupportedStreamConfigRange};
 use s4mpler_engine::{
     Engine, FrameCount, MAX_VOICES, PAD_COUNT, PadId, PadSettings, Pads, SampleRate, StereoBuffer,
+    Velocity,
 };
 
 use crate::settings::{BufferSize, Settings};
@@ -27,6 +28,8 @@ const OFFERED_SAMPLE_RATES: [SampleRate; 6] = [
 const UNNAMED_DEVICE: &str = "Unnamed device";
 /// The channel count the engine renders; devices with others get a converted copy.
 const ENGINE_CHANNELS: u16 = 2;
+/// How hard a key or a click plays a Pad: the app has no way to play softer or louder.
+const PLAYED_VELOCITY: Velocity = Velocity::new(100).expect("100 is from 1 to 127");
 /// Commands waiting for the audio thread; a full queue drops new ones.
 const COMMAND_QUEUE_CAPACITY: usize = 64;
 /// Chop swaps waiting for the audio thread: room for every Pad's Chop to change twice
@@ -45,7 +48,7 @@ const RENDER_STEP_FRAMES: usize = 256;
 /// What the UI asks of the engine, sent through a lock-free queue (ADR-0005).
 #[derive(Clone, Copy, Debug)]
 pub enum PadCommand {
-    /// Starts a Voice of the Pad.
+    /// Starts a Voice of the Pad, at velocity 100.
     Press(PadId),
     /// Starts the release of the Pad's Voices if it is a Gate Pad.
     Release(PadId),
@@ -433,7 +436,7 @@ impl Renderer {
         }
         while let Ok(command) = self.commands.pop() {
             match command {
-                PadCommand::Press(pad) => self.engine.press_pad(pad),
+                PadCommand::Press(pad) => self.engine.press_pad(pad, PLAYED_VELOCITY),
                 PadCommand::Release(pad) => self.engine.release_pad(pad),
                 PadCommand::Stop(pad) => self.engine.stop_pad(pad),
                 PadCommand::SetSettings(pad, settings) => {

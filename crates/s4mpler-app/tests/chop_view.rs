@@ -16,8 +16,8 @@ use s4mpler_project::{
     SourceFrames, SourceId,
 };
 use support::{
-    BUFFER_FRAMES, SimulatedDevice, show_chop_view, show_play_view, start_app_with_project,
-    start_app_with_project_rendered,
+    BUFFER_FRAMES, SimulatedDevice, at_full_velocity, show_chop_view, show_play_view,
+    start_app_with_project, start_app_with_project_rendered,
 };
 
 const RATE: u64 = 48_000;
@@ -483,10 +483,11 @@ fn chop_on(harness: &Harness<'static, App>, pad: PadId) -> Option<Chop> {
     harness.state().project().pad(pad).chop
 }
 
-/// Plays `key` once and returns the first buffer the device plays, then stops the Pad.
+/// Plays `key` once and returns the first buffer the device plays, at full velocity, then
+/// stops the Pad.
 fn play(harness: &mut Harness<'static, App>, device: &SimulatedDevice, key: Key) -> Vec<[f32; 2]> {
     press(harness, key);
-    let played = device.render_buffer();
+    let played = at_full_velocity(&device.render_buffer());
     harness.key_press_modifiers(eframe::egui::Modifiers::SHIFT, key);
     harness.run();
     for _ in 0..2 {
@@ -920,7 +921,7 @@ fn play_chop_in_the_selected_chop_panel_plays_the_selected_chop() {
     harness.run();
 
     assert!(
-        plays_from(&device.render_buffer(), 3 * RATE),
+        plays_from(&at_full_velocity(&device.render_buffer()), 3 * RATE),
         "Play Chop plays A5's Chop from its start"
     );
 }

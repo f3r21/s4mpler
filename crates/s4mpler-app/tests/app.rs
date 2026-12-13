@@ -11,12 +11,12 @@ use s4mpler_app::SourceAudio;
 use s4mpler_engine::{SampleRate, StereoBuffer, test_sound};
 use s4mpler_project::{
     Bank, Channels, ChokeGroup, Chop, ContentHash, Edit, OpenProject, PadId, PadSettings, Project,
-    Source, SourceFrames, SourceId, TriggerMode, VoiceMode,
+    Source, SourceFrames, SourceId, TriggerMode, VoiceMode, Volume,
 };
 use support::{
-    BUFFER_FRAMES, SimulatedDevice, start_app, start_app_on, start_app_rendered,
-    start_app_with_project, start_app_with_project_rendered, start_app_with_test_sound,
-    start_app_with_test_sound_on, wav::read_golden,
+    BUFFER_FRAMES, PLAYED_GAIN, SimulatedDevice, at_full_velocity, start_app, start_app_on,
+    start_app_rendered, start_app_with_project, start_app_with_project_rendered,
+    start_app_with_test_sound, start_app_with_test_sound_on, wav::read_golden,
 };
 
 /// Frames of each generated Chop: two buffers of the simulated device.
@@ -87,9 +87,10 @@ fn project_of(
     (project.project().clone(), SourceAudio::from([(id, audio)]))
 }
 
-/// Asserts that `buffer` starts with the `index`th Chop of [`chopped_project`].
+/// Asserts that `buffer` starts with the `index`th Chop of [`chopped_project`], played by
+/// a key or a click.
 fn assert_plays_chop(buffer: &[[f32; 2]], index: usize, what: &str) {
-    let level = chop_level(index);
+    let level = chop_level(index) * PLAYED_GAIN;
     assert!(
         (buffer[0][0] - level).abs() <= 1e-6 && (buffer[0][1] + level).abs() <= 1e-6,
         "{what}: played {:?}, Chop {index} is [{level}, -{level}]",
@@ -140,7 +141,7 @@ fn m0_ac_07_key_1_starts_the_test_sound_in_the_next_buffer() {
 
     harness.key_press(eframe::egui::Key::Num1);
     harness.run();
-    let played = device.render_buffer();
+    let played = at_full_velocity(&device.render_buffer());
 
     let test_sound = test_sound();
     let expected = &test_sound.frames()[..BUFFER_FRAMES];
@@ -190,7 +191,7 @@ fn m0_ac_07_scenario_key_1_plays_the_golden_test_sound() {
     harness.key_press(eframe::egui::Key::Num1);
     harness.run();
     let captured: Vec<f32> = (0..buffers)
-        .flat_map(|_| device.render_buffer())
+        .flat_map(|_| at_full_velocity(&device.render_buffer()))
         .flatten()
         .collect();
 
@@ -225,7 +226,9 @@ fn m0_ac_05_key_1_plays_the_test_sound_on_a_44_1_khz_device_with_512_frame_buffe
     harness.key_press(eframe::egui::Key::Num1);
     harness.run();
     // 300 ms at 44.1 kHz: longer than the 250 ms test sound.
-    let played: Vec<[f32; 2]> = (0..26).flat_map(|_| device.render_buffer()).collect();
+    let played: Vec<[f32; 2]> = (0..26)
+        .flat_map(|_| at_full_velocity(&device.render_buffer()))
+        .collect();
 
     assert!(
         played[..512].iter().flatten().any(|&sample| sample != 0.0),
@@ -273,10 +276,10 @@ fn m0_ac_05_key_1_plays_the_test_sound_on_a_mono_16_bit_integer_device() {
     let test_sound = test_sound();
     for (frame, (&played, expected)) in played.iter().zip(test_sound.frames()).enumerate() {
         let played = f32::from(played) / 32_768.0;
+        let expected = expected[0] * PLAYED_GAIN;
         assert!(
-            (played - expected[0]).abs() <= 1.0 / 32_768.0,
-            "frame {frame}: played {played}, test sound {}",
-            expected[0]
+            (played - expected).abs() <= 1.0 / 32_768.0,
+            "frame {frame}: played {played}, test sound at velocity 100 {expected}"
         );
     }
     assert!(
@@ -364,7 +367,9 @@ fn a_chop_of_a_44_1_khz_source_plays_at_48_khz_as_the_band_limited_conversion() 
 
     harness.key_press(Key::Num1);
     harness.run();
-    let played: Vec<[f32; 2]> = (0..10).flat_map(|_| device.render_buffer()).collect();
+    let played: Vec<[f32; 2]> = (0..10)
+        .flat_map(|_| at_full_velocity(&device.render_buffer()))
+        .collect();
 
     // The Chop starts at 0.1 s of the Source.
     for (n, frame) in played.iter().enumerate() {
@@ -520,6 +525,43 @@ fn m1_ac_12_arrows_switch_banks_without_wrapping_and_keys_play_the_shown_bank() 
         &press_1(&mut harness),
         "← shows Bank C, whose Pad 1 is empty",
     );
+}
+
+/// Fails unless both channels of the first frame of `buffer` are 4.1521 dB, which is
+/// 40 · log10(127 / 100), below `full`, within 0.01 dB.
+fn assert_plays_at_velocity_100(buffer: &[[f32; 2]], full: f32, what: &str) {
+    for sample in buffer[0] {
+        let decibels = 20.0 * (sample.abs() / full).log10();
+        assert!(
+            (decibels + 4.1521).abs() <= 0.01,
+            "{what}: {decibels} dB from the Pad's gain, expected -4.1521 dB"
+        );
+    }
+}
+
+#[test]
+fn issue_79_a_key_and_a_click_play_a_pad_at_velocity_100() {
+    let device = SimulatedDevice::new();
+    // −20 dB is a gain of 0.1.
+    let (project, sources) = project_of(
+        &[pad(Bank::A, 3)],
+        vec![[0.5, -0.5]; CHOP_FRAMES],
+        |_, _| PadSettings {
+            volume: Volume::new(-20.0).expect("-20 dB is a volume"),
+            ..PadSettings::default()
+        },
+    );
+    let mut harness = start_app_with_project(&device, project, sources);
+
+    harness.key_press(Key::Num3);
+    harness.run();
+    assert_plays_at_velocity_100(&device.render_buffer(), 0.05, "key 3");
+    // Let the two-buffer Chop end before the click.
+    device.render_buffer();
+
+    harness.get_by_label("Pad A3, key 3, Chop 5 ms").click();
+    harness.run();
+    assert_plays_at_velocity_100(&device.render_buffer(), 0.05, "a click on Pad A3");
 }
 
 #[test]
@@ -689,7 +731,7 @@ fn m1_ac_29_changing_the_buffer_size_restarts_audio_with_it_and_keeps_the_pads()
     assert!(silence.iter().flatten().all(|&sample| sample == 0.0));
     harness.key_press(Key::Num1);
     harness.run();
-    let played = device.render_buffer();
+    let played = at_full_velocity(&device.render_buffer());
     let test_sound = test_sound();
     for (frame, (played, expected)) in played.iter().zip(test_sound.frames()).enumerate() {
         assert!(

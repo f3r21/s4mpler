@@ -13,7 +13,7 @@ use s4mpler_project::{
     Bank, Channels, Chop, ContentHash, Edit, OpenProject, PadId, Project, Source, SourceFrames,
     SourceId,
 };
-use support::{SimulatedDevice, start_app_with_project};
+use support::{SimulatedDevice, at_full_velocity, start_app_with_project};
 
 const RATE: u64 = 48_000;
 /// The Source lasts 1 s.
@@ -157,10 +157,11 @@ fn m1_ac_08_a_dragged_end_moves_to_the_nearest_zero_crossing_within_5_ms() {
     );
 }
 
-/// Plays `key` once and returns the first buffer the device plays, then stops the Pad.
+/// Plays `key` once and returns the first buffer the device plays, at full velocity, then
+/// stops the Pad.
 fn play(harness: &mut Harness<'static, App>, device: &SimulatedDevice, key: Key) -> Vec<[f32; 2]> {
     press(harness, key);
-    let played = device.render_buffer();
+    let played = at_full_velocity(&device.render_buffer());
     harness.key_press_modifiers(Modifiers::SHIFT, key);
     harness.run();
     for _ in 0..2 {
@@ -187,9 +188,13 @@ fn m1_ac_08_a_dragged_start_moves_to_the_nearest_zero_crossing_and_the_pad_plays
         "the start snaps to the crossing 3.75 ms before where it was dropped"
     );
     let played = play(&mut harness, &device, Key::Num1);
-    let expected: Vec<f32> = (FIRST_CROSSING..FIRST_CROSSING + 4).map(sample).collect();
-    let got: Vec<f32> = played[..4].iter().map(|frame| frame[0]).collect();
-    assert_eq!(got, expected, "key 1 plays the Chop from its new start");
+    assert!(
+        (FIRST_CROSSING..)
+            .zip(&played[..4])
+            .all(|(from, frame)| (frame[0] - sample(from)).abs() <= 1e-6),
+        "key 1 plays the Chop from its new start: {:?}",
+        &played[..4]
+    );
 }
 
 #[test]
@@ -263,10 +268,10 @@ fn m1_ac_21_undoing_a_boundary_drag_plays_the_chop_as_it_was() {
     harness.run();
 
     let played = play(&mut harness, &device, Key::Num1);
-    assert_eq!(
-        played[0][0],
-        sample(CHOP[0]),
-        "key 1 plays the Chop from its old start"
+    assert!(
+        (played[0][0] - sample(CHOP[0])).abs() <= 1e-6,
+        "key 1 plays the Chop from its old start: {:?}",
+        played[0]
     );
 }
 

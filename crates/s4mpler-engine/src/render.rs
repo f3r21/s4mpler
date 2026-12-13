@@ -1,12 +1,19 @@
 //! Offline render: the engine driven by timed events instead of a device.
 
-use crate::{Engine, EngineError, FrameCount, OutputFrame, PadId, Pads, SampleRate, StereoBuffer};
+use crate::{
+    Engine, EngineError, FrameCount, OutputFrame, PadId, Pads, Pattern, ProjectTempo, SampleRate,
+    StereoBuffer, Velocity,
+};
 
 /// Something that happens to a Pad at a given output frame.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PadEvent {
-    /// `pad` is pressed: a Voice of it starts at `at`.
-    Press { pad: PadId, at: OutputFrame },
+    /// `pad` is pressed at `velocity`: a Voice of it starts at `at`.
+    Press {
+        pad: PadId,
+        velocity: Velocity,
+        at: OutputFrame,
+    },
     /// `pad` is released at `at`: its Voices enter release if it is a Gate Pad.
     Release { pad: PadId, at: OutputFrame },
     /// `pad` is stopped at `at`: every Voice of it fades out within 2 ms.
@@ -68,6 +75,31 @@ pub fn render_offline(
     pads: &Pads,
     events: &[PadEvent],
 ) -> Result<OfflineRender, EngineError> {
+    render(settings, pads, None, events)
+}
+
+/// [`render_offline`] with `pattern` playing in a loop at `tempo` beside `events`, from
+/// the first frame. At the frame of a Hit, the events apply before the Hit starts.
+///
+/// # Panics
+///
+/// If `settings.buffer_size` is zero.
+pub fn render_pattern_offline(
+    settings: RenderSettings,
+    pads: &Pads,
+    pattern: &Pattern,
+    tempo: ProjectTempo,
+    events: &[PadEvent],
+) -> Result<OfflineRender, EngineError> {
+    render(settings, pads, Some((pattern, tempo)), events)
+}
+
+fn render(
+    settings: RenderSettings,
+    pads: &Pads,
+    pattern: Option<(&Pattern, ProjectTempo)>,
+    events: &[PadEvent],
+) -> Result<OfflineRender, EngineError> {
     let (FrameCount(buffer_size), FrameCount(length)) = (settings.buffer_size, settings.length);
     assert!(buffer_size > 0, "buffer size must not be zero");
     let mut engine = Engine::new(settings.sample_rate, pads.clone())?;
@@ -86,6 +118,9 @@ pub fn render_offline(
             });
         }
     }
+    if let Some((pattern, tempo)) = pattern {
+        drop(engine.play_pattern(pattern.clone(), tempo));
+    }
     let mut events = events.to_vec();
     events.sort_by_key(|event| event.at());
     let mut events = events.into_iter().peekable();
@@ -101,7 +136,7 @@ pub fn render_offline(
             released_chops += process(&mut engine, &mut buffer[done..offset]);
             done = offset;
             match event {
-                PadEvent::Press { pad, .. } => engine.press_pad(pad),
+                PadEvent::Press { pad, velocity, .. } => engine.press_pad(pad, velocity),
                 PadEvent::Release { pad, .. } => engine.release_pad(pad),
                 PadEvent::Stop { pad, .. } => engine.stop_pad(pad),
                 PadEvent::SetChop { pad, chop, .. } => drop(engine.set_chop(pad, chop)),

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use s4mpler_engine::{
     Bank, ChokeGroup, FrameCount, OutputFrame, PadEvent, PadId, PadSettings, Pads, RenderSettings,
-    SampleRate, StereoBuffer, TriggerMode, VoiceMode, render_offline,
+    SampleRate, StereoBuffer, TriggerMode, Velocity, VoiceMode, render_offline,
 };
 
 const SAMPLE_RATE: SampleRate = SampleRate::from_hz(48_000);
@@ -35,6 +35,7 @@ fn constant(level: f32, length: usize) -> StereoBuffer {
 fn press(pad: PadId, at: u64) -> PadEvent {
     PadEvent::Press {
         pad,
+        velocity: Velocity::MAX,
         at: OutputFrame(at),
     }
 }
