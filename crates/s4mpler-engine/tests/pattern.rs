@@ -1135,3 +1135,77 @@ fn issue_80_gate_lengths_and_stopping_render_the_same_audio_at_any_buffer_size()
         );
     }
 }
+
+/// Renders the next `length` frames of `engine`, in buffers of 128.
+fn process(engine: &mut Engine, length: usize) -> StereoBuffer {
+    let mut out = vec![[0.0; 2]; length];
+    for buffer in out.chunks_mut(128) {
+        engine.process(buffer);
+    }
+    StereoBuffer::new(SAMPLE_RATE, out)
+}
+
+/// Drives [`Engine`] directly, which the maintainer approved under ADR-0010: the offline
+/// render never plays a second Pattern.
+#[test]
+fn issue_80_playing_another_pattern_releases_the_voices_of_hits_and_not_those_of_keys() {
+    let (a1, a2) = (pad(Bank::A, 1), pad(Bank::A, 2));
+    let mut pads = gate_pads(SAMPLE_RATE, 100_000);
+    pads[a1].settings.voice_mode = VoiceMode::Poly;
+    pads[a2].chop = Some(constant(0.25, 100_000));
+    pads[a2].settings.looping = true;
+    // At 250 BPM a tick is 12 frames: the Hit of A1 would end at frame 24 000.
+    let first = Pattern::new(
+        bars(1),
+        TimeSignature::FourFour,
+        vec![long_hit(0, 2_000, a1), hit(0, a2)],
+    )
+    .expect("the Hits fit");
+    let second = pattern_of(1, TimeSignature::FourFour, 1, &[100]);
+    let mut engine = Engine::new(SAMPLE_RATE, pads).expect("rates match");
+
+    assert_eq!(engine.play_pattern(first.clone(), tempo(2_500)), None);
+    engine.press_pad(a1, Velocity::MAX);
+    let before = process(&mut engine, 1_000);
+    assert_eq!(engine.play_pattern(second, tempo(2_500)), Some(first));
+    let after = process(&mut engine, 10_000);
+
+    assert_eq!(level_changes(&before), [(0, 2.25)], "a key and two Hits");
+    // The key alone, then the Hit of the second Pattern from tick 100 to 340.
+    assert_eq!(
+        level_changes(&after),
+        [(0, 1.0), (1_200, 2.0), (4_080, 1.0)]
+    );
+}
+
+/// Drives [`Engine`] directly, which the maintainer approved under ADR-0010: the offline
+/// render has no event that changes Pad Settings.
+#[test]
+fn issue_80_a_one_shot_pad_turned_gate_after_its_hit_ended_releases_the_voice_at_once() {
+    let a1 = pad(Bank::A, 1);
+    let gate = gate_pads(SAMPLE_RATE, 20_000);
+    let mut one_shot = gate.clone();
+    one_shot[a1].settings.trigger_mode = TriggerMode::OneShot;
+    // At 250 BPM a tick is 12 frames: the Hit ends at frame 2880.
+    let pattern = pattern_of(1, TimeSignature::FourFour, 1, &[0]);
+
+    for (turned_at, changes_after) in [
+        // After the end of the Hit: silent from the first frame on.
+        (5_000, vec![]),
+        // Before it: the Hit still ends at its length.
+        (1_000, vec![(0, 1.0), (1_880, 0.0)]),
+    ] {
+        let mut engine = Engine::new(SAMPLE_RATE, one_shot.clone()).expect("rates match");
+        assert_eq!(engine.play_pattern(pattern.clone(), tempo(2_500)), None);
+        let before = process(&mut engine, turned_at);
+        engine.set_pad_settings(a1, gate[a1].settings);
+        let after = process(&mut engine, 10_000);
+
+        assert_eq!(level_changes(&before), [(0, 1.0)], "turned at {turned_at}");
+        assert_eq!(
+            level_changes(&after),
+            changes_after,
+            "turned at {turned_at}"
+        );
+    }
+}
