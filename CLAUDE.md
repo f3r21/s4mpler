@@ -1,0 +1,33 @@
+@AGENTS.md
+
+# Claude Code only
+
+`AGENTS.md` above is the single source of the project's instructions. This file holds only what is specific to Claude Code.
+
+## Hooks
+
+`.claude/settings.json` (a copy of `config/claude/settings.json`) runs two hooks on every Edit, MultiEdit and Write:
+
+- `.claude/hooks/block-unsafe.sh` refuses an edit that adds `unsafe` to a Rust file outside the places `CONTRIBUTING.md` allows. When it fires, write the code without `unsafe`, or stop and ask the maintainer; never route the change through a shell command to get past it.
+- `.claude/hooks/rustfmt-edited.sh` formats the Rust file you just wrote. Expect the file to change under you; read it again before the next Edit to it.
+
+Both need `jq`. They don't see files written by shell commands, so CI stays the enforcement point.
+
+## /code-review before every pull request
+
+Run Claude Code's built-in `/code-review` on the branch before `land-ticket` opens the PR:
+
+- `/code-review high` when the diff touches `crates/s4mpler-engine` or any code reachable from the audio callback (ADR-0005).
+- `/code-review medium` for everything else.
+
+It hunts correctness bugs and, from `medium` up, broken rules of this file and `AGENTS.md`. Spec and `CONTRIBUTING.md` conformance are checked by `ticket-review` in CI, so there is no need to run that one locally too.
+
+## /goal for tickets with a checkable end
+
+For a ticket whose acceptance criteria are tests, set the finish line with `/goal` instead of re-prompting. The evaluator only reads the conversation and runs nothing, so the condition asks for the output to be shown. For example:
+
+```
+/goal The tests m2_ac_14 and m2_ac_15 pass and `cargo clippy --all-targets -- -D warnings` is clean, both shown in their full output in the last turn; or, after 3 attempts at the same failure, the blocker is explained
+```
+
+`/goal` shows progress; `/goal clear` cancels it.

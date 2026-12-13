@@ -6,13 +6,14 @@ The repository carries everything both tools need, so a fresh clone plus `script
 
 | What | Claude Code | Antigravity |
 |---|---|---|
-| Project instructions | `AGENTS.md` (read natively from v2.1.277 when no `CLAUDE.md` exists) | `AGENTS.md` (always-on rule) |
+| Project instructions | `CLAUDE.md`, which imports `AGENTS.md` with `@AGENTS.md` and adds only Claude Code specifics | `AGENTS.md` (always-on rule) |
 | Skills | `.claude/skills/`, a symlink to `.agents/skills/` | `.agents/skills/` |
 | MCP servers | `.mcp.json`, created from `config/claude/mcp.json` by the setup script (asks once before starting project servers) | `.agents/mcp_config.json` |
+| Hooks | `.claude/settings.json`: `block-unsafe.sh` before and `rustfmt-edited.sh` after every Edit, MultiEdit and Write (scripts in `.claude/hooks/`, need `jq`) | none |
 | Rust code intelligence | `rust-analyzer-lsp` plugin, enabled in `.claude/settings.json` (created from `config/claude/settings.json`) | `rust-analyzer` MCP server |
 | Rust crate docs | `rust-docs` MCP server (docsrs-mcp) | same |
 
-Keep one source of truth per thing: instructions only in `AGENTS.md` (no `CLAUDE.md`, which would make Claude Code ignore `AGENTS.md`), skills only in `.agents/skills/`. If an older Claude Code doesn't load `AGENTS.md`, create a local, untracked `CLAUDE.local.md` containing `@AGENTS.md`.
+Keep one source of truth per thing: instructions in `AGENTS.md`, with `CLAUDE.md` importing it and holding only what other tools can't use (hooks, `/goal`); skills only in `.agents/skills/`.
 
 ## Keeping agents from inventing Rust
 
@@ -30,7 +31,7 @@ Keep one source of truth per thing: instructions only in `AGENTS.md` (no `CLAUDE
 
 ## Claude in CI
 
-- Pull requests are reviewed by Claude in CI (`claude-review`, ADR-0011, ticket M0-08) with the `code-review` skill.
+- Pull requests are reviewed by Claude in CI (`claude-review`, ADR-0011, ticket M0-08) with the `ticket-review` skill (upstream `code-review`, renamed so it no longer hides Claude Code's built-in `/code-review`; `scripts/sync-vendored.sh` reapplies the rename).
 - The workflow fetches the review's spec before Claude runs (`scripts/claude-review-spec.sh`): the issues the pull request closes and the spec issue each is part of, bodies only. They go into the prompt, so Claude needs no `gh issue` permission and the Spec axis does not depend on how many issues it chooses to read. An issue it cannot fetch is named in the review as a spec fetch failure, never as "no spec available"; if the closing references themselves cannot be read, the review is skipped and the check fails with outcome `spec_failed` and a review that says why.
 - It authenticates through workload identity federation: GitHub's OIDC token is exchanged for short-lived access through a service account of the Claude Console organization linked to the Max plan, and the federation rule accepts only this repository's pull-request workflows. The rule matches on token claims (`repository_owner_id`, `repository`, `event_name` = `pull_request`, `actor_id`), not on `sub`: this repository was created after 2026-07-15, so GitHub issues immutable subjects (`repo:f3r21@31838677/s4mpler@1486894349:…`) and a name-only subject pattern would never match. GitHub also withholds OIDC tokens from `pull_request` runs of forks. No API key exists to leak. That plan's monthly API credit covers the Claude API, the Agent SDK and `claude -p`, but not interactive Claude Code; interactive sessions on the Mac keep using the plan's own limits.
 - The review runs Claude Code headless (`claude -p`), not `anthropics/claude-code-action`. The action is billed as Claude Code, which the credit doesn't cover: during M0 every request it made came back "Credit balance is too low" while the credit was almost untouched.
@@ -44,7 +45,8 @@ Keep one source of truth per thing: instructions only in `AGENTS.md` (no `CLAUDE
 - The sandbox can't write `.git/worktrees`, so the worktrees `/implement-spec` creates under `.claude/worktrees/` stay after a run. Once their branches are merged, remove them from your own terminal: `for w in .claude/worktrees/agent-*; do git worktree remove --force --force "$w"; done; git worktree prune`.
 - `docsrs-mcp` and `rust-analyzer-mcp` each have one maintainer. If either breaks, agents fall back to the local sources in `rust-ground-truth`; remove the server from both MCP files rather than patching around it.
 - `docsrs-mcp` reads `Cargo.lock` from its working directory, which a client may not set to the repository; that's why the skill always passes `version` explicitly.
-- Antigravity's workspace hooks (`.agents/hooks.json`) have been reported not to fire in the IDE, so the repository uses no hooks; CI is the enforcement point.
+- Antigravity's workspace hooks (`.agents/hooks.json`) have been reported not to fire in the IDE, so only Claude Code has hooks. They also miss files written by shell commands; CI stays the enforcement point.
+- The `unsafe` hook keeps its own list of allowed paths. Change it together with the `unsafe` rule in `CONTRIBUTING.md`.
 - Antigravity shares a 20,000-token budget between skills, workflows and MCP tools; keep `.agents/skills/` to what the workflow needs.
 
 ## Updating vendored material
