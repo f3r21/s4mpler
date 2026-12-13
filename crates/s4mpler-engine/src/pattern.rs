@@ -9,6 +9,10 @@ const TICKS_PER_QUARTER: u32 = 960;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Tick(pub u32);
 
+/// A number of ticks: how long a Hit lasts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct TickCount(pub u32);
+
 /// The meter of a Pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimeSignature {
@@ -135,6 +139,16 @@ pub struct Hit {
     pub tick: Tick,
     pub pad: PadId,
     pub velocity: Velocity,
+    /// How long a Gate Pad is held, also past the Pattern's end. One-shot Pads don't use
+    /// it.
+    pub length: TickCount,
+}
+
+impl Hit {
+    /// The tick at which the Hit ends, counted from the start of the pass it plays in.
+    pub(crate) fn end(&self) -> Tick {
+        Tick(self.tick.0.saturating_add(self.length.0))
+    }
 }
 
 /// Why a [`Pattern`] can't be built.

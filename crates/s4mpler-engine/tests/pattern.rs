@@ -4,10 +4,12 @@
 
 mod support;
 
+use std::time::Duration;
+
 use s4mpler_engine::{
     Bank, Bars, ChokeGroup, Engine, FrameCount, Hit, OutputFrame, PadEvent, PadId, Pads, Pattern,
-    PatternError, ProjectTempo, RenderSettings, SampleRate, StereoBuffer, Tick, TimeSignature,
-    Velocity, VoiceMode, render_offline, render_pattern_offline,
+    PatternError, ProjectTempo, RenderSettings, SampleRate, StereoBuffer, Tick, TickCount,
+    TimeSignature, TriggerMode, Velocity, VoiceMode, render_offline, render_pattern_offline,
 };
 
 const SAMPLE_RATE: SampleRate = SampleRate::from_hz(48_000);
@@ -90,12 +92,13 @@ fn bars(count: u8) -> Bars {
     Bars::new(count).expect("a Pattern has 1 to 4 bars")
 }
 
-/// A Hit of `pad` at `tick`, at full velocity.
+/// A Hit of `pad` at `tick`, a 1/16 long, at full velocity.
 fn hit(tick: u32, pad: PadId) -> Hit {
     Hit {
         tick: Tick(tick),
         pad,
         velocity: Velocity::MAX,
+        length: TickCount(240),
     }
 }
 
@@ -770,4 +773,478 @@ fn issue_81_every_pattern_comes_back_once_when_replaced_early_or_taken_back_late
     assert_eq!(pass[0], [LEVELS[2]; 2], "the third plays");
     assert_eq!(engine.released_pattern(), Some(second));
     assert_eq!(engine.released_pattern(), None, "both came back already");
+}
+
+/// A Hit of `pad` at `tick`, `length` ticks long, at full velocity.
+fn long_hit(tick: u32, length: u32, pad: PadId) -> Hit {
+    Hit {
+        length: TickCount(length),
+        ..hit(tick, pad)
+    }
+}
+
+/// Pads whose Pad A1 is a Gate Pad with a Chop of `length` frames at full level.
+fn gate_pads(sample_rate: SampleRate, length: usize) -> Pads {
+    let mut pads = Pads::new();
+    let a1 = &mut pads[pad(Bank::A, 1)];
+    a1.chop = Some(StereoBuffer::new(sample_rate, vec![[1.0, 1.0]; length]));
+    a1.settings.trigger_mode = TriggerMode::Gate;
+    pads
+}
+
+/// The frames at which the level of `output` changes, each with its new level, from
+/// silence.
+fn level_changes(output: &StereoBuffer) -> Vec<(u64, f32)> {
+    let mut level = 0.0;
+    (0..)
+        .zip(output.frames())
+        .filter_map(|(frame, &[left, _])| {
+            (std::mem::replace(&mut level, left) != left).then_some((frame, left))
+        })
+        .collect()
+}
+
+#[test]
+fn issue_80_a_gate_pads_hit_enters_release_its_length_after_its_start() {
+    let a1 = pad(Bank::A, 1);
+    // With the default release of 0, a Voice ends at the frame it enters release.
+    for (sample_rate, tenths, hit, expected) in [
+        // 93.7 BPM at 48 kHz is 32.017 075 8 frames per tick. The Hit lasts 480 ticks and
+        // ends 240 ticks into the next pass: ticks 3600 to 4080, then 7440 to 7920.
+        (
+            SAMPLE_RATE,
+            937,
+            long_hit(3_600, 480, a1),
+            [
+                (115_261, 1.0),
+                (130_630, 0.0),
+                (238_207, 1.0),
+                (253_575, 0.0),
+            ]
+            .as_slice(),
+        ),
+        // At 120 BPM and 44.1 kHz tick 16 is at 367.5 and tick 32 at 735. Counting a
+        // rounded length from the rounded start would give 736.
+        (
+            SampleRate::from_hz(44_100),
+            1_200,
+            long_hit(16, 16, a1),
+            [(368, 1.0), (735, 0.0)].as_slice(),
+        ),
+    ] {
+        let pattern =
+            Pattern::new(bars(1), TimeSignature::FourFour, vec![hit]).expect("the Hit fits");
+        let settings = RenderSettings {
+            sample_rate,
+            length: FrameCount(expected.last().expect("the Hit ends").0 as usize + 1_000),
+            ..settings(0)
+        };
+
+        let output = render_pattern_offline(
+            settings,
+            &gate_pads(sample_rate, 200_000),
+            &pattern,
+            tempo(tenths),
+            &[],
+        )
+        .expect("rates match")
+        .audio;
+
+        assert_eq!(level_changes(&output), expected, "{tenths} tenths of a BPM");
+    }
+}
+
+/// Renders [`gate_pads`] with Pad A1 in Poly, changed by `change`, while a bar of 4/4 with
+/// one Hit of A1 from tick 0 to 240 plays at 250 BPM, where a tick is 12 frames: the Hit
+/// ends at frame 2880. Returns the level changes of `length` frames.
+fn levels_beside_a_hit(
+    change: impl Fn(&mut Pads),
+    events: &[PadEvent],
+    length: usize,
+) -> Vec<(u64, f32)> {
+    let a1 = pad(Bank::A, 1);
+    let mut pads = gate_pads(SAMPLE_RATE, 20_000);
+    pads[a1].settings.voice_mode = VoiceMode::Poly;
+    change(&mut pads);
+    let pattern = Pattern::new(bars(1), TimeSignature::FourFour, vec![long_hit(0, 240, a1)])
+        .expect("the Hit fits");
+    let output = render_pattern_offline(settings(length), &pads, &pattern, tempo(2_500), events)
+        .expect("rates match")
+        .audio;
+    level_changes(&output)
+}
+
+fn press_a1(at: u64) -> PadEvent {
+    PadEvent::Press {
+        pad: pad(Bank::A, 1),
+        velocity: Velocity::MAX,
+        at: OutputFrame(at),
+    }
+}
+
+fn release_a1(at: u64) -> PadEvent {
+    PadEvent::Release {
+        pad: pad(Bank::A, 1),
+        at: OutputFrame(at),
+    }
+}
+
+#[test]
+fn issue_80_releasing_a_pad_key_leaves_the_voices_of_hits_unchanged() {
+    assert_eq!(
+        levels_beside_a_hit(|_| (), &[press_a1(1_000), release_a1(2_000)], 10_000),
+        [(0, 1.0), (1_000, 2.0), (2_000, 1.0), (2_880, 0.0)]
+    );
+}
+
+#[test]
+fn issue_80_the_end_of_a_hit_leaves_the_voices_of_keys_unchanged() {
+    assert_eq!(
+        levels_beside_a_hit(|_| (), &[press_a1(1_000), release_a1(4_000)], 10_000),
+        [(0, 1.0), (1_000, 2.0), (2_880, 1.0), (4_000, 0.0)]
+    );
+}
+
+fn stop_pattern(at: u64) -> PadEvent {
+    PadEvent::StopPattern {
+        at: OutputFrame(at),
+    }
+}
+
+#[test]
+fn m2_ac_24_stopping_playback_releases_every_voice_started_by_a_hit() {
+    let one_shot = |pads: &mut Pads| {
+        pads[pad(Bank::A, 1)].settings.trigger_mode = TriggerMode::OneShot;
+    };
+    let looping_one_shot = |pads: &mut Pads| {
+        one_shot(pads);
+        pads[pad(Bank::A, 1)].settings.looping = true;
+    };
+
+    assert_eq!(
+        levels_beside_a_hit(|_| (), &[stop_pattern(1_500)], 100_000),
+        [(0, 1.0), (1_500, 0.0)],
+        "Gate"
+    );
+    assert_eq!(
+        levels_beside_a_hit(one_shot, &[stop_pattern(5_000)], 100_000),
+        [(0, 1.0), (5_000, 0.0)],
+        "One-shot"
+    );
+    assert_eq!(
+        levels_beside_a_hit(looping_one_shot, &[stop_pattern(5_000)], 100_000),
+        [(0, 1.0), (5_000, 0.0)],
+        "looping One-shot"
+    );
+}
+
+#[test]
+fn issue_80_stopping_playback_leaves_the_voices_of_keys_unchanged() {
+    // The key is still held when playback stops, and works as before afterwards.
+    let events = [
+        press_a1(1_000),
+        stop_pattern(1_500),
+        release_a1(4_000),
+        press_a1(5_000),
+        release_a1(6_000),
+    ];
+
+    assert_eq!(
+        levels_beside_a_hit(|_| (), &events, 100_000),
+        [
+            (0, 1.0),
+            (1_000, 2.0),
+            (1_500, 1.0),
+            (4_000, 0.0),
+            (5_000, 1.0),
+            (6_000, 0.0)
+        ]
+    );
+}
+
+#[test]
+fn issue_80_the_length_of_a_hit_has_no_effect_on_a_one_shot_pad() {
+    // The Chop of 20 000 frames plays whole, in both passes of 46 080 frames.
+    assert_eq!(
+        levels_beside_a_hit(
+            |pads| pads[pad(Bank::A, 1)].settings.trigger_mode = TriggerMode::OneShot,
+            &[],
+            90_000
+        ),
+        [(0, 1.0), (20_000, 0.0), (46_080, 1.0), (66_080, 0.0)]
+    );
+}
+
+#[test]
+fn m2_ac_24_a_voice_released_by_stopping_falls_over_the_release_of_its_pad() {
+    // 10 ms are 480 frames.
+    let pads = |mode| {
+        move |pads: &mut Pads| {
+            let settings = &mut pads[pad(Bank::A, 1)].settings;
+            settings.trigger_mode = mode;
+            settings.release = Duration::from_millis(10);
+        }
+    };
+    for mode in [TriggerMode::Gate, TriggerMode::OneShot] {
+        let levels = levels_beside_a_hit(pads(mode), &[stop_pattern(1_500)], 10_000);
+
+        let level_at = |frame| levels.iter().find(|&&(at, _)| at == frame);
+        assert_eq!(level_at(1_740), Some(&(1_740, 0.5)), "halfway, {mode:?}");
+        assert_eq!(levels.last(), Some(&(1_980, 0.0)), "{mode:?}");
+    }
+}
+
+#[test]
+fn issue_80_a_hit_longer_than_a_pass_goes_on_beside_the_one_of_the_next_pass() {
+    let a1 = pad(Bank::A, 1);
+    let mut pads = gate_pads(SAMPLE_RATE, 200_000);
+    pads[a1].settings.voice_mode = VoiceMode::Poly;
+    let playing = Pattern::new(
+        bars(1),
+        TimeSignature::FourFour,
+        vec![long_hit(0, 5_760, a1)],
+    )
+    .expect("the Hit fits");
+    let empty = pattern_of(1, TimeSignature::SevenEight, 1, &[]);
+
+    // At 250 BPM a pass is 46 080 frames and the Hit lasts one and a half. From the third
+    // pass another Pattern plays, and the second Hit still ends in it.
+    let output = render_pattern_offline(
+        settings(200_000),
+        &pads,
+        &playing,
+        tempo(2_500),
+        &[queue(&empty, 50_000)],
+    )
+    .expect("rates match")
+    .audio;
+
+    assert_eq!(
+        level_changes(&output),
+        [(0, 1.0), (46_080, 2.0), (69_120, 1.0), (115_200, 0.0)]
+    );
+}
+
+#[test]
+fn issue_80_the_length_of_a_hit_follows_a_tempo_change() {
+    // The Hit lasts 240 ticks: 100 at 12 frames each, and 140 at 24 from frame 1200.
+    assert_eq!(
+        levels_beside_a_hit(|_| (), &[set_tempo(1_250, 1_200)], 10_000),
+        [(0, 1.0), (4_560, 0.0)]
+    );
+}
+
+/// A Mono Pad whose Hit ends where its next one starts. With a release of 0, the first
+/// Voice is over at that frame; stopped before it was released, it would fade beside the
+/// second for 2 ms.
+#[test]
+fn issue_80_at_one_frame_releases_come_before_new_hits() {
+    let a1 = pad(Bank::A, 1);
+    let hits = vec![
+        long_hit(0, 240, a1),
+        Hit {
+            velocity: velocity(64),
+            ..long_hit(240, 240, a1)
+        },
+    ];
+    let pattern = Pattern::new(bars(1), TimeSignature::FourFour, hits).expect("the Hits fit");
+
+    let output = render_pattern_offline(
+        settings(10_000),
+        &gate_pads(SAMPLE_RATE, 20_000),
+        &pattern,
+        tempo(2_500),
+        &[],
+    )
+    .expect("rates match")
+    .audio;
+
+    let [first, second, end] = level_changes(&output)[..] else {
+        panic!("one level per Hit: {:?}", level_changes(&output));
+    };
+    assert_eq!((first, second.0, end), ((0, 1.0), 2_880, (5_760, 0.0)));
+    assert_decibels(second.1, 1.0, VELOCITY_LEVELS[2].1, "the second Hit");
+}
+
+#[test]
+fn issue_80_stopping_hands_back_a_queued_pattern_and_plays_no_more_hits() {
+    let [first, second] =
+        [1, 2].map(|number| pattern_of(1, TimeSignature::FourFour, number, &[0, 240]));
+    // Stopped at the frame of the second Hit; the Pattern queued after that has nothing to
+    // follow.
+    let events = [
+        queue(&second, 100),
+        stop_pattern(2_880),
+        queue(&second, 3_000),
+    ];
+
+    assert_eq!(starts_with(&first, 2_500, &events, 100_000), [(0, 1)]);
+    let output = render_pattern_offline(
+        settings(100_000),
+        &leveled_pads(),
+        &first,
+        tempo(2_500),
+        &events,
+    )
+    .expect("rates match");
+    assert_eq!(output.released_patterns, 1);
+}
+
+#[test]
+fn issue_80_gate_lengths_and_stopping_render_the_same_audio_at_any_buffer_size() {
+    let (a1, a2) = (pad(Bank::A, 1), pad(Bank::A, 2));
+    let mut pads = gate_pads(SAMPLE_RATE, 200_000);
+    pads[a1].settings.voice_mode = VoiceMode::Poly;
+    pads[a1].settings.release = Duration::from_millis(20);
+    pads[a2].chop = Some(constant(0.25, 5_000));
+    pads[a2].settings.looping = true;
+    pads[a2].settings.release = Duration::from_millis(20);
+    // At 250 BPM a tick is 12 frames: the first Hit ends at 2880 and the last one 1200
+    // frames into the next pass, which starts at 34 560.
+    let hits = vec![
+        long_hit(0, 240, a1),
+        hit(240, a2),
+        long_hit(2_000, 7, a1),
+        long_hit(2_700, 280, a1),
+    ];
+    let pattern = Pattern::new(bars(1), TimeSignature::ThreeFour, hits).expect("the Hits fit");
+    let events = [
+        press_a1(2_880),
+        set_tempo(937, 36_000),
+        release_a1(40_001),
+        stop_pattern(150_000),
+    ];
+    let render = |buffer_size| {
+        let settings = RenderSettings {
+            buffer_size: FrameCount(buffer_size),
+            ..settings(160_000)
+        };
+        render_pattern_offline(settings, &pads, &pattern, tempo(2_500), &events)
+            .expect("rates match")
+            .audio
+    };
+
+    let expected = render(128);
+
+    assert!(expected.frames()[150_000] != [0.0, 0.0], "stopped sounding");
+    assert_eq!(expected.frames()[151_000], [0.0, 0.0], "released");
+    for buffer_size in [1, 7, 64, 441, 4_096, 160_000] {
+        assert!(
+            render(buffer_size) == expected,
+            "buffers of {buffer_size} frames sound different from buffers of 128"
+        );
+    }
+}
+
+/// Renders the next `length` frames of `engine`, in buffers of 128.
+fn process(engine: &mut Engine, length: usize) -> StereoBuffer {
+    let mut out = vec![[0.0; 2]; length];
+    for buffer in out.chunks_mut(128) {
+        engine.process(buffer);
+    }
+    StereoBuffer::new(SAMPLE_RATE, out)
+}
+
+/// Drives [`Engine`] directly, which the maintainer approved under ADR-0010: the offline
+/// render never plays a second Pattern.
+#[test]
+fn issue_80_playing_another_pattern_releases_the_voices_of_hits_and_not_those_of_keys() {
+    let (a1, a2) = (pad(Bank::A, 1), pad(Bank::A, 2));
+    let mut pads = gate_pads(SAMPLE_RATE, 100_000);
+    pads[a1].settings.voice_mode = VoiceMode::Poly;
+    pads[a2].chop = Some(constant(0.25, 100_000));
+    pads[a2].settings.looping = true;
+    // At 250 BPM a tick is 12 frames: the Hit of A1 would end at frame 24 000.
+    let first = Pattern::new(
+        bars(1),
+        TimeSignature::FourFour,
+        vec![long_hit(0, 2_000, a1), hit(0, a2)],
+    )
+    .expect("the Hits fit");
+    let second = pattern_of(1, TimeSignature::FourFour, 1, &[100]);
+    let mut engine = Engine::new(SAMPLE_RATE, pads).expect("rates match");
+
+    assert_eq!(engine.play_pattern(first.clone(), tempo(2_500)), None);
+    engine.press_pad(a1, Velocity::MAX);
+    let before = process(&mut engine, 1_000);
+    assert_eq!(engine.play_pattern(second, tempo(2_500)), Some(first));
+    let after = process(&mut engine, 10_000);
+
+    assert_eq!(level_changes(&before), [(0, 2.25)], "a key and two Hits");
+    // The key alone, then the Hit of the second Pattern from tick 100 to 340.
+    assert_eq!(
+        level_changes(&after),
+        [(0, 1.0), (1_200, 2.0), (4_080, 1.0)]
+    );
+}
+
+/// Drives [`Engine`] directly, which the maintainer approved under ADR-0010: the offline
+/// render has no event that changes Pad Settings.
+#[test]
+fn issue_80_a_one_shot_pad_turned_gate_after_its_hit_ended_releases_the_voice_at_once() {
+    let a1 = pad(Bank::A, 1);
+    let gate = gate_pads(SAMPLE_RATE, 20_000);
+    let mut one_shot = gate.clone();
+    one_shot[a1].settings.trigger_mode = TriggerMode::OneShot;
+    // At 250 BPM a tick is 12 frames: the Hit ends at frame 2880.
+    let pattern = pattern_of(1, TimeSignature::FourFour, 1, &[0]);
+
+    for (turned_at, changes_after) in [
+        // After the end of the Hit: silent from the first frame on.
+        (5_000, vec![]),
+        // Before it: the Hit still ends at its length.
+        (1_000, vec![(0, 1.0), (1_880, 0.0)]),
+    ] {
+        let mut engine = Engine::new(SAMPLE_RATE, one_shot.clone()).expect("rates match");
+        assert_eq!(engine.play_pattern(pattern.clone(), tempo(2_500)), None);
+        let before = process(&mut engine, turned_at);
+        engine.set_pad_settings(a1, gate[a1].settings);
+        let after = process(&mut engine, 10_000);
+
+        assert_eq!(level_changes(&before), [(0, 1.0)], "turned at {turned_at}");
+        assert_eq!(
+            level_changes(&after),
+            changes_after,
+            "turned at {turned_at}"
+        );
+    }
+}
+
+/// 64 Voices, all silent but the oldest, a tail in release. One of them ends without a
+/// release at the frame a Hit starts, so the Hit takes its place and not the tail's.
+#[test]
+fn issue_80_a_hit_takes_the_place_of_a_voice_that_ends_at_its_frame() {
+    let [tail, held, ends, starts] = [1, 2, 3, 4].map(|number| pad(Bank::A, number));
+    let mut pads = Pads::new();
+    for (pad, level) in [(tail, 1.0), (held, 0.0), (ends, 0.0), (starts, 0.0)] {
+        pads[pad].chop = Some(constant(level, 100_000));
+        pads[pad].settings.trigger_mode = TriggerMode::Gate;
+        pads[pad].settings.voice_mode = VoiceMode::Poly;
+    }
+    // 1 s is 48 000 frames.
+    pads[tail].settings.release = Duration::from_secs(1);
+    let press = |pad| PadEvent::Press {
+        pad,
+        velocity: Velocity::MAX,
+        at: OutputFrame(0),
+    };
+    let mut events = vec![press(tail)];
+    events.extend((0..62).map(|_| press(held)));
+    events.push(PadEvent::Release {
+        pad: tail,
+        at: OutputFrame(0),
+    });
+    // At 250 BPM a tick is 12 frames: the first Hit ends at frame 2880.
+    let hits = vec![hit(0, ends), hit(240, starts)];
+    let pattern = Pattern::new(bars(1), TimeSignature::FourFour, hits).expect("the Hits fit");
+
+    let output = render_pattern_offline(settings(13_000), &pads, &pattern, tempo(2_500), &events)
+        .expect("rates match")
+        .audio;
+
+    assert_eq!(
+        output.frames()[12_000],
+        [0.75; 2],
+        "a quarter into the release"
+    );
 }
