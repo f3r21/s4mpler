@@ -12,8 +12,8 @@ use crate::{
     Velocity, Volume,
 };
 
-/// The `schema_version` this build writes and reads.
-pub const SCHEMA_VERSION: u32 = 1;
+/// The `schema_version` this build writes. It also reads every earlier one.
+pub const SCHEMA_VERSION: u32 = 2;
 
 /// How many Patterns a Project can hold.
 pub const MAX_PATTERNS: usize = 99;
@@ -417,20 +417,9 @@ impl Project {
                 pattern.swing = *swing;
                 Ok(())
             }),
-            Edit::AddHit { pattern, hit } => self.change_pattern(*pattern, |pattern| {
-                let Hit { pad, tick, .. } = *hit;
-                if tick >= pattern.length() {
-                    return Err(EditError::HitPastEnd(tick));
-                }
-                check_hit_length(hit.length)?;
-                match pattern.find_hit(pad, tick) {
-                    Ok(_) => Err(EditError::DuplicateHit { pad, tick }),
-                    Err(index) => {
-                        pattern.hits.insert(index, *hit);
-                        Ok(())
-                    }
-                }
-            }),
+            Edit::AddHit { pattern, hit } => {
+                self.change_pattern(*pattern, |pattern| insert_hit(pattern, *hit))
+            }
             Edit::RemoveHit { pattern, pad, tick } => self.change_pattern(*pattern, |pattern| {
                 let index = existing_hit(pattern, *pad, *tick)?;
                 pattern.hits.remove(index);
@@ -690,15 +679,22 @@ impl Project {
             schema_version: u32,
         }
         let version: Version = serde_json::from_str(json)?;
-        if version.schema_version != SCHEMA_VERSION {
-            return Err(ProjectFileError::UnsupportedSchemaVersion(
-                version.schema_version,
-            ));
-        }
-        let file: ProjectFile = serde_json::from_str(json)?;
-        let mut project = Self::new();
-        project.metadata = file.metadata;
+        let file: ProjectFile = match version.schema_version {
+            1 => serde_json::from_str::<ProjectFileV1>(json)?.into(),
+            SCHEMA_VERSION => serde_json::from_str(json)?,
+            other => return Err(ProjectFileError::UnsupportedSchemaVersion(other)),
+        };
+        let mut project = Self {
+            metadata: file.metadata,
+            patterns: Vec::new(),
+            tempo: file.tempo_tenths,
+            metronome_volume: file.metronome_volume,
+            ..Self::new()
+        };
         for source in file.sources {
+            if source.id.0 == u32::MAX {
+                return Err(ProjectFileError::NoNextId("Source"));
+            }
             project.apply(&Edit::AddSource(source))?;
         }
         let pads = Bank::ALL.into_iter().zip(file.banks.into_array());
@@ -710,6 +706,24 @@ impl Project {
                 let id = PadId::new(bank, number).expect("1 to 16 is a Pad number");
                 project.pads[id.index()] = pad;
             }
+        }
+        if file.patterns.is_empty() {
+            return Err(ProjectFileError::NoPattern);
+        }
+        for mut pattern in file.patterns {
+            if pattern.id.0 == u32::MAX {
+                return Err(ProjectFileError::NoNextId("Pattern"));
+            }
+            if project.pattern(pattern.id).is_some() {
+                return Err(ProjectFileError::DuplicatePatternId(pattern.id));
+            }
+            for hit in std::mem::take(&mut pattern.hits) {
+                insert_hit(&mut pattern, hit)?;
+            }
+            project.insert_pattern(project.patterns.len(), pattern)?;
+        }
+        for entry in file.song {
+            project.apply(&Edit::AddSongEntry(entry))?;
         }
         Ok(project)
     }
@@ -732,6 +746,26 @@ impl Project {
                 c: bank(Bank::C),
                 d: bank(Bank::D),
             },
+            patterns: self.patterns.clone(),
+            song: self.song.clone(),
+            tempo_tenths: self.tempo,
+            metronome_volume: self.metronome_volume,
+        }
+    }
+}
+
+/// Adds `hit` to `pattern` in its place, unless it breaks a limit of [`Edit::AddHit`].
+fn insert_hit(pattern: &mut Pattern, hit: Hit) -> Result<(), EditError> {
+    let Hit { pad, tick, .. } = hit;
+    if tick >= pattern.length() {
+        return Err(EditError::HitPastEnd(tick));
+    }
+    check_hit_length(hit.length)?;
+    match pattern.find_hit(pad, tick) {
+        Ok(_) => Err(EditError::DuplicateHit { pad, tick }),
+        Err(index) => {
+            pattern.hits.insert(index, hit);
+            Ok(())
         }
     }
 }
@@ -772,8 +806,21 @@ pub enum ProjectFileError {
     Io { path: PathBuf, source: io::Error },
     #[error("project.json is not valid: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("project.json has schema version {0}; this version of s4mpler reads version 1")]
+    #[error(
+        "project.json has schema version {0}; this version of s4mpler reads up to version \
+         {SCHEMA_VERSION}"
+    )]
     UnsupportedSchemaVersion(u32),
+    #[error("project.json holds no Pattern")]
+    NoPattern,
+    #[error("project.json is not consistent: two Patterns have the id {}", .0.0)]
+    DuplicatePatternId(PatternId),
+    /// A Source or a Pattern, as named, has the highest id there is.
+    #[error(
+        "project.json is not consistent: a {0} has the id {max}, which leaves none for the next",
+        max = u32::MAX
+    )]
+    NoNextId(&'static str),
     #[error("project.json is not consistent: {0}")]
     Inconsistent(#[from] EditError),
 }
@@ -787,7 +834,7 @@ impl ProjectFileError {
     }
 }
 
-/// `project.json`, schema version 1.
+/// `project.json`, schema version 2.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectFile {
@@ -795,6 +842,35 @@ struct ProjectFile {
     metadata: BTreeMap<String, String>,
     sources: Vec<Source>,
     banks: Banks,
+    patterns: Vec<Pattern>,
+    song: Vec<SongEntry>,
+    tempo_tenths: ProjectTempo,
+    // Without this, serde reads a missing volume as `null`, which is silence.
+    #[serde(deserialize_with = "Volume::deserialize")]
+    metronome_volume: Volume,
+}
+
+/// `project.json`, schema version 1: before Patterns and the Song.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectFileV1 {
+    #[serde(rename = "schema_version")]
+    _schema_version: u32,
+    metadata: BTreeMap<String, String>,
+    sources: Vec<Source>,
+    banks: Banks,
+}
+
+/// Migrates to version 2 with the sequencer data of a new Project.
+impl From<ProjectFileV1> for ProjectFile {
+    fn from(file: ProjectFileV1) -> Self {
+        Self {
+            metadata: file.metadata,
+            sources: file.sources,
+            banks: file.banks,
+            ..Project::new().to_file()
+        }
+    }
 }
 
 /// The 16 Pads of each Bank, Pad 1 first.

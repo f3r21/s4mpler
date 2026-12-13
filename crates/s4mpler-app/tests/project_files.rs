@@ -384,6 +384,27 @@ fn m1_ac_23_a_folder_without_a_project_is_refused_with_a_message() {
 }
 
 #[test]
+fn a_project_of_a_newer_version_is_refused_with_a_message_that_names_both_versions() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let newer = temp.path().join("Newer.s4mpler");
+    std::fs::create_dir_all(&newer).expect("the folder is created");
+    std::fs::write(newer.join("project.json"), r#"{"schema_version": 999}"#)
+        .expect("project.json is written");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(&device, &temp.path().join("Untitled"), Vec::new(), &script);
+
+    open(&mut harness, &script, &newer);
+
+    assert!(label_exists(
+        &harness,
+        "Newer.s4mpler can't be opened: its project.json has schema version 999; \
+         this s4mpler reads up to version 2."
+    ));
+    assert_eq!(harness.state().project(), &Project::new());
+}
+
+#[test]
 fn m1_ac_24_an_open_project_writes_a_recovery_copy_every_60_s() {
     let temp = tempfile::tempdir().expect("a temporary folder");
     let files = tempfile::tempdir().expect("a temporary folder");
@@ -2325,7 +2346,7 @@ fn untitled_projects_kept_in_one_launch_are_told_apart_by_when_they_were_last_ed
     let untitled = temp.path().join("Untitled");
     let blocked = untitled.join("Untitled 3.s4mpler");
     write_crashed_project(&blocked, "new.wav", Duration::ZERO);
-    let json = r#"{"schema_version": 2, "patterns": []}"#;
+    let json = r#"{"schema_version": 999, "patterns": []}"#;
     let newer = write_unreadable_project(&untitled, "Untitled 2.s4mpler", Duration::ZERO, json);
     date_recovery_copy(&newer, today_7_53_am());
     let damaged = write_unreadable_project(&untitled, "Untitled 1.s4mpler", Duration::ZERO, "{");
@@ -2425,7 +2446,7 @@ fn untitled_project_that_cant_go_to_the_trash_is_kept_and_the_next_is_offered() 
 fn untitled_recovery_copy_of_a_newer_version_is_kept_and_the_next_is_offered() {
     let temp = tempfile::tempdir().expect("a temporary folder");
     let untitled = temp.path().join("Untitled");
-    let json = r#"{"schema_version": 2, "patterns": []}"#;
+    let json = r#"{"schema_version": 999, "patterns": []}"#;
     let newer = write_unreadable_project(&untitled, "Untitled 2.s4mpler", Duration::ZERO, json);
     let older = untitled.join("Untitled 1.s4mpler");
     write_crashed_project(&older, "old.wav", Duration::from_secs(60));

@@ -1,6 +1,6 @@
 //! Patterns and the Project Tempo, with the ranges and defaults of the M2 spec.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use crate::pad::bounded;
 use crate::{OutOfRange, PadId};
@@ -9,7 +9,8 @@ use crate::{OutOfRange, PadId};
 const TICKS_PER_QUARTER: u32 = 960;
 
 /// A position or length inside a Pattern, in ticks: 960 to a quarter note.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct Ticks(pub u32);
 
 /// The Project Tempo: quarter notes per minute, from 40.0 to 250.0 in steps of 0.1, in
@@ -48,8 +49,22 @@ impl Default for ProjectTempo {
     }
 }
 
+/// Saved as tenths of a BPM.
+impl Serialize for ProjectTempo {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.tenths.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for ProjectTempo {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::from_tenths(u16::deserialize(deserializer)?).map_err(de::Error::custom)
+    }
+}
+
 /// Identifies a Pattern within its Project.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct PatternId(pub u32);
 
 bounded!(
@@ -79,13 +94,18 @@ bounded!(
 );
 
 /// The meter of a Pattern.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum TimeSignature {
+    #[serde(rename = "3/4")]
     ThreeFour,
     #[default]
+    #[serde(rename = "4/4")]
     FourFour,
+    #[serde(rename = "5/4")]
     FiveFour,
+    #[serde(rename = "6/8")]
     SixEight,
+    #[serde(rename = "7/8")]
     SevenEight,
 }
 
@@ -104,22 +124,24 @@ impl TimeSignature {
 }
 
 /// The length of the Steps that Swing delays every second one of.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SwingResolution {
+    #[serde(rename = "1/8")]
     Eighth,
     #[default]
+    #[serde(rename = "1/16")]
     Sixteenth,
 }
 
 /// The Swing of a Pattern.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Swing {
     pub amount: SwingAmount,
     pub resolution: SwingResolution,
 }
 
 /// One triggering of a Pad inside a Pattern.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Hit {
     /// Where the Pad plays, from the Pattern's start and before Swing.
     pub tick: Ticks,
@@ -131,7 +153,7 @@ pub struct Hit {
 }
 
 /// A loop of 1 to 4 bars holding Hits.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Pattern {
     /// Unique within the Project.
     pub id: PatternId,

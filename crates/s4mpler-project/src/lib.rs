@@ -16,7 +16,8 @@ mod untitled;
 pub use history::{HISTORY_DEPTH, OpenProject};
 pub use pad::{
     Attack, Bank, Cents, ChokeGroup, Cutoff, Filter, FilterType, OutOfRange, PADS_PER_BANK, Pad,
-    PadId, PadSettings, Pan, Release, Resonance, Semitones, TriggerMode, VoiceMode, Volume,
+    PadId, PadSettings, Pan, Release, Resonance, Semitones, TriggerMode, UnknownPad, VoiceMode,
+    Volume,
 };
 pub use pattern::{
     Bars, Hit, Pattern, PatternId, ProjectTempo, Swing, SwingAmount, SwingResolution, Ticks,

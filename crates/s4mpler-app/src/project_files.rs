@@ -164,11 +164,16 @@ pub fn open_failure_reason(error: &ProjectFileError) -> String {
         }
         ProjectFileError::Io { source, .. } => format!("it can't be read ({source})"),
         ProjectFileError::UnsupportedSchemaVersion(version) => {
-            format!("its project.json has schema version {version}; this s4mpler reads version 1")
+            format!(
+                "its project.json has schema version {version}; \
+                 this s4mpler reads up to version {SCHEMA_VERSION}"
+            )
         }
-        ProjectFileError::Json(_) | ProjectFileError::Inconsistent(_) => {
-            "its project.json is damaged".to_owned()
-        }
+        ProjectFileError::Json(_)
+        | ProjectFileError::NoPattern
+        | ProjectFileError::DuplicatePatternId(_)
+        | ProjectFileError::NoNextId(_)
+        | ProjectFileError::Inconsistent(_) => "its project.json is damaged".to_owned(),
     }
 }
 

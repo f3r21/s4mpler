@@ -15,7 +15,7 @@ bounded!(
 );
 
 /// One Pattern and how many times it repeats in the Song.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SongEntry {
     /// A Pattern of the Project.
     pub pattern: PatternId,

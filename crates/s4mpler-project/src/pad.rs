@@ -1,5 +1,7 @@
 //! Banks, Pads and Pad Settings, with the ranges and defaults of the M1 spec.
 
+use std::fmt;
+
 use serde::{Deserialize, Serialize};
 
 use crate::Chop;
@@ -25,8 +27,10 @@ impl Bank {
 /// Number of Pads in a Bank.
 pub const PADS_PER_BANK: u8 = 16;
 
-/// The position of one of the 64 Pads: a Bank and a Pad number from 1 to 16.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// The position of one of the 64 Pads: a Bank and a Pad number from 1 to 16. Saved as
+/// its name, `A1` to `D16`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct PadId {
     bank: Bank,
     number: u8,
@@ -64,6 +68,34 @@ impl PadId {
     /// Position of this Pad in [`PadId::all`].
     pub(crate) fn index(self) -> usize {
         self.bank.index() * usize::from(PADS_PER_BANK) + usize::from(self.number - 1)
+    }
+}
+
+/// The Pad's name, `A1` to `D16`.
+impl fmt::Display for PadId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{:?}{}", self.bank, self.number)
+    }
+}
+
+/// A text that is not the name of a Pad.
+#[derive(Debug, thiserror::Error)]
+#[error("{0:?} is not a Pad, A1 to D16")]
+pub struct UnknownPad(String);
+
+impl TryFrom<String> for PadId {
+    type Error = UnknownPad;
+
+    fn try_from(name: String) -> Result<Self, UnknownPad> {
+        Self::all()
+            .find(|pad| pad.to_string() == name)
+            .ok_or(UnknownPad(name))
+    }
+}
+
+impl From<PadId> for String {
+    fn from(pad: PadId) -> Self {
+        pad.to_string()
     }
 }
 
