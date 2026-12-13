@@ -1,0 +1,171 @@
+//! Patterns and the Project Tempo, with the ranges and defaults of the M2 spec.
+
+use serde::{Deserialize, Serialize};
+
+use crate::pad::bounded;
+use crate::{OutOfRange, PadId};
+
+/// Ticks in a quarter note.
+const TICKS_PER_QUARTER: u32 = 960;
+
+/// A position or length inside a Pattern, in ticks: 960 to a quarter note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Ticks(pub u32);
+
+/// The Project Tempo: quarter notes per minute, from 40.0 to 250.0 in steps of 0.1, in
+/// every Time Signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ProjectTempo {
+    /// Tenths of a BPM, so every step is exact.
+    tenths: u16,
+}
+
+impl ProjectTempo {
+    /// The tempo of `tenths` tenths of a BPM, or an error when it is outside 400 to 2500.
+    pub fn from_tenths(tenths: u16) -> Result<Self, OutOfRange> {
+        if (400..=2_500).contains(&tenths) {
+            Ok(Self { tenths })
+        } else {
+            Err(OutOfRange {
+                setting: "Project Tempo",
+                value: f64::from(tenths) / 10.0,
+                min: 40.0,
+                max: 250.0,
+            })
+        }
+    }
+
+    /// The tempo in tenths of a BPM.
+    #[must_use]
+    pub fn tenths(self) -> u16 {
+        self.tenths
+    }
+}
+
+impl Default for ProjectTempo {
+    fn default() -> Self {
+        Self { tenths: 1_200 }
+    }
+}
+
+/// Identifies a Pattern within its Project.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PatternId(pub u32);
+
+bounded!(
+    /// The length of a Pattern in bars, 1 to 4.
+    Bars(u8, "u8"),
+    "bars",
+    1,
+    4,
+    1
+);
+bounded!(
+    /// How hard a Hit plays its Pad, 1 to 127. The default is that of the keyboard.
+    Velocity(u8, "u8"),
+    "velocity",
+    1,
+    127,
+    100
+);
+bounded!(
+    /// How late Swing plays odd Steps, as a percentage: 50 is straight, 75 delays them
+    /// by half a Step.
+    SwingAmount(u8, "u8"),
+    "swing",
+    50,
+    75,
+    50
+);
+
+/// The meter of a Pattern.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TimeSignature {
+    ThreeFour,
+    #[default]
+    FourFour,
+    FiveFour,
+    SixEight,
+    SevenEight,
+}
+
+impl TimeSignature {
+    /// The length of one bar.
+    fn bar_ticks(self) -> u32 {
+        let (numerator, denominator) = match self {
+            Self::ThreeFour => (3, 4),
+            Self::FourFour => (4, 4),
+            Self::FiveFour => (5, 4),
+            Self::SixEight => (6, 8),
+            Self::SevenEight => (7, 8),
+        };
+        numerator * 4 * TICKS_PER_QUARTER / denominator
+    }
+}
+
+/// The length of the Steps that Swing delays every second one of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SwingResolution {
+    Eighth,
+    #[default]
+    Sixteenth,
+}
+
+/// The Swing of a Pattern.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Swing {
+    pub amount: SwingAmount,
+    pub resolution: SwingResolution,
+}
+
+/// One triggering of a Pad inside a Pattern.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    /// Where the Pad plays, from the Pattern's start and before Swing.
+    pub tick: Ticks,
+    pub pad: PadId,
+    pub velocity: Velocity,
+    /// How long a Gate Pad is held, 1 to [`crate::MAX_HIT_LENGTH`] ticks; One-shot Pads don't
+    /// use it.
+    pub length: Ticks,
+}
+
+/// A loop of 1 to 4 bars holding Hits.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pattern {
+    /// Unique within the Project.
+    pub id: PatternId,
+    /// Shown to the user; two Patterns may have the same name.
+    pub name: String,
+    pub bars: Bars,
+    pub time_signature: TimeSignature,
+    pub swing: Swing,
+    /// By tick, then by Pad; a Pad has at most one Hit at a tick, and every Hit starts
+    /// before the Pattern ends.
+    pub hits: Vec<Hit>,
+}
+
+impl Pattern {
+    /// A Pattern of 1 bar of 4/4 without Swing or Hits.
+    pub(crate) fn new(id: PatternId, name: String) -> Self {
+        Self {
+            id,
+            name,
+            bars: Bars::default(),
+            time_signature: TimeSignature::default(),
+            swing: Swing::default(),
+            hits: Vec::new(),
+        }
+    }
+
+    /// The length of one pass.
+    pub(crate) fn length(&self) -> Ticks {
+        Ticks(u32::from(self.bars.get()) * self.time_signature.bar_ticks())
+    }
+
+    /// Where the Hit of `pad` at `tick` is in `hits`, or where it would go.
+    pub(crate) fn find_hit(&self, pad: PadId, tick: Ticks) -> Result<usize, usize> {
+        self.hits
+            .binary_search_by_key(&(tick, pad), |hit| (hit.tick, hit.pad))
+    }
+}

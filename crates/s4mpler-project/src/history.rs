@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::path::Path;
 
 use crate::project::Undo;
-use crate::{Edit, EditError, Project, ProjectFileError, Source};
+use crate::{Applied, Edit, EditError, Project, ProjectFileError, Source};
 
 /// How many edits the history can undo.
 pub const HISTORY_DEPTH: usize = 200;
@@ -50,11 +50,12 @@ impl OpenProject {
     /// Applies `edit` and records it in the history, dropping the oldest edit past
     /// [`HISTORY_DEPTH`] and everything that could be redone. A refused edit changes
     /// neither the Project nor the history.
-    pub fn apply(&mut self, edit: Edit) -> Result<(), EditError> {
+    pub fn apply(&mut self, edit: Edit) -> Result<Applied, EditError> {
         let undo = self.project.apply(&edit)?;
+        let applied = undo.applied();
         self.record(edit, undo);
         self.redo.clear();
-        Ok(())
+        Ok(applied)
     }
 
     /// Undoes the most recent edit. Returns `false` when there is none.

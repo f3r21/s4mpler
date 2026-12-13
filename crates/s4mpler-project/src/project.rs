@@ -6,10 +6,19 @@ use std::{fs, io};
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Bank, Chop, PADS_PER_BANK, Pad, PadId, PadSettings, Source, SourceFrames, SourceId};
+use crate::{
+    Bank, Bars, Chop, Hit, PADS_PER_BANK, Pad, PadId, PadSettings, Pattern, PatternId,
+    ProjectTempo, Source, SourceFrames, SourceId, Swing, Ticks, TimeSignature, Velocity, Volume,
+};
 
 /// The `schema_version` this build writes and reads.
 pub const SCHEMA_VERSION: u32 = 1;
+
+/// How many Patterns a Project can hold.
+pub const MAX_PATTERNS: usize = 99;
+
+/// The longest a Hit can last: the length of the longest Pattern, 4 bars of 5/4.
+pub const MAX_HIT_LENGTH: Ticks = Ticks(19_200);
 
 /// Name of the Project file inside a Project folder.
 pub(crate) const PROJECT_FILE: &str = "project.json";
@@ -19,13 +28,18 @@ pub(crate) const RECORDINGS_FOLDER: &str = "recordings";
 /// Folder of a Project folder that holds the recovery copy of `project.json`.
 pub(crate) const RECOVERY_FOLDER: &str = ".recovery";
 
-/// The domain model of one Project: its Sources and its 64 Pads with their Chops and
-/// Pad Settings. It changes only through [`Edit`]s applied by `OpenProject`.
+/// The domain model of one Project: its Sources, its 64 Pads with their Chops and Pad
+/// Settings, its Patterns, the Project Tempo and the Metronome volume. It changes only
+/// through [`Edit`]s applied by `OpenProject`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Project {
     metadata: BTreeMap<String, String>,
     sources: Vec<Source>,
     pads: Vec<Pad>,
+    /// 1 to [`MAX_PATTERNS`] of them.
+    patterns: Vec<Pattern>,
+    tempo: ProjectTempo,
+    metronome_volume: Volume,
 }
 
 /// One undoable edit of a Project.
@@ -54,6 +68,59 @@ pub enum Edit {
     MovePad { from: PadId, to: PadId },
     /// Replaces the Pad Settings of `pad`.
     SetPadSettings { pad: PadId, settings: PadSettings },
+    /// Adds an empty Pattern after the others, with the id that
+    /// [`Project::next_pattern_id`] gives.
+    CreatePattern,
+    /// Adds a copy of a Pattern after it, with the id that [`Project::next_pattern_id`]
+    /// gives and "copy" added to its name.
+    DuplicatePattern(PatternId),
+    /// Renames a Pattern. Names need not be unique.
+    RenamePattern { pattern: PatternId, name: String },
+    /// Removes a Pattern. The last one can't be removed.
+    DeletePattern(PatternId),
+    /// Sets the length of a Pattern and removes the Hits past its new end.
+    SetPatternBars { pattern: PatternId, bars: Bars },
+    /// Sets the Time Signature of a Pattern and removes the Hits past its new end.
+    SetTimeSignature {
+        pattern: PatternId,
+        time_signature: TimeSignature,
+    },
+    /// Replaces the Swing of a Pattern. Its Hits keep their positions.
+    SetSwing { pattern: PatternId, swing: Swing },
+    /// Adds `hit` to a Pattern. It starts before the Pattern ends, lasts 1 to
+    /// [`MAX_HIT_LENGTH`] ticks, and its Pad has no Hit at the same tick.
+    AddHit { pattern: PatternId, hit: Hit },
+    /// Removes the Hit of `pad` at `tick`.
+    RemoveHit {
+        pattern: PatternId,
+        pad: PadId,
+        tick: Ticks,
+    },
+    /// Sets the velocity of the Hit of `pad` at `tick`.
+    SetHitVelocity {
+        pattern: PatternId,
+        pad: PadId,
+        tick: Ticks,
+        velocity: Velocity,
+    },
+    /// Sets the length of the Hit of `pad` at `tick`, 1 to [`MAX_HIT_LENGTH`] ticks.
+    SetHitLength {
+        pattern: PatternId,
+        pad: PadId,
+        tick: Ticks,
+        length: Ticks,
+    },
+    /// Sets the Project Tempo.
+    SetProjectTempo(ProjectTempo),
+    /// Sets how loud the Metronome clicks.
+    SetMetronomeVolume(Volume),
+}
+
+/// What an edit did besides what it asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Applied {
+    /// How many Hits it removed because they were past the Pattern's new end.
+    pub hits_past_end: usize,
 }
 
 /// Why an edit was refused. A refused edit leaves the Project unchanged.
@@ -69,6 +136,20 @@ pub enum EditError {
     AllPadsHoldChops,
     #[error("Pad {0:?} holds no Chop")]
     NoChop(PadId),
+    #[error("a Project holds at most {MAX_PATTERNS} Patterns")]
+    TooManyPatterns,
+    #[error("no Pattern with id {0:?}")]
+    UnknownPattern(PatternId),
+    #[error("the last Pattern can't be deleted")]
+    LastPattern,
+    #[error("tick {} is past the Pattern's end", .0.0)]
+    HitPastEnd(Ticks),
+    #[error("Pad {pad:?} already has a Hit at tick {}", tick.0)]
+    DuplicateHit { pad: PadId, tick: Ticks },
+    #[error("Pad {pad:?} has no Hit at tick {}", tick.0)]
+    NoHit { pad: PadId, tick: Ticks },
+    #[error("a Hit lasts 1 to {} ticks, not {}", MAX_HIT_LENGTH.0, .0.0)]
+    InvalidHitLength(Ticks),
 }
 
 /// What restores a Project to its state before an edit.
@@ -76,6 +157,30 @@ pub enum EditError {
 pub(crate) enum Undo {
     RemoveSource(SourceId),
     RestorePads(Vec<(PadId, Pad)>),
+    RemovePattern(PatternId),
+    InsertPattern {
+        index: usize,
+        pattern: Pattern,
+    },
+    RestorePattern {
+        pattern: Pattern,
+        /// How many of its Hits the edit removed because they were past the new end.
+        hits_past_end: usize,
+    },
+    RestoreTempo(ProjectTempo),
+    RestoreMetronomeVolume(Volume),
+}
+
+impl Undo {
+    /// What the edit this undoes did besides what it asked for.
+    pub(crate) fn applied(&self) -> Applied {
+        Applied {
+            hits_past_end: match self {
+                Self::RestorePattern { hits_past_end, .. } => *hits_past_end,
+                _ => 0,
+            },
+        }
+    }
 }
 
 impl Default for Project {
@@ -85,13 +190,17 @@ impl Default for Project {
 }
 
 impl Project {
-    /// An empty Project: no Sources, and 64 empty Pads with default Pad Settings.
+    /// An empty Project: no Sources, 64 empty Pads with default Pad Settings, one
+    /// empty Pattern, and the default Project Tempo and Metronome volume.
     #[must_use]
     pub fn new() -> Self {
         Self {
             metadata: BTreeMap::new(),
             sources: Vec::new(),
             pads: vec![Pad::default(); PadId::all().count()],
+            patterns: vec![Pattern::new(PatternId(0), "Pattern 1".into())],
+            tempo: ProjectTempo::default(),
+            metronome_volume: Volume::default(),
         }
     }
 
@@ -123,6 +232,44 @@ impl Project {
     #[must_use]
     pub fn pad(&self, id: PadId) -> &Pad {
         &self.pads[id.index()]
+    }
+
+    /// The Patterns in order: at least one and at most [`MAX_PATTERNS`].
+    #[must_use]
+    pub fn patterns(&self) -> &[Pattern] {
+        &self.patterns
+    }
+
+    /// The Pattern with `id`, if any.
+    #[must_use]
+    pub fn pattern(&self, id: PatternId) -> Option<&Pattern> {
+        self.patterns.iter().find(|pattern| pattern.id == id)
+    }
+
+    /// The id the next Pattern created gets. No Pattern of this Project uses it.
+    #[must_use]
+    pub fn next_pattern_id(&self) -> PatternId {
+        PatternId(self.patterns.iter().map(|p| p.id.0 + 1).max().unwrap_or(0))
+    }
+
+    /// The Project Tempo.
+    #[must_use]
+    pub fn tempo(&self) -> ProjectTempo {
+        self.tempo
+    }
+
+    /// How loud the Metronome clicks.
+    #[must_use]
+    pub fn metronome_volume(&self) -> Volume {
+        self.metronome_volume
+    }
+
+    /// "Pattern" and the lowest number that makes a name no Pattern has.
+    fn new_pattern_name(&self) -> String {
+        (1..)
+            .map(|number| format!("Pattern {number}"))
+            .find(|name| self.patterns.iter().all(|pattern| pattern.name != *name))
+            .expect("there are more numbers than Patterns")
     }
 
     /// Where a new Chop goes: `selected` if it is empty, otherwise the next empty Pad
@@ -195,6 +342,94 @@ impl Project {
             Edit::SetPadSettings { pad, settings } => {
                 Ok(self.change_pads(&[*pad], |pads| pads[0].settings = *settings))
             }
+            Edit::CreatePattern => {
+                let pattern = Pattern::new(self.next_pattern_id(), self.new_pattern_name());
+                self.insert_pattern(self.patterns.len(), pattern)
+            }
+            Edit::DuplicatePattern(id) => {
+                let index = self.pattern_index(*id)?;
+                let original = &self.patterns[index];
+                let copy = Pattern {
+                    id: self.next_pattern_id(),
+                    name: format!("{} copy", original.name),
+                    ..original.clone()
+                };
+                self.insert_pattern(index + 1, copy)
+            }
+            Edit::RenamePattern { pattern, name } => self.change_pattern(*pattern, |pattern| {
+                pattern.name.clone_from(name);
+                Ok(())
+            }),
+            Edit::DeletePattern(id) => {
+                let index = self.pattern_index(*id)?;
+                if self.patterns.len() == 1 {
+                    return Err(EditError::LastPattern);
+                }
+                let pattern = self.patterns.remove(index);
+                Ok(Undo::InsertPattern { index, pattern })
+            }
+            Edit::SetPatternBars { pattern, bars } => self.change_pattern(*pattern, |pattern| {
+                pattern.bars = *bars;
+                Ok(())
+            }),
+            Edit::SetTimeSignature {
+                pattern,
+                time_signature,
+            } => self.change_pattern(*pattern, |pattern| {
+                pattern.time_signature = *time_signature;
+                Ok(())
+            }),
+            Edit::SetSwing { pattern, swing } => self.change_pattern(*pattern, |pattern| {
+                pattern.swing = *swing;
+                Ok(())
+            }),
+            Edit::AddHit { pattern, hit } => self.change_pattern(*pattern, |pattern| {
+                let Hit { pad, tick, .. } = *hit;
+                if tick >= pattern.length() {
+                    return Err(EditError::HitPastEnd(tick));
+                }
+                check_hit_length(hit.length)?;
+                match pattern.find_hit(pad, tick) {
+                    Ok(_) => Err(EditError::DuplicateHit { pad, tick }),
+                    Err(index) => {
+                        pattern.hits.insert(index, *hit);
+                        Ok(())
+                    }
+                }
+            }),
+            Edit::RemoveHit { pattern, pad, tick } => self.change_pattern(*pattern, |pattern| {
+                let index = existing_hit(pattern, *pad, *tick)?;
+                pattern.hits.remove(index);
+                Ok(())
+            }),
+            Edit::SetHitVelocity {
+                pattern,
+                pad,
+                tick,
+                velocity,
+            } => self.change_pattern(*pattern, |pattern| {
+                let index = existing_hit(pattern, *pad, *tick)?;
+                pattern.hits[index].velocity = *velocity;
+                Ok(())
+            }),
+            Edit::SetHitLength {
+                pattern,
+                pad,
+                tick,
+                length,
+            } => self.change_pattern(*pattern, |pattern| {
+                check_hit_length(*length)?;
+                let index = existing_hit(pattern, *pad, *tick)?;
+                pattern.hits[index].length = *length;
+                Ok(())
+            }),
+            Edit::SetProjectTempo(tempo) => Ok(Undo::RestoreTempo(std::mem::replace(
+                &mut self.tempo,
+                *tempo,
+            ))),
+            Edit::SetMetronomeVolume(volume) => Ok(Undo::RestoreMetronomeVolume(
+                std::mem::replace(&mut self.metronome_volume, *volume),
+            )),
         }
     }
 
@@ -207,7 +442,55 @@ impl Project {
                     self.pads[id.index()] = pad;
                 }
             }
+            Undo::RemovePattern(id) => self.patterns.retain(|pattern| pattern.id != id),
+            Undo::InsertPattern { index, pattern } => self.patterns.insert(index, pattern),
+            Undo::RestorePattern { pattern, .. } => {
+                let index = self
+                    .pattern_index(pattern.id)
+                    .expect("an edit of a Pattern leaves it in the Project");
+                self.patterns[index] = pattern;
+            }
+            Undo::RestoreTempo(tempo) => self.tempo = tempo,
+            Undo::RestoreMetronomeVolume(volume) => self.metronome_volume = volume,
         }
+    }
+
+    /// The position of the Pattern with `id` in the list.
+    fn pattern_index(&self, id: PatternId) -> Result<usize, EditError> {
+        self.patterns
+            .iter()
+            .position(|pattern| pattern.id == id)
+            .ok_or(EditError::UnknownPattern(id))
+    }
+
+    /// Applies `change` to the Pattern with `id`, removes the Hits past its end if it got
+    /// shorter, and returns what restores the original. When `change` fails, the Pattern
+    /// stays as it was.
+    fn change_pattern(
+        &mut self,
+        id: PatternId,
+        change: impl FnOnce(&mut Pattern) -> Result<(), EditError>,
+    ) -> Result<Undo, EditError> {
+        let index = self.pattern_index(id)?;
+        let mut changed = self.patterns[index].clone();
+        change(&mut changed)?;
+        let (length, hits) = (changed.length(), changed.hits.len());
+        changed.hits.retain(|hit| hit.tick < length);
+        let hits_past_end = hits - changed.hits.len();
+        Ok(Undo::RestorePattern {
+            pattern: std::mem::replace(&mut self.patterns[index], changed),
+            hits_past_end,
+        })
+    }
+
+    /// Inserts a new `pattern` at `index`, unless the Project is full.
+    fn insert_pattern(&mut self, index: usize, pattern: Pattern) -> Result<Undo, EditError> {
+        if self.patterns.len() == MAX_PATTERNS {
+            return Err(EditError::TooManyPatterns);
+        }
+        let id = pattern.id;
+        self.patterns.insert(index, pattern);
+        Ok(Undo::RemovePattern(id))
     }
 
     /// Hands copies of the Pads at `ids` to `change`, stores them back in that order,
@@ -368,6 +651,20 @@ impl Project {
             },
         }
     }
+}
+
+/// The position of the Hit of `pad` at `tick` in `pattern`.
+fn existing_hit(pattern: &Pattern, pad: PadId, tick: Ticks) -> Result<usize, EditError> {
+    pattern
+        .find_hit(pad, tick)
+        .map_err(|_| EditError::NoHit { pad, tick })
+}
+
+fn check_hit_length(length: Ticks) -> Result<(), EditError> {
+    if !(Ticks(1)..=MAX_HIT_LENGTH).contains(&length) {
+        return Err(EditError::InvalidHitLength(length));
+    }
+    Ok(())
 }
 
 /// `path` with the symlinks of the part of it that exists resolved.
