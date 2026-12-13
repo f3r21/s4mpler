@@ -24,12 +24,19 @@ Your knowledge of crate APIs, feature flags and versions is older than this repo
 - **Dependencies.** Every dependency (model weights included) is MIT, Apache-2.0, BSD, ISC, zlib, MPL-2.0 or Unicode-3.0, and `cargo deny check` passes; bundled font files may also be SIL OFL 1.1. See ADR-0008.
 - **Language.** Code, comments, docs, issues, commits and PRs are in English.
 - **Human gates.** Two things need the maintainer: the acceptance criteria of every ticket (tickets start as `needs-triage` and become `ready-for-agent` when approved) and every new or changed UI snapshot (the PR needs the `snapshots-approved` label). Everything else, including merging a green integration PR, proceeds without a human. See ADR-0011.
+- **Review before a PR.** Run the `code-review` skill against `master` before opening a pull request and fix its findings, or answer them in the PR body. It is the same review `claude-review` runs in CI. The `land-ticket` skill opens, watches and merges the PR; `after-merge` cleans up the clone.
 - **Merging.** A ruleset on `master` requires the `ci`, `m0-scenario`, `snapshot-gate` and `claude-review` checks. Land every change through a pull request whose required checks are green; if a required check blocks the merge, stop and tell the maintainer. Never merge with `gh pr merge --admin` and never push to `master` directly.
 - **UI.** Every colour, size and font comes through `s4mpler-ui`: colours and part settings from the active Kit (ADR-0013), sizes and type from `design/tokens.json`; never write a literal one in a view. Every widget follows its guideline in `design/components/` and has a gallery story per state (ADR-0012); the `ui-widget` skill walks through it. The approved mockups linked from each milestone spec show layout. Where a spec, a guideline and a mockup disagree, the spec wins, then the guideline; flag the mismatch.
 
 ## Commands
 
 `cargo xtask --help` lists the build, bundle, sign and check commands. CI runs the same commands; see `.github/workflows/`.
+
+Where there is no GPU (Claude Code's sandbox blocks Metal, and cloud containers have none), the GPU-rendered snapshot tests fail without any code change. Skip them there and let CI render them:
+
+```
+cargo test --workspace --locked -- --skip approved_snapshot --skip m1_ac_33_main_window_uses --skip m1_ac_33_settings_window_uses --skip new_active_kit_from_the_next_frame --skip every_story_is_opaque --skip no_story_paints_an_instrument_colour --skip other_kit_part_variants
+```
 
 ## Agent skills
 

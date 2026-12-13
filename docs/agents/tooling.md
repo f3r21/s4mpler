@@ -6,13 +6,14 @@ The repository carries everything both tools need, so a fresh clone plus `script
 
 | What | Claude Code | Antigravity |
 |---|---|---|
-| Project instructions | `AGENTS.md` (read natively from v2.1.277 when no `CLAUDE.md` exists) | `AGENTS.md` (always-on rule) |
+| Project instructions | `CLAUDE.md`, which imports `AGENTS.md` with `@AGENTS.md` and adds only Claude Code specifics | `AGENTS.md` (always-on rule) |
 | Skills | `.claude/skills/`, a symlink to `.agents/skills/` | `.agents/skills/` |
 | MCP servers | `.mcp.json`, created from `config/claude/mcp.json` by the setup script (asks once before starting project servers) | `.agents/mcp_config.json` |
+| Hooks | `.claude/settings.json`: `block-unsafe.sh` before and `rustfmt-edited.sh` after every Edit, MultiEdit and Write (scripts in `.claude/hooks/`, need `jq`) | none |
 | Rust code intelligence | `rust-analyzer-lsp` plugin, enabled in `.claude/settings.json` (created from `config/claude/settings.json`) | `rust-analyzer` MCP server |
 | Rust crate docs | `rust-docs` MCP server (docsrs-mcp) | same |
 
-Keep one source of truth per thing: instructions only in `AGENTS.md` (no `CLAUDE.md`, which would make Claude Code ignore `AGENTS.md`), skills only in `.agents/skills/`. If an older Claude Code doesn't load `AGENTS.md`, create a local, untracked `CLAUDE.local.md` containing `@AGENTS.md`.
+Keep one source of truth per thing: instructions in `AGENTS.md`, with `CLAUDE.md` importing it and holding only what other tools can't use (hooks, `/goal`); skills only in `.agents/skills/`.
 
 ## Keeping agents from inventing Rust
 
@@ -44,7 +45,8 @@ Keep one source of truth per thing: instructions only in `AGENTS.md` (no `CLAUDE
 - The sandbox can't write `.git/worktrees`, so the worktrees `/implement-spec` creates under `.claude/worktrees/` stay after a run. Once their branches are merged, remove them from your own terminal: `for w in .claude/worktrees/agent-*; do git worktree remove --force --force "$w"; done; git worktree prune`.
 - `docsrs-mcp` and `rust-analyzer-mcp` each have one maintainer. If either breaks, agents fall back to the local sources in `rust-ground-truth`; remove the server from both MCP files rather than patching around it.
 - `docsrs-mcp` reads `Cargo.lock` from its working directory, which a client may not set to the repository; that's why the skill always passes `version` explicitly.
-- Antigravity's workspace hooks (`.agents/hooks.json`) have been reported not to fire in the IDE, so the repository uses no hooks; CI is the enforcement point.
+- Antigravity's workspace hooks (`.agents/hooks.json`) have been reported not to fire in the IDE, so only Claude Code has hooks. They also miss files written by shell commands; CI stays the enforcement point.
+- The `unsafe` hook keeps its own list of allowed paths. Change it together with the `unsafe` rule in `CONTRIBUTING.md`.
 - Antigravity shares a 20,000-token budget between skills, workflows and MCP tools; keep `.agents/skills/` to what the workflow needs.
 
 ## Updating vendored material

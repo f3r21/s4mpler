@@ -9,6 +9,8 @@ Owned by this repository; edit them like code.
 - `rust-ground-truth`: how to confirm crate and std APIs, versions and features.
 - `rust-guidelines`: how to apply the vendored Pragmatic Rust Guidelines.
 - `ui-widget`: how to build UI from the design system in `design/` (ADR-0012).
+- `land-ticket`: open a ticket's pull request, wait for the required checks, merge when green.
+- `after-merge`: return the clone to a clean, current `master` after a merge.
 
 ## Vendored from mattpocock/skills
 

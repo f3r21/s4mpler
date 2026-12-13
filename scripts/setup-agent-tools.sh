@@ -46,6 +46,7 @@ else
 fi
 
 command -v gh >/dev/null 2>&1 || echo "GitHub CLI not found; install it with: brew install gh"
+command -v jq >/dev/null 2>&1 || echo "jq not found; the Claude Code hooks need it (edits stay blocked without it): brew install jq"
 
 echo "== Installed agent tools"
 cargo install --list | grep -E '^(docsrs-mcp|rust-analyzer-mcp|cargo-deny) ' || true
