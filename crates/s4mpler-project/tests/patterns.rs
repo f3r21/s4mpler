@@ -1,10 +1,13 @@
 //! Project seam (ADR-0010 seam 3): Patterns, their Hits, the Project Tempo and the
 //! Metronome volume, edited through undoable commands.
 
+mod support;
+
 use s4mpler_project::{
     Bank, Bars, Edit, EditError, Hit, OpenProject, PadId, Pattern, PatternId, Project,
     ProjectTempo, Swing, SwingAmount, SwingResolution, Ticks, TimeSignature, Velocity, Volume,
 };
+use support::{apply_undo_and_redo, assert_refused};
 
 /// Fails unless `pattern` is as M2-AC-01 says a new one is.
 fn assert_is_new(pattern: &Pattern) {
@@ -13,27 +16,6 @@ fn assert_is_new(pattern: &Pattern) {
     assert_eq!(pattern.swing.amount.get(), 50);
     assert_eq!(pattern.swing.resolution, SwingResolution::Sixteenth);
     assert_eq!(pattern.hits, []);
-}
-
-/// Applies `edit` to `open`, then checks that undo returns the state before it and redo
-/// the state after it (M2-AC-20). Leaves `open` in the state after the edit.
-fn apply_undo_and_redo(open: &mut OpenProject, edit: Edit) {
-    let before = open.project().clone();
-    open.apply(edit).expect("edit applies");
-    let after = open.project().clone();
-    assert_ne!(after, before, "the edit changes the Project");
-
-    assert!(open.undo(), "undo");
-    assert_eq!(open.project(), &before, "state after undo");
-    assert!(open.redo(), "redo");
-    assert_eq!(open.project(), &after, "state after redo");
-}
-
-/// Fails unless `open` refuses `edit` with `error` and the Project stays the same.
-fn assert_refused(open: &mut OpenProject, edit: Edit, error: EditError) {
-    let before = open.project().clone();
-    assert_eq!(open.apply(edit), Err(error));
-    assert_eq!(open.project(), &before, "a refused edit changes nothing");
 }
 
 fn names(open: &OpenProject) -> Vec<&str> {

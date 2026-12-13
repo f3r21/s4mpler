@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     Bank, Bars, Chop, Hit, PADS_PER_BANK, Pad, PadId, PadSettings, Pattern, PatternId,
-    ProjectTempo, Source, SourceFrames, SourceId, Swing, Ticks, TimeSignature, Velocity, Volume,
+    ProjectTempo, Repeats, SongEntry, Source, SourceFrames, SourceId, Swing, Ticks, TimeSignature,
+    Velocity, Volume,
 };
 
 /// The `schema_version` this build writes and reads.
@@ -16,6 +17,9 @@ pub const SCHEMA_VERSION: u32 = 1;
 
 /// How many Patterns a Project can hold.
 pub const MAX_PATTERNS: usize = 99;
+
+/// How many Song Entries the Song can hold.
+pub const MAX_SONG_ENTRIES: usize = 256;
 
 /// The longest a Hit can last: the length of the longest Pattern, 4 bars of 5/4.
 pub const MAX_HIT_LENGTH: Ticks = Ticks(19_200);
@@ -29,8 +33,8 @@ pub(crate) const RECORDINGS_FOLDER: &str = "recordings";
 pub(crate) const RECOVERY_FOLDER: &str = ".recovery";
 
 /// The domain model of one Project: its Sources, its 64 Pads with their Chops and Pad
-/// Settings, its Patterns, the Project Tempo and the Metronome volume. It changes only
-/// through [`Edit`]s applied by `OpenProject`.
+/// Settings, its Patterns, the Song, the Project Tempo and the Metronome volume. It
+/// changes only through [`Edit`]s applied by `OpenProject`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Project {
     metadata: BTreeMap<String, String>,
@@ -38,6 +42,8 @@ pub struct Project {
     pads: Vec<Pad>,
     /// 1 to [`MAX_PATTERNS`] of them.
     patterns: Vec<Pattern>,
+    /// Every Song Entry plays a Pattern of `patterns`.
+    song: Vec<SongEntry>,
     tempo: ProjectTempo,
     metronome_volume: Volume,
 }
@@ -76,7 +82,7 @@ pub enum Edit {
     DuplicatePattern(PatternId),
     /// Renames a Pattern. Names need not be unique.
     RenamePattern { pattern: PatternId, name: String },
-    /// Removes a Pattern. The last one can't be removed.
+    /// Removes a Pattern and its Song Entries. The last Pattern can't be removed.
     DeletePattern(PatternId),
     /// Sets the length of a Pattern and removes the Hits past its new end.
     SetPatternBars { pattern: PatternId, bars: Bars },
@@ -110,6 +116,15 @@ pub enum Edit {
         tick: Ticks,
         length: Ticks,
     },
+    /// Adds a Song Entry after the others.
+    AddSongEntry(SongEntry),
+    /// Removes the Song Entry at an index of [`Project::song`].
+    RemoveSongEntry(usize),
+    /// Moves the Song Entry at index `from` of [`Project::song`] to index `to`. `to` is
+    /// its index after the move; the others keep their order.
+    MoveSongEntry { from: usize, to: usize },
+    /// Sets how many times the Song Entry at `index` of [`Project::song`] repeats.
+    SetSongEntryRepeats { index: usize, repeats: Repeats },
     /// Sets the Project Tempo.
     SetProjectTempo(ProjectTempo),
     /// Sets how loud the Metronome clicks.
@@ -150,6 +165,10 @@ pub enum EditError {
     NoHit { pad: PadId, tick: Ticks },
     #[error("a Hit lasts 1 to {} ticks, not {}", MAX_HIT_LENGTH.0, .0.0)]
     InvalidHitLength(Ticks),
+    #[error("a Song holds at most {MAX_SONG_ENTRIES} Song Entries")]
+    TooManySongEntries,
+    #[error("the Song has no Song Entry at index {0}")]
+    NoSongEntry(usize),
 }
 
 /// What restores a Project to its state before an edit.
@@ -158,15 +177,18 @@ pub(crate) enum Undo {
     RemoveSource(SourceId),
     RestorePads(Vec<(PadId, Pad)>),
     RemovePattern(PatternId),
-    InsertPattern {
+    RestoreDeletedPattern {
         index: usize,
         pattern: Pattern,
+        /// The Song when it still had the Song Entries of `pattern`.
+        song: Vec<SongEntry>,
     },
     RestorePattern {
         pattern: Pattern,
         /// How many of its Hits the edit removed because they were past the new end.
         hits_past_end: usize,
     },
+    RestoreSong(Vec<SongEntry>),
     RestoreTempo(ProjectTempo),
     RestoreMetronomeVolume(Volume),
 }
@@ -191,7 +213,7 @@ impl Default for Project {
 
 impl Project {
     /// An empty Project: no Sources, 64 empty Pads with default Pad Settings, one
-    /// empty Pattern, and the default Project Tempo and Metronome volume.
+    /// empty Pattern, an empty Song, and the default Project Tempo and Metronome volume.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -199,6 +221,7 @@ impl Project {
             sources: Vec::new(),
             pads: vec![Pad::default(); PadId::all().count()],
             patterns: vec![Pattern::new(PatternId(0), "Pattern 1".into())],
+            song: Vec::new(),
             tempo: ProjectTempo::default(),
             metronome_volume: Volume::default(),
         }
@@ -250,6 +273,12 @@ impl Project {
     #[must_use]
     pub fn next_pattern_id(&self) -> PatternId {
         PatternId(self.patterns.iter().map(|p| p.id.0 + 1).max().unwrap_or(0))
+    }
+
+    /// The Song: its Song Entries in the order they play.
+    #[must_use]
+    pub fn song(&self) -> &[SongEntry] {
+        &self.song
     }
 
     /// The Project Tempo.
@@ -365,8 +394,13 @@ impl Project {
                 if self.patterns.len() == 1 {
                     return Err(EditError::LastPattern);
                 }
-                let pattern = self.patterns.remove(index);
-                Ok(Undo::InsertPattern { index, pattern })
+                let song = self.song.clone();
+                self.song.retain(|entry| entry.pattern != *id);
+                Ok(Undo::RestoreDeletedPattern {
+                    index,
+                    pattern: self.patterns.remove(index),
+                    song,
+                })
             }
             Edit::SetPatternBars { pattern, bars } => self.change_pattern(*pattern, |pattern| {
                 pattern.bars = *bars;
@@ -423,6 +457,33 @@ impl Project {
                 pattern.hits[index].length = *length;
                 Ok(())
             }),
+            Edit::AddSongEntry(entry) => {
+                self.pattern_index(entry.pattern)?;
+                if self.song.len() == MAX_SONG_ENTRIES {
+                    return Err(EditError::TooManySongEntries);
+                }
+                self.change_song(|song| {
+                    song.push(*entry);
+                    Ok(())
+                })
+            }
+            Edit::RemoveSongEntry(index) => self.change_song(|song| {
+                check_song_index(song, *index)?;
+                song.remove(*index);
+                Ok(())
+            }),
+            Edit::MoveSongEntry { from, to } => self.change_song(|song| {
+                check_song_index(song, *from)?;
+                check_song_index(song, *to)?;
+                let entry = song.remove(*from);
+                song.insert(*to, entry);
+                Ok(())
+            }),
+            Edit::SetSongEntryRepeats { index, repeats } => self.change_song(|song| {
+                check_song_index(song, *index)?;
+                song[*index].repeats = *repeats;
+                Ok(())
+            }),
             Edit::SetProjectTempo(tempo) => Ok(Undo::RestoreTempo(std::mem::replace(
                 &mut self.tempo,
                 *tempo,
@@ -443,13 +504,21 @@ impl Project {
                 }
             }
             Undo::RemovePattern(id) => self.patterns.retain(|pattern| pattern.id != id),
-            Undo::InsertPattern { index, pattern } => self.patterns.insert(index, pattern),
+            Undo::RestoreDeletedPattern {
+                index,
+                pattern,
+                song,
+            } => {
+                self.patterns.insert(index, pattern);
+                self.song = song;
+            }
             Undo::RestorePattern { pattern, .. } => {
                 let index = self
                     .pattern_index(pattern.id)
                     .expect("an edit of a Pattern leaves it in the Project");
                 self.patterns[index] = pattern;
             }
+            Undo::RestoreSong(song) => self.song = song,
             Undo::RestoreTempo(tempo) => self.tempo = tempo,
             Undo::RestoreMetronomeVolume(volume) => self.metronome_volume = volume,
         }
@@ -481,6 +550,20 @@ impl Project {
             pattern: std::mem::replace(&mut self.patterns[index], changed),
             hits_past_end,
         })
+    }
+
+    /// Applies `change` to the Song and returns what restores the original. When `change`
+    /// fails, the Song stays as it was.
+    fn change_song(
+        &mut self,
+        change: impl FnOnce(&mut Vec<SongEntry>) -> Result<(), EditError>,
+    ) -> Result<Undo, EditError> {
+        let mut changed = self.song.clone();
+        change(&mut changed)?;
+        Ok(Undo::RestoreSong(std::mem::replace(
+            &mut self.song,
+            changed,
+        )))
     }
 
     /// Inserts a new `pattern` at `index`, unless the Project is full.
@@ -658,6 +741,13 @@ fn existing_hit(pattern: &Pattern, pad: PadId, tick: Ticks) -> Result<usize, Edi
     pattern
         .find_hit(pad, tick)
         .map_err(|_| EditError::NoHit { pad, tick })
+}
+
+fn check_song_index(song: &[SongEntry], index: usize) -> Result<(), EditError> {
+    if index >= song.len() {
+        return Err(EditError::NoSongEntry(index));
+    }
+    Ok(())
 }
 
 fn check_hit_length(length: Ticks) -> Result<(), EditError> {

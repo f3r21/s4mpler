@@ -1,6 +1,6 @@
 //! The s4mpler domain model: a Project with its Sources, Chops and the Pad Settings of
-//! its 64 Pads, its Patterns with their Hits and the Project Tempo, every edit as an
-//! undoable command, and `project.json` (ADR-0006).
+//! its 64 Pads, its Patterns with their Hits, the Song and the Project Tempo, every edit
+//! as an undoable command, and `project.json` (ADR-0006).
 //!
 //! No audio, no UI and no file copying live here: the importer copies Source files into
 //! the Project's `sources/` folder and adds them with [`Edit::AddSource`].
@@ -9,6 +9,7 @@ mod history;
 mod pad;
 mod pattern;
 mod project;
+mod song;
 mod source;
 mod untitled;
 
@@ -22,9 +23,10 @@ pub use pattern::{
     TimeSignature, Velocity,
 };
 pub use project::{
-    Applied, Edit, EditError, MAX_HIT_LENGTH, MAX_PATTERNS, Project, ProjectFileError,
-    SCHEMA_VERSION,
+    Applied, Edit, EditError, MAX_HIT_LENGTH, MAX_PATTERNS, MAX_SONG_ENTRIES, Project,
+    ProjectFileError, SCHEMA_VERSION,
 };
+pub use song::{Repeats, SongEntry};
 pub use source::{
     Channels, Chop, ContentHash, Source, SourceFrames, SourceId, UnsupportedChannels,
 };
