@@ -825,7 +825,7 @@ fn assert_round_trips(open: &OpenProject) {
 }
 
 #[test]
-fn project_json_with_the_highest_pattern_or_source_id_loads_and_round_trips() {
+fn m2_ac_21_project_json_with_the_highest_pattern_or_source_id_loads_and_round_trips() {
     let highest_pattern = golden_with_last_pattern_id(4_294_967_295);
     assert_eq!(
         highest_pattern.project().patterns()[2].id,
@@ -847,7 +847,7 @@ fn project_json_with_the_highest_pattern_or_source_id_loads_and_round_trips() {
 }
 
 #[test]
-fn m2_ac_01_a_new_pattern_is_refused_when_no_id_is_left() {
+fn a_new_pattern_is_refused_when_no_id_is_left() {
     let mut open = golden_with_last_pattern_id(4_294_967_295);
     let before = open.project().clone();
 
@@ -869,7 +869,7 @@ fn m2_ac_01_a_new_pattern_is_refused_when_no_id_is_left() {
 }
 
 #[test]
-fn m2_ac_01_the_highest_id_goes_to_one_more_pattern() {
+fn the_highest_id_goes_to_one_more_pattern() {
     for edit in [Edit::CreatePattern, Edit::DuplicatePattern(PatternId(0))] {
         let mut open = golden_with_last_pattern_id(4_294_967_294);
 
