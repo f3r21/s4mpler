@@ -10,6 +10,7 @@
 
 mod audio;
 mod engine;
+mod handover;
 mod metronome;
 mod pad;
 mod pattern;

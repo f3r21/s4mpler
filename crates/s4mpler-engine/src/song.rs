@@ -31,36 +31,45 @@ pub struct Song {
     pub entries: Vec<SongEntry>,
 }
 
-/// A Song as it plays.
-#[derive(Debug)]
-pub(crate) struct SongPlayer {
-    /// Kept when playback stops, until the next Song that starts hands it back.
-    pub(crate) song: Song,
+impl Song {
+    /// Gives the Song the repeats of `other`, or returns `false` when the two don't have as
+    /// many entries.
+    pub(crate) fn take_repeats_of(&mut self, other: &Self) -> bool {
+        if self.entries.len() != other.entries.len() {
+            return false;
+        }
+        for (entry, other) in self.entries.iter_mut().zip(&other.entries) {
+            entry.repeats = other.repeats;
+        }
+        true
+    }
+}
+
+/// Where playback is in a Song.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SongPosition {
     /// The index of the Song Entry that plays; past the last one, the Song is over.
     entry: usize,
     /// The passes of that entry that are over.
     passes: u8,
 }
 
-impl SongPlayer {
-    /// `song` at the start of its entry at index `from`.
-    pub(crate) fn new(song: Song, from: usize) -> Self {
-        Self {
-            song,
-            entry: from,
-            passes: 0,
-        }
+impl SongPosition {
+    /// The start of the entry at index `entry`.
+    pub(crate) fn new(entry: usize) -> Self {
+        Self { entry, passes: 0 }
     }
 
-    /// The Pattern of the current pass, or `None` once the Song is over.
-    pub(crate) fn pattern(&self) -> Option<&Pattern> {
-        Some(&self.song.entries.get(self.entry)?.pattern)
+    /// The Pattern of `song` that plays here, or `None` once the Song is over.
+    pub(crate) fn pattern(self, song: &Song) -> Option<&Pattern> {
+        Some(&song.entries.get(self.entry)?.pattern)
     }
 
-    /// Goes on to the next pass: of the same entry while it repeats, then of the next one.
-    pub(crate) fn start_next_pass(&mut self) {
+    /// Goes on to the next pass of `song`: of the same entry while it repeats, then of the
+    /// next one.
+    pub(crate) fn start_next_pass(&mut self, song: &Song) {
         self.passes += 1;
-        if let Some(entry) = self.song.entries.get(self.entry)
+        if let Some(entry) = song.entries.get(self.entry)
             && self.passes == entry.repeats.0
         {
             self.entry += 1;

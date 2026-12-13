@@ -6,10 +6,10 @@ mod support;
 use std::time::Duration;
 
 use s4mpler_engine::{
-    Bank, Bars, FrameCount, Hit, Metronome, OutputFrame, PadEvent, PadId, Pads, Pattern,
-    ProjectTempo, RenderSettings, Repeats, SampleRate, Song, SongEntry, StereoBuffer, Swing,
-    SwingAmount, SwingResolution, Tick, TickCount, TimeSignature, TriggerMode, Velocity, VoiceMode,
-    render_offline, render_pattern_offline,
+    Bank, Bars, Engine, FrameCount, Hit, Metronome, OutputFrame, PadEvent, PadId, PadSettings,
+    Pads, Pattern, ProjectTempo, RenderSettings, Repeats, SampleRate, Song, SongEntry,
+    StereoBuffer, Swing, SwingAmount, SwingResolution, Tick, TickCount, TimeSignature, TriggerMode,
+    Velocity, VoiceMode, render_offline, render_pattern_offline,
 };
 use support::{LEVELS, assert_frame_of_tenth_ticks, level_changes, starts_in};
 
@@ -610,6 +610,242 @@ fn m2_ac_17_a_pattern_chosen_while_the_song_plays_leaves_the_song_unchanged() {
     assert_eq!(render.released_patterns, 0, "it came back at once");
 }
 
+/// `song`, the playing one with edited Patterns, is queued at `at`.
+fn queue(song: &Song, at: u64) -> PadEvent {
+    PadEvent::QueueSong {
+        song: song.clone(),
+        at: OutputFrame(at),
+    }
+}
+
+#[test]
+fn m2_ac_11_an_edited_pattern_plays_from_the_next_pass_of_the_song() {
+    let [first, second] = [1, 2].map(|number| pattern_of(1, TimeSignature::FourFour, number, &[0]));
+    // At 250 BPM and 48 kHz a tick is 12 frames: a bar of 4/4 is 46 080 frames and one of 3/4
+    // 34 560. The edited Patterns are Pad A3's and the first one is shorter.
+    let first_edited = pattern_of(1, TimeSignature::ThreeFour, 3, &[0]);
+    let second_edited = pattern_of(1, TimeSignature::FourFour, 3, &[0, 960]);
+    let playing = song(&[(&first, 2), (&second, 2)]);
+    let edited = song(&[(&first_edited, 2), (&second_edited, 2)]);
+
+    for (edited_at, expected) in [
+        // In the first pass, or at the frame the second one starts.
+        (
+            &[100, 46_079, 46_080][..],
+            &[
+                (0, 1),
+                (46_080, 3),
+                (80_640, 3),
+                (92_160, 3),
+                (126_720, 3),
+                (138_240, 3),
+            ][..],
+        ),
+        // In the last pass of the first entry, or at the frame the second entry starts: its
+        // first pass is the next one.
+        (
+            &[46_081, 92_159, 92_160],
+            &[
+                (0, 1),
+                (46_080, 1),
+                (92_160, 3),
+                (103_680, 3),
+                (138_240, 3),
+                (149_760, 3),
+            ],
+        ),
+        (
+            &[92_161],
+            &[(0, 1), (46_080, 1), (92_160, 2), (138_240, 3), (149_760, 3)],
+        ),
+        // In the last pass of the Song, or after its end, there is no next one.
+        (
+            &[138_241, 200_000],
+            &[(0, 1), (46_080, 1), (92_160, 2), (138_240, 2)],
+        ),
+    ] {
+        for &at in edited_at {
+            assert_eq!(
+                starts(&[play(&playing, 0, 2_500, 0), queue(&edited, at)], 500_000),
+                expected,
+                "edited at {at}"
+            );
+        }
+    }
+}
+
+#[test]
+fn m2_ac_11_the_last_of_several_edits_in_one_pass_plays_and_each_song_comes_back() {
+    let [first, second, third] =
+        [1, 2, 3].map(|number| pattern_of(1, TimeSignature::FourFour, number, &[0]));
+    let events = [
+        play(&song(&[(&first, 3)]), 0, 2_500, 0),
+        queue(&song(&[(&second, 3)]), 100),
+        queue(&song(&[(&third, 3)]), 100),
+        queue(&song(&[(&second, 3)]), 200),
+        queue(&song(&[(&third, 3)]), 50_000),
+    ];
+
+    let render = render_offline(settings(300_000), &leveled_pads(SAMPLE_RATE), &events)
+        .expect("rates match");
+
+    // At 250 BPM a pass is 46 080 frames.
+    assert_eq!(starts_in(&render.audio), [(0, 1), (46_080, 2), (92_160, 3)]);
+    // Those replaced before they played are not counted.
+    assert_eq!(render.released_songs, 2, "the first and the second");
+}
+
+/// Changes to the list of Song Entries apply the next time the Song starts.
+#[test]
+fn issue_84_a_queued_song_changes_neither_the_number_of_entries_nor_their_repeats() {
+    let [first, second, third] =
+        [1, 2, 3].map(|number| pattern_of(1, TimeSignature::FourFour, number, &[0]));
+    let playing = song(&[(&first, 2), (&second, 1)]);
+    let unchanged = [(0, 1), (46_080, 1), (92_160, 2)];
+
+    for (queued, expected) in [
+        // Other repeats: the Song plays its own, with the edited Patterns.
+        (
+            song(&[(&third, 1), (&second, 9)]),
+            [(0, 1), (46_080, 3), (92_160, 2)],
+        ),
+        // An entry more or less: nothing changes.
+        (song(&[(&third, 2), (&third, 1), (&third, 1)]), unchanged),
+        (song(&[(&third, 2)]), unchanged),
+        (song(&[]), unchanged),
+    ] {
+        assert_eq!(
+            starts(&[play(&playing, 0, 2_500, 0), queue(&queued, 100)], 500_000),
+            expected,
+            "{queued:?}"
+        );
+    }
+
+    // A Song that can't be queued leaves an edit queued before in place.
+    let events = [
+        play(&playing, 0, 2_500, 0),
+        queue(&song(&[(&third, 2), (&second, 1)]), 100),
+        queue(&song(&[(&second, 1)]), 200),
+    ];
+    assert_eq!(starts(&events, 500_000), [(0, 1), (46_080, 3), (92_160, 2)]);
+}
+
+#[test]
+fn issue_84_stopping_hands_back_a_queued_song_that_never_plays() {
+    let [first, edited] = [1, 2].map(|number| pattern_of(1, TimeSignature::FourFour, number, &[0]));
+    let (playing, edited) = (song(&[(&first, 2)]), song(&[(&edited, 2)]));
+    // Stopped or started again before the next pass, it doesn't play the edit; nor does it play
+    // one queued while no Song plays.
+    for (end, expected) in [
+        (stop(40_000), &[(0, 1), (200_000, 1), (246_080, 1)][..]),
+        (
+            play(&playing, 0, 2_500, 40_000),
+            &[(0, 1), (40_000, 1), (86_080, 1), (200_000, 1), (246_080, 1)],
+        ),
+    ] {
+        let events = [
+            play(&playing, 0, 2_500, 0),
+            queue(&edited, 100),
+            end,
+            queue(&edited, 150_000),
+            play(&playing, 0, 2_500, 200_000),
+        ];
+
+        let render = |length| {
+            render_offline(settings(length), &leveled_pads(SAMPLE_RATE), &events)
+                .expect("rates match")
+        };
+
+        assert_eq!(starts_in(&render(400_000).audio), expected);
+        for length in [40_001, 400_000] {
+            assert_eq!(render(length).released_songs, 1, "in {length} frames");
+        }
+    }
+}
+
+#[test]
+fn issue_84_an_edit_of_the_song_leaves_a_pattern_that_plays_in_a_loop_unchanged() {
+    let [looping, edited] =
+        [1, 2].map(|number| pattern_of(1, TimeSignature::FourFour, number, &[0]));
+    let events = [
+        play(&song(&[(&looping, 1)]), 0, 2_500, 0),
+        PadEvent::CountIn {
+            pattern: looping,
+            tempo: tempo(2_500),
+            at: OutputFrame(0),
+        },
+        queue(&song(&[(&edited, 1)]), 50_000),
+    ];
+
+    // The Count-in clicks from frame 0 to 36 000: what follows is the Pattern alone.
+    let output = render_offline(settings(150_000), &leveled_pads(SAMPLE_RATE), &events)
+        .expect("rates match")
+        .audio;
+
+    for frame in [46_080, 92_160, 138_240] {
+        assert_eq!(output.frames()[frame], [LEVELS[0]; 2], "frame {frame}");
+    }
+}
+
+#[test]
+fn issue_84_new_playback_and_a_stop_release_voices_that_play_out_after_the_songs_end() {
+    // The One-shot Pad starts at frame 23 040 with a Chop of 60 000 frames, and the Song ends
+    // at 46 080: it would sound until 83 040.
+    let empty = pattern_of(1, TimeSignature::FourFour, 1, &[]);
+    for next in [
+        stop(60_000),
+        play(&song(&[(&empty, 1)]), 0, 2_500, 60_000),
+        PadEvent::CountIn {
+            pattern: empty,
+            tempo: tempo(2_500),
+            at: OutputFrame(60_000),
+        },
+    ] {
+        let events = [
+            PadEvent::SetMetronome {
+                metronome: Metronome {
+                    on: false,
+                    volume: f32::NEG_INFINITY,
+                },
+                at: OutputFrame(0),
+            },
+            play(&sustained_song(), 0, 2_500, 0),
+            next,
+        ];
+
+        let levels = levels(&sustained_pads(), &events, 100_000);
+
+        assert_eq!(
+            levels[levels.len() - 2..],
+            [(46_080, ONE_SHOT), (60_000, 0.0)]
+        );
+    }
+}
+
+/// Drives [`Engine`] directly, which the maintainer approved under ADR-0010 for this test:
+/// the offline render has no event that changes Pad Settings.
+#[test]
+fn issue_84_a_one_shot_pad_turned_gate_after_the_songs_end_releases_the_voice_at_once() {
+    let a3 = pad(3);
+    let pads = sustained_pads();
+    let mut engine = Engine::new(SAMPLE_RATE, pads.clone()).expect("rates match");
+    let mut out = vec![[0.0; 2]; 60_000];
+
+    assert_eq!(engine.play_song(sustained_song(), 0, tempo(2_500)), None);
+    engine.process(&mut out);
+    assert_eq!(out[59_999], [ONE_SHOT; 2], "it plays out");
+    engine.set_pad_settings(
+        a3,
+        PadSettings {
+            trigger_mode: TriggerMode::Gate,
+            ..pads[a3].settings
+        },
+    );
+    engine.process(&mut out);
+
+    assert_eq!(out[0], [0.0; 2]);
+}
+
 #[test]
 fn issue_84_a_count_in_replaces_the_song_that_plays() {
     let entry = pattern_of(1, TimeSignature::FourFour, 1, &[0, 960, 1_920]);
@@ -659,7 +895,11 @@ fn m2_ac_17_the_song_renders_the_same_audio_at_any_buffer_size() {
         vec![hit(1, 0, 5_000), hit(2, 1_000, 240), hit(3, 2_000, 240)],
     );
     // At 250 BPM the first entry ends at 80 640, a multiple of 128.
-    let song = song(&[(&first, 2), (&second, 1)]);
+    let playing = song(&[(&first, 2), (&second, 1)]);
+    let straight = pattern_of(1, TimeSignature::SevenEight, 1, &[0, 240, 3_000]);
+    let first_edited = song(&[(&straight, 2), (&second, 1)]);
+    let longer = pattern_of(1, TimeSignature::FourFour, 2, &[0, 3_600]);
+    let second_edited = song(&[(&straight, 2), (&longer, 1)]);
     let events = [
         PadEvent::SetMetronome {
             metronome: Metronome {
@@ -668,14 +908,17 @@ fn m2_ac_17_the_song_renders_the_same_audio_at_any_buffer_size() {
             },
             at: OutputFrame(0),
         },
-        play(&song, 0, 2_500, 0),
+        play(&playing, 0, 2_500, 0),
         press(1, 80_640),
         PadEvent::SetTempo {
             tempo: tempo(937),
             at: OutputFrame(90_001),
         },
+        // In the first pass, and at the frame the first entry ends.
+        queue(&first_edited, 100),
+        queue(&second_edited, 80_640),
         release(1, 170_001),
-        play(&song, 1, 1_201, 250_001),
+        play(&playing, 1, 1_201, 250_001),
         stop(300_001),
     ];
     let render = |buffer_size| {

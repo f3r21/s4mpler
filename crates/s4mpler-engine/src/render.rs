@@ -49,6 +49,10 @@ pub enum PadEvent {
         tempo: ProjectTempo,
         at: OutputFrame,
     },
+    /// The edited Patterns of `song` are queued at `at`, as [`Engine::queue_song`] does: they
+    /// play from the next pass of the playing Song. At the frame a pass starts, they still
+    /// make that pass. Does nothing when no Song plays.
+    QueueSong { song: Song, at: OutputFrame },
     /// `pattern` starts at `at` with a Count-in, at `tempo`, in place of any Pattern or Song
     /// that plays.
     CountIn {
@@ -74,6 +78,7 @@ impl PadEvent {
             | Self::SetTempo { at, .. }
             | Self::StopPlayback { at }
             | Self::PlaySong { at, .. }
+            | Self::QueueSong { at, .. }
             | Self::CountIn { at, .. }
             | Self::SetMetronome { at, .. } => at,
         }
@@ -106,13 +111,18 @@ pub struct OfflineRender {
     /// they were queued. A queued Pattern replaced before it played is dropped at once and
     /// not counted.
     pub released_patterns: usize,
+    /// How many Songs the engine handed back once a Song queued by [`PadEvent::QueueSong`]
+    /// played in their place, or because playback stopped or something else started while they
+    /// were queued. A queued Song replaced before it played is dropped at once and not
+    /// counted.
+    pub released_songs: usize,
 }
 
 /// Renders `length` frames of `pads`, with `events` applied at their frames, through the
 /// same processing as the audio device.
 ///
-/// Events may come in any order. Chops and Patterns the engine lets go of are counted and
-/// dropped here, off its processing, as the audio device's caller does (ADR-0005).
+/// Events may come in any order. Chops, Patterns and Songs the engine lets go of are counted
+/// and dropped here, off its processing, as the audio device's caller does (ADR-0005).
 ///
 /// # Panics
 ///
@@ -173,7 +183,7 @@ fn render(
     let mut events = events.into_iter().peekable();
 
     let mut out = vec![[0.0; 2]; length];
-    let (mut released_chops, mut released_patterns) = (0, 0);
+    let (mut released_chops, mut released_patterns, mut released_songs) = (0, 0, 0);
     // Renders `out`, then counts and drops what the engine let go of.
     let mut process = |engine: &mut Engine, out: &mut [[f32; 2]]| {
         engine.process(out);
@@ -184,6 +194,10 @@ fn render(
         if let Some(old) = engine.released_pattern() {
             drop(old);
             released_patterns += 1;
+        }
+        if let Some(old) = engine.released_song() {
+            drop(old);
+            released_songs += 1;
         }
     };
     for (index, buffer) in out.chunks_mut(buffer_size).enumerate() {
@@ -205,6 +219,7 @@ fn render(
                 PadEvent::PlaySong {
                     song, from, tempo, ..
                 } => drop(engine.play_song(song, from, tempo)),
+                PadEvent::QueueSong { song, .. } => drop(engine.queue_song(song)),
                 PadEvent::CountIn { pattern, tempo, .. } => {
                     drop(engine.count_in_pattern(pattern, tempo));
                 }
@@ -217,5 +232,6 @@ fn render(
         audio: StereoBuffer::new(settings.sample_rate, out),
         released_chops,
         released_patterns,
+        released_songs,
     })
 }
