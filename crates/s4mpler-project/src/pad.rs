@@ -76,17 +76,17 @@ pub struct Pad {
     pub settings: PadSettings,
 }
 
-/// A Pad Setting value outside its range.
+/// A value outside its range.
 #[derive(Debug, thiserror::Error)]
 #[error("{setting} {value} is outside {min} to {max}")]
 pub struct OutOfRange {
-    setting: &'static str,
-    value: f64,
-    min: f64,
-    max: f64,
+    pub(crate) setting: &'static str,
+    pub(crate) value: f64,
+    pub(crate) min: f64,
+    pub(crate) max: f64,
 }
 
-/// Defines a Pad Setting newtype that holds only values in `min..=max`.
+/// Defines a newtype that holds only values in `min..=max`.
 macro_rules! bounded {
     ($(#[$doc:meta])* $name:ident($repr:ty, $repr_name:literal), $setting:literal, $min:expr, $max:expr, $default:expr) => {
         $(#[$doc])*
@@ -142,6 +142,8 @@ macro_rules! bounded {
         }
     };
 }
+
+pub(crate) use bounded;
 
 bounded!(
     /// Pan from L100 (−100) through centre (0) to R100 (100).

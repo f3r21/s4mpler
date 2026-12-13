@@ -218,7 +218,7 @@ impl App {
             selected,
             bank,
         }) {
-            Ok(()) => {
+            Ok(_) => {
                 self.chop_message = None;
                 if let Some(pad) = pad {
                     self.pad_area.select(pad);
