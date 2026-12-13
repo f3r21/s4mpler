@@ -550,6 +550,7 @@ impl Engine {
     /// at the frame of its tick; Hits at the same frame start in Pad order, after the
     /// presses at that frame. Returns the Pattern played before, if any: the caller
     /// drops it off the audio thread (ADR-0005).
+    #[must_use = "the Pattern played before must be dropped off the audio thread (ADR-0005)"]
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn play_pattern(&mut self, pattern: Pattern, tempo: ProjectTempo) -> Option<Pattern> {
         real_time(|| {

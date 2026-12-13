@@ -119,7 +119,7 @@ fn render(
         }
     }
     if let Some((pattern, tempo)) = pattern {
-        engine.play_pattern(pattern.clone(), tempo);
+        drop(engine.play_pattern(pattern.clone(), tempo));
     }
     let mut events = events.to_vec();
     events.sort_by_key(|event| event.at());
