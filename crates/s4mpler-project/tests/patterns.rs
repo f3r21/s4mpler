@@ -317,8 +317,8 @@ fn m2_ac_20_set_hit_length_undoes_and_redoes() {
 #[test]
 fn velocity_is_1_to_127() {
     assert!(Velocity::new(0).is_err());
-    assert_eq!(Velocity::MIN.get(), 1);
-    assert_eq!(Velocity::MAX.get(), 127);
+    assert!(Velocity::new(1).is_ok());
+    assert!(Velocity::new(127).is_ok());
     assert!(Velocity::new(128).is_err());
 }
 
@@ -331,7 +331,7 @@ fn m2_ac_16_m2_ac_20_shortening_a_pattern_removes_the_hits_past_its_end_and_undo
         bars: Bars::new(count).expect("1 to 4 bars"),
     };
     let longer = open.apply(set_bars(4)).expect("4 bars");
-    assert_eq!(longer.hits_removed, 0);
+    assert_eq!(longer.hits_past_end, 0);
     // Two bars of 4/4 end at tick 7680, four at 15360.
     let all = [
         hit(0, a1),
@@ -346,7 +346,7 @@ fn m2_ac_16_m2_ac_20_shortening_a_pattern_removes_the_hits_past_its_end_and_undo
 
     let shorter = open.apply(set_bars(2)).expect("2 bars");
 
-    assert_eq!(shorter.hits_removed, 3);
+    assert_eq!(shorter.hits_past_end, 3);
     assert_eq!(hits(&open, pattern), &all[..2]);
     assert!(open.undo());
     assert_eq!(hits(&open, pattern), all);
@@ -376,7 +376,7 @@ fn m2_ac_16_m2_ac_20_changing_the_time_signature_removes_the_hits_past_the_new_e
 
         let applied = open.apply(set(time_signature)).expect("Time Signature");
 
-        assert_eq!(applied.hits_removed, 7 - kept, "{time_signature:?}");
+        assert_eq!(applied.hits_past_end, 7 - kept, "{time_signature:?}");
         assert_eq!(hits(&open, pattern), &all[..kept], "{time_signature:?}");
         assert!(open.undo());
         assert_eq!(hits(&open, pattern), all, "{time_signature:?} undone");
@@ -396,13 +396,14 @@ fn m2_ac_16_only_hits_past_a_new_end_count_as_removed() {
 
     let applied = open.apply(remove).expect("remove Hit");
 
-    assert_eq!(applied.hits_removed, 0);
+    assert_eq!(applied.hits_past_end, 0);
 }
 
 #[test]
 fn bars_are_1_to_4() {
     assert!(Bars::new(0).is_err());
-    assert_eq!((Bars::MIN.get(), Bars::MAX.get()), (1, 4));
+    assert!(Bars::new(1).is_ok());
+    assert!(Bars::new(4).is_ok());
     assert!(Bars::new(5).is_err());
 }
 
@@ -430,8 +431,8 @@ fn m2_ac_20_set_swing_undoes_and_redoes() {
 #[test]
 fn swing_is_50_to_75_percent() {
     assert!(SwingAmount::new(49).is_err());
-    let range = (SwingAmount::MIN.get(), SwingAmount::MAX.get());
-    assert_eq!(range, (50, 75));
+    assert!(SwingAmount::new(50).is_ok());
+    assert!(SwingAmount::new(75).is_ok());
     assert!(SwingAmount::new(76).is_err());
 }
 

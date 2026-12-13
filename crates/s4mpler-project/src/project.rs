@@ -58,54 +58,35 @@ pub enum Edit {
         end: SourceFrames,
     },
     /// Removes the Chop of `pad`; its Pad Settings stay.
-    DeleteChop {
-        pad: PadId,
-    },
+    DeleteChop { pad: PadId },
     /// Swaps the Chops and Pad Settings of two Pads. Onto an empty Pad, this moves the
     /// Chop and its Pad Settings there and leaves `from` empty with default Pad
     /// Settings.
-    MovePad {
-        from: PadId,
-        to: PadId,
-    },
+    MovePad { from: PadId, to: PadId },
     /// Replaces the Pad Settings of `pad`.
-    SetPadSettings {
-        pad: PadId,
-        settings: PadSettings,
-    },
+    SetPadSettings { pad: PadId, settings: PadSettings },
     /// Adds an empty Pattern after the others, with the id that
     /// [`Project::next_pattern_id`] gives.
     CreatePattern,
     /// Adds a copy of a Pattern after it, with the id that [`Project::next_pattern_id`]
     /// gives and "copy" added to its name.
     DuplicatePattern(PatternId),
-    RenamePattern {
-        pattern: PatternId,
-        name: String,
-    },
+    /// Renames a Pattern. Names need not be unique.
+    RenamePattern { pattern: PatternId, name: String },
     /// Removes a Pattern. The last one can't be removed.
     DeletePattern(PatternId),
     /// Sets the length of a Pattern and removes the Hits past its new end.
-    SetPatternBars {
-        pattern: PatternId,
-        bars: Bars,
-    },
+    SetPatternBars { pattern: PatternId, bars: Bars },
     /// Sets the Time Signature of a Pattern and removes the Hits past its new end.
     SetTimeSignature {
         pattern: PatternId,
         time_signature: TimeSignature,
     },
     /// Replaces the Swing of a Pattern. Its Hits keep their positions.
-    SetSwing {
-        pattern: PatternId,
-        swing: Swing,
-    },
+    SetSwing { pattern: PatternId, swing: Swing },
     /// Adds `hit` to a Pattern. It starts before the Pattern ends, lasts at least 1 tick,
     /// and its Pad has no Hit at the same tick.
-    AddHit {
-        pattern: PatternId,
-        hit: Hit,
-    },
+    AddHit { pattern: PatternId, hit: Hit },
     /// Removes the Hit of `pad` at `tick`.
     RemoveHit {
         pattern: PatternId,
@@ -126,7 +107,9 @@ pub enum Edit {
         tick: Ticks,
         length: Ticks,
     },
+    /// Sets the Project Tempo.
     SetProjectTempo(ProjectTempo),
+    /// Sets how loud the Metronome clicks.
     SetMetronomeVolume(Volume),
 }
 
@@ -134,7 +117,7 @@ pub enum Edit {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Applied {
     /// How many Hits it removed because they were past the Pattern's new end.
-    pub hits_removed: usize,
+    pub hits_past_end: usize,
 }
 
 /// Why an edit was refused. A refused edit leaves the Project unchanged.
@@ -189,7 +172,7 @@ impl Undo {
     /// What the edit this undoes did besides what it asked for.
     pub(crate) fn applied(&self) -> Applied {
         Applied {
-            hits_removed: match self {
+            hits_past_end: match self {
                 Self::RestorePattern { hits_past_end, .. } => *hits_past_end,
                 _ => 0,
             },
