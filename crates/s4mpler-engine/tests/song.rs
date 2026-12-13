@@ -8,8 +8,8 @@ use std::time::Duration;
 use s4mpler_engine::{
     Bank, Bars, Engine, FrameCount, Hit, Metronome, OutputFrame, PadEvent, PadId, PadSettings,
     Pads, Pattern, ProjectTempo, RenderSettings, Repeats, SampleRate, Song, SongEntry,
-    StereoBuffer, Swing, SwingAmount, SwingResolution, Tick, TickCount, TimeSignature, TriggerMode,
-    Velocity, VoiceMode, render_offline, render_pattern_offline,
+    SongProgress, StereoBuffer, Swing, SwingAmount, SwingResolution, Tick, TickCount,
+    TimeSignature, TriggerMode, Velocity, VoiceMode, render_offline, render_pattern_offline,
 };
 use support::{LEVELS, assert_frame_of_tenth_ticks, level_changes, starts_in};
 
@@ -939,4 +939,193 @@ fn m2_ac_17_the_song_renders_the_same_audio_at_any_buffer_size() {
             "buffers of {buffer_size} frames sound different from buffers of 128"
         );
     }
+}
+
+/// An engine that plays `song` from its first entry at 250 BPM, where a tick is 12 frames.
+///
+/// The tests of #106 drive [`Engine`] directly, which the maintainer approved under ADR-0010
+/// for that ticket: the offline render returns only audio, not what the engine reports.
+fn engine_playing(song: &Song) -> Engine {
+    let mut engine = Engine::new(SAMPLE_RATE, sustained_pads()).expect("rates match");
+    assert_eq!(engine.play_song(song.clone(), 0, tempo(2_500)), None);
+    engine
+}
+
+/// What `engine` reports about the Song after one buffer of `frames` frames.
+fn progress_after(engine: &mut Engine, frames: usize) -> Option<SongProgress> {
+    engine.process(&mut vec![[0.0; 2]; frames]);
+    engine.song_progress()
+}
+
+/// The report while the `repeat`th pass of the Song Entry at index `entry` plays.
+fn playing(entry: usize, repeat: u8) -> Option<SongProgress> {
+    Some(SongProgress::Playing { entry, repeat })
+}
+
+#[test]
+fn issue_106_the_engine_reports_each_entry_and_each_repeat_of_it_from_the_chosen_entry_on() {
+    let four_four = pattern_of(1, TimeSignature::FourFour, 1, &[0]);
+    let seven_eight = pattern_of(1, TimeSignature::SevenEight, 2, &[0]);
+    // The same Pattern in two entries in a row: each of them is reported.
+    let song = song(&[(&four_four, 2), (&seven_eight, 1), (&seven_eight, 3)]);
+    let all = [
+        playing(0, 1),
+        playing(0, 2),
+        playing(1, 1),
+        playing(2, 1),
+        playing(2, 2),
+        playing(2, 3),
+        Some(SongProgress::Ended),
+    ];
+
+    for (from, expected) in [(0, &all[..]), (1, &all[2..]), (2, &all[3..])] {
+        let mut engine = Engine::new(SAMPLE_RATE, sustained_pads()).expect("rates match");
+        assert_eq!(engine.song_progress(), None, "nothing played yet");
+        assert_eq!(engine.play_song(song.clone(), from, tempo(2_500)), None);
+
+        let mut reports = vec![engine.song_progress()];
+        for _ in 0..2_500 {
+            reports.push(progress_after(&mut engine, 128));
+        }
+        reports.dedup();
+
+        assert_eq!(reports, expected, "from the entry at index {from}");
+    }
+}
+
+/// Two passes of a bar of 4/4, then one of 3/4: they start at frames 0, 46 080 and 92 160, and
+/// the Song ends at 126 720.
+fn two_entries() -> Song {
+    let first = pattern_of(1, TimeSignature::FourFour, 1, &[0, 960]);
+    let second = pattern_of(1, TimeSignature::ThreeFour, 2, &[0]);
+    song(&[(&first, 2), (&second, 1)])
+}
+
+#[test]
+fn issue_106_the_report_changes_with_the_buffer_that_renders_the_frame_of_the_change() {
+    for (change, before, after) in [
+        (46_080, playing(0, 1), playing(0, 2)),
+        (92_160, playing(0, 2), playing(1, 1)),
+        (126_720, playing(1, 1), Some(SongProgress::Ended)),
+    ] {
+        // Where the frame of the change is in a buffer of 128 frames: at its start, in the
+        // middle, the last one, and the first one after it.
+        for (offset, in_the_buffer) in [(0, after), (64, after), (127, after), (128, before)] {
+            let mut engine = engine_playing(&two_entries());
+
+            let reports = [change - offset, 128, 128].map(|n| progress_after(&mut engine, n));
+
+            assert_eq!(
+                reports,
+                [before, in_the_buffer, after],
+                "frame {change} at {offset} in the buffer"
+            );
+        }
+    }
+}
+
+#[test]
+fn issue_106_the_song_is_reported_ended_while_one_shot_voices_play_out_and_after() {
+    // The Song ends at frame 46 080, and the One-shot Pad sounds until 83 040.
+    let mut engine = engine_playing(&sustained_song());
+    let mut out = vec![[0.0; 2]; 60_000];
+
+    engine.process(&mut out);
+    assert_eq!(out[59_999], [ONE_SHOT; 2], "it plays out");
+    assert_eq!(engine.song_progress(), Some(SongProgress::Ended));
+
+    engine.process(&mut out);
+    assert_eq!(out[59_999], [0.0; 2], "it is over");
+    assert_eq!(engine.song_progress(), Some(SongProgress::Ended));
+}
+
+#[test]
+fn issue_106_a_stopped_or_replaced_song_is_told_apart_from_one_that_ended_by_itself() {
+    let ended = Some(SongProgress::Ended);
+    let looping = || pattern_of(4, TimeSignature::FourFour, 1, &[0]);
+    let play_song = |engine: &mut Engine, song, from| {
+        drop(engine.play_song(song, from, tempo(2_500)));
+    };
+    // What the user does, and what the engine reports from then on: when the Song still
+    // plays, and when it ended by itself before.
+    type Action<'a> = &'a dyn Fn(&mut Engine);
+    let actions: [(&str, Action, _, _); 6] = [
+        ("stop", &|engine| engine.stop_playback(), None, ended),
+        (
+            "play a Pattern",
+            &|engine| drop(engine.play_pattern(looping(), tempo(2_500))),
+            None,
+            None,
+        ),
+        (
+            "count in",
+            &|engine| drop(engine.count_in_pattern(looping(), tempo(2_500))),
+            None,
+            None,
+        ),
+        (
+            "play an empty Song",
+            &|engine| play_song(engine, song(&[]), 0),
+            None,
+            None,
+        ),
+        (
+            "play from an entry that does not exist",
+            &|engine| play_song(engine, two_entries(), 2),
+            None,
+            None,
+        ),
+        (
+            "play the Song again",
+            &|engine| play_song(engine, two_entries(), 1),
+            playing(1, 1),
+            playing(1, 1),
+        ),
+    ];
+
+    for (name, action, after_playing, after_the_end) in actions {
+        for (frames, before, expected) in [
+            (50_000, playing(0, 2), after_playing),
+            (130_000, ended, after_the_end),
+        ] {
+            let mut engine = engine_playing(&two_entries());
+            assert_eq!(progress_after(&mut engine, frames), before);
+
+            action(&mut engine);
+
+            // At once, after the next buffer and, in a Pattern, after the Count-in.
+            assert_eq!(engine.song_progress(), expected, "{name} at {frames}");
+            for frames in [128, 20_000] {
+                let reported = progress_after(&mut engine, frames);
+                assert_eq!(reported, expected, "{name}, {frames} frames later");
+            }
+        }
+    }
+}
+
+#[test]
+fn issue_106_an_edit_queued_or_taken_up_leaves_the_entry_and_the_repeat_reported() {
+    let edited = pattern_of(1, TimeSignature::ThreeFour, 3, &[0]);
+    let mut engine = engine_playing(&two_entries());
+    assert_eq!(progress_after(&mut engine, 50_000), playing(0, 2));
+
+    // The Song keeps its own repeats, whatever the ones queued.
+    let queued = song(&[(&edited, 1), (&edited, 9)]);
+    assert_eq!(engine.queue_song(queued), None);
+    assert_eq!(engine.song_progress(), playing(0, 2), "queued");
+    assert_eq!(progress_after(&mut engine, 42_000), playing(0, 2));
+
+    // The edit plays from the second entry, at frame 92 160 and for 34 560 frames.
+    assert_eq!(
+        progress_after(&mut engine, 1_000),
+        playing(1, 1),
+        "taken up"
+    );
+    assert!(engine.released_song().is_some());
+    assert_eq!(engine.song_progress(), playing(1, 1), "handed back");
+    assert_eq!(progress_after(&mut engine, 33_000), playing(1, 1));
+    assert_eq!(
+        progress_after(&mut engine, 1_000),
+        Some(SongProgress::Ended)
+    );
 }
