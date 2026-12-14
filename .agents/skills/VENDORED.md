@@ -9,6 +9,8 @@ Owned by this repository; edit them like code.
 - `rust-ground-truth`: how to confirm crate and std APIs, versions and features.
 - `rust-guidelines`: how to apply the vendored Pragmatic Rust Guidelines.
 - `ui-widget`: how to build UI from the design system in `design/` (ADR-0012).
+- `land-ticket`: open a ticket's pull request, wait for the required checks, merge when green.
+- `after-merge`: return the clone to a clean, current `master` after a merge.
 
 ## Vendored from mattpocock/skills
 
@@ -16,7 +18,7 @@ Owned by this repository; edit them like code.
 - Licence: MIT, see `LICENSE-mattpocock-skills`
 - Refresh: `scripts/sync-vendored.sh skills <commit-sha>`, then review the diff. Edit them only through a refresh, so local changes are never lost.
 
-- `skills/engineering/code-review`
+- `skills/engineering/code-review`, installed as `ticket-review`: upstream's name hides Claude Code's built-in `/code-review`. `scripts/sync-vendored.sh` renames it and rewrites the other vendored skills' references.
 - `skills/engineering/codebase-design`
 - `skills/engineering/diagnosing-bugs`
 - `skills/engineering/domain-modeling`
