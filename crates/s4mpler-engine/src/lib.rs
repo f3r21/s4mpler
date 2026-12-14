@@ -9,10 +9,15 @@
 
 mod audio;
 mod engine;
+mod pad;
 mod render;
 mod test_sound;
 
 pub use audio::{FrameCount, OutputFrame, SampleRate, StereoBuffer};
-pub use engine::{Engine, EngineError};
+pub use engine::{Engine, EngineError, MAX_VOICES};
+pub use pad::{
+    Bank, ChokeGroup, Filter, FilterType, PAD_COUNT, PADS_PER_BANK, Pad, PadId, PadSettings, Pads,
+    TriggerMode, VoiceMode,
+};
 pub use render::{PadEvent, RenderSettings, render_offline};
 pub use test_sound::test_sound;

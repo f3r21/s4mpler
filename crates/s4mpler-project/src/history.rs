@@ -1,0 +1,88 @@
+//! An open Project with its undo and redo history.
+
+use std::collections::VecDeque;
+use std::path::Path;
+
+use crate::project::Undo;
+use crate::{Edit, EditError, Project, ProjectFileError};
+
+/// How many edits the history can undo.
+pub const HISTORY_DEPTH: usize = 200;
+
+/// A Project being edited: every change goes through [`OpenProject::apply`], so it can
+/// be undone and redone. Loading a Project starts with an empty history.
+#[derive(Debug)]
+pub struct OpenProject {
+    project: Project,
+    /// Applied edits, oldest first, each with what undoes it.
+    undo: VecDeque<(Edit, Undo)>,
+    /// Undone edits, most recently undone last.
+    redo: Vec<Edit>,
+}
+
+impl OpenProject {
+    /// Opens `project` with an empty history.
+    #[must_use]
+    pub fn new(project: Project) -> Self {
+        Self {
+            project,
+            undo: VecDeque::new(),
+            redo: Vec::new(),
+        }
+    }
+
+    /// Loads the Project saved in `folder`, with an empty history.
+    pub fn load(folder: &Path) -> Result<Self, ProjectFileError> {
+        Project::load(folder).map(Self::new)
+    }
+
+    /// Saves the Project into `folder`; see [`Project::save`].
+    pub fn save(&self, folder: &Path) -> Result<(), ProjectFileError> {
+        self.project.save(folder)
+    }
+
+    /// The Project in its current state.
+    #[must_use]
+    pub fn project(&self) -> &Project {
+        &self.project
+    }
+
+    /// Applies `edit` and records it in the history, dropping the oldest edit past
+    /// [`HISTORY_DEPTH`] and everything that could be redone. A refused edit changes
+    /// neither the Project nor the history.
+    pub fn apply(&mut self, edit: Edit) -> Result<(), EditError> {
+        let undo = self.project.apply(&edit)?;
+        self.record(edit, undo);
+        self.redo.clear();
+        Ok(())
+    }
+
+    /// Undoes the most recent edit. Returns `false` when there is none.
+    pub fn undo(&mut self) -> bool {
+        let Some((edit, undo)) = self.undo.pop_back() else {
+            return false;
+        };
+        self.project.revert(undo);
+        self.redo.push(edit);
+        true
+    }
+
+    /// Redoes the most recently undone edit. Returns `false` when there is none.
+    pub fn redo(&mut self) -> bool {
+        let Some(edit) = self.redo.pop() else {
+            return false;
+        };
+        let undo = self.project.apply(&edit).expect(
+            "an undone edit applies again: the Project is back in the state it first applied to",
+        );
+        self.record(edit, undo);
+        true
+    }
+
+    fn record(&mut self, edit: Edit, undo: Undo) {
+        if self.undo.len() == HISTORY_DEPTH {
+            self.undo.pop_front();
+        }
+        self.undo.push_back((edit, undo));
+    }
+}

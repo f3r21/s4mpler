@@ -10,4 +10,4 @@ An on/off switch drawn as a button with a square LED: the LED is `signal` when o
 
 **Use.** Independent on/off Pad Settings (Loop, Reverse) and the Metronome. Choices between named modes use `Segmented` instead.
 
-**egui.** `LedToggle::new(&mut bool, label)`; AccessKit role `ToggleButton`.
+**egui.** `LedToggle::new(&mut bool, label).enabled(bool)`; AccessKit role `Button` with its toggled state (AccessKit 0.25 has no `ToggleButton` role).

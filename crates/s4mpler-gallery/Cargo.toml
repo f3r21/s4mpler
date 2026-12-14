@@ -1,0 +1,16 @@
+[package]
+name = "s4mpler-gallery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "accesskit"] }
+s4mpler-ui.workspace = true
+
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["wgpu", "snapshot"] }
+serde_json = "1.0.157"

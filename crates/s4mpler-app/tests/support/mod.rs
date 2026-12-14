@@ -3,32 +3,235 @@
 //! Engine processing runs under `assert_no_alloc` in tests (ADR-0005): with the
 //! allocator below, a heap allocation or deallocation inside it aborts the test binary.
 
+// Each test binary uses its own part of the support.
+#![allow(dead_code, unused_imports)]
+
 pub mod simulated_device;
 #[path = "../../../s4mpler-engine/tests/support/wav.rs"]
 pub mod wav;
 
+use std::path::{Path, PathBuf};
+
 use egui_kittest::{Harness, HarnessBuilder};
-use s4mpler_app::App;
+use s4mpler_app::{App, ProjectDialogs, SourceAudio, WINDOW_SIZE};
+use s4mpler_engine::test_sound;
+use s4mpler_project::{
+    Bank, Channels, Chop, ContentHash, Edit, OpenProject, PadId, Project, Source, SourceFrames,
+    SourceId,
+};
 pub use simulated_device::{BUFFER_FRAMES, SimulatedDevice};
 
 #[global_allocator]
 static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
-/// The app as it starts, on `device`. Its renderer starts only if the test takes a snapshot.
+/// The app as it starts, on `device`, with the default settings. Its renderer starts
+/// only if the test takes a snapshot.
 pub fn start_app(device: &SimulatedDevice) -> Harness<'static, App> {
-    start_app_with(Harness::builder(), device)
+    start_app_on(device.host(), None)
+}
+
+/// The app as it starts, on `host`, with the settings stored at `settings`, or the
+/// defaults (not stored) when it is `None`.
+pub fn start_app_on(host: cpal::Host, settings: Option<PathBuf>) -> Harness<'static, App> {
+    start_app_with(Harness::builder(), move |cc| {
+        App::new(
+            cc,
+            host,
+            settings,
+            never_written_folder(),
+            Box::new(Vec::new),
+        )
+    })
+}
+
+/// A Project whose one Source is the M0 test sound, 250 ms at 48 kHz, with a Chop of the
+/// whole of it on Pad A1, and the Source's audio: what M0's tests press `1` to hear, now
+/// that no sound is loaded outside the Project.
+pub fn test_sound_project() -> (Project, SourceAudio) {
+    let audio = test_sound();
+    let id = SourceId(0);
+    let length = SourceFrames(audio.frames().len() as u64);
+    let mut project = OpenProject::new(Project::new());
+    project
+        .apply(Edit::AddSource(Source {
+            id,
+            file_name: "test sound.wav".to_owned(),
+            content_hash: ContentHash("test sound".to_owned()),
+            sample_rate: audio.sample_rate().hz(),
+            channels: Channels::Stereo,
+            length,
+        }))
+        .expect("the Source is new");
+    let a1 = PadId::new(Bank::A, 1).expect("1 is a Pad number");
+    project
+        .apply(Edit::CreateChop {
+            chop: Chop {
+                source: id,
+                start: SourceFrames(0),
+                end: length,
+            },
+            selected: a1,
+            bank: Bank::A,
+        })
+        .expect("Pad A1 is empty");
+    (project.project().clone(), SourceAudio::from([(id, audio)]))
+}
+
+/// The app opened with [`test_sound_project`] on `host`, with the settings stored at
+/// `settings`, or the defaults (not stored) when it is `None`.
+pub fn start_app_with_test_sound_on(
+    host: cpal::Host,
+    settings: Option<PathBuf>,
+) -> Harness<'static, App> {
+    let (project, sources) = test_sound_project();
+    start_app_with(Harness::builder(), move |cc| {
+        App::with_project(
+            cc,
+            host,
+            settings,
+            project,
+            &sources,
+            never_written_folder(),
+            Box::new(Vec::new),
+        )
+    })
+}
+
+/// [`start_app_with_test_sound_on`] on `device` with the default settings.
+pub fn start_app_with_test_sound(device: &SimulatedDevice) -> Harness<'static, App> {
+    start_app_with_test_sound_on(device.host(), None)
 }
 
 /// The app as it starts, on `device`, with wgpu set up from the start as eframe does,
 /// for image snapshots.
 pub fn start_app_rendered(device: &SimulatedDevice) -> Harness<'static, App> {
-    start_app_with(Harness::builder().wgpu(), device)
+    let host = device.host();
+    // No synthetic cursor: a snapshot shows the window, not where the test last clicked.
+    start_app_with(
+        Harness::builder().wgpu().with_render_cursor(false),
+        move |cc| App::new(cc, host, None, never_written_folder(), Box::new(Vec::new)),
+    )
 }
 
-fn start_app_with(builder: HarnessBuilder<App>, device: &SimulatedDevice) -> Harness<'static, App> {
+/// The app as it starts, on `device`, with its Project in `project_folder`; the file
+/// dialog of ⌘I picks `picked` every time it opens.
+pub fn start_app_in(
+    device: &SimulatedDevice,
+    project_folder: &Path,
+    picked: Vec<PathBuf>,
+) -> Harness<'static, App> {
+    start_app_in_with(Harness::builder(), device, project_folder, picked)
+}
+
+/// [`start_app_in`] drawing a box for a character no bundled font has, as the shipped
+/// app does (egui's default), where egui_kittest panics by default.
+pub fn start_app_in_drawing_missing_glyphs(
+    device: &SimulatedDevice,
+    project_folder: &Path,
+    picked: Vec<PathBuf>,
+) -> Harness<'static, App> {
+    let builder = Harness::builder().allow_missing_glyphs();
+    start_app_in_with(builder, device, project_folder, picked)
+}
+
+fn start_app_in_with(
+    builder: HarnessBuilder<App>,
+    device: &SimulatedDevice,
+    project_folder: &Path,
+    picked: Vec<PathBuf>,
+) -> Harness<'static, App> {
     let host = device.host();
+    let project_folder = project_folder.to_owned();
+    start_app_with(builder, move |cc| {
+        App::new(
+            cc,
+            host,
+            None,
+            project_folder,
+            Box::new(move || picked.clone()),
+        )
+    })
+}
+
+/// The app as [`start_app_in`] starts it, with `dialogs` answering New, Open, Save and
+/// Save As.
+pub fn start_app_with_dialogs(
+    device: &SimulatedDevice,
+    project_folder: &Path,
+    picked: Vec<PathBuf>,
+    dialogs: ProjectDialogs,
+) -> Harness<'static, App> {
+    let host = device.host();
+    let project_folder = project_folder.to_owned();
+    start_app_with(Harness::builder(), move |cc| {
+        App::new(
+            cc,
+            host,
+            None,
+            project_folder,
+            Box::new(move || picked.clone()),
+        )
+        .map(|app| app.with_project_dialogs(dialogs))
+    })
+}
+
+/// The app opened with `project`, whose Sources hold `sources`, on `device`.
+pub fn start_app_with_project(
+    device: &SimulatedDevice,
+    project: Project,
+    sources: SourceAudio,
+) -> Harness<'static, App> {
+    let host = device.host();
+    start_app_with(Harness::builder(), move |cc| {
+        App::with_project(
+            cc,
+            host,
+            None,
+            project,
+            &sources,
+            never_written_folder(),
+            Box::new(Vec::new),
+        )
+    })
+}
+
+/// [`start_app_with_project`] with wgpu set up from the start, for image snapshots.
+pub fn start_app_with_project_rendered(
+    device: &SimulatedDevice,
+    project: Project,
+    sources: SourceAudio,
+) -> Harness<'static, App> {
+    let host = device.host();
+    // No synthetic cursor: a snapshot shows the window, not where the test last clicked.
+    start_app_with(
+        Harness::builder().wgpu().with_render_cursor(false),
+        move |cc| {
+            App::with_project(
+                cc,
+                host,
+                None,
+                project,
+                &sources,
+                never_written_folder(),
+                Box::new(Vec::new),
+            )
+        },
+    )
+}
+
+/// A Project folder for tests that import nothing: the app writes into its Project
+/// folder only when a Source is imported.
+fn never_written_folder() -> PathBuf {
+    std::env::temp_dir().join("s4mpler-tests-never-written.s4mpler")
+}
+
+fn start_app_with(
+    builder: HarnessBuilder<App>,
+    open: impl FnOnce(&eframe::CreationContext<'_>) -> anyhow::Result<App> + 'static,
+) -> Harness<'static, App> {
     let mut harness = builder
-        .build_eframe(move |cc| App::new(cc, &host).expect("the app opens the simulated device"));
+        .with_size(WINDOW_SIZE)
+        .build_eframe(move |cc| open(cc).expect("the app opens the simulated device"));
     harness.run();
     harness
 }
