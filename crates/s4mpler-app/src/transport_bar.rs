@@ -147,10 +147,11 @@ impl App {
             let mut settings = shown;
             ui.add_space(between_groups);
             label(ui, "TEMPO");
-            let mut bpm = f32::from(shown.tempo.tenths()) / 10.0;
-            let default = f32::from(ProjectTempo::default().tenths()) / 10.0;
-            let tempo = Readout::editable("Tempo", &mut bpm, Unit::Bpm, 40.0..=250.0)
-                .adjustable(default, 1.0);
+            let in_bpm = |tempo: ProjectTempo| f32::from(tempo.tenths()) / 10.0;
+            let mut bpm = in_bpm(shown.tempo);
+            let range = in_bpm(ProjectTempo::MIN)..=in_bpm(ProjectTempo::MAX);
+            let tempo = Readout::editable("Tempo", &mut bpm, Unit::Bpm, range)
+                .adjustable(in_bpm(ProjectTempo::default()), 1.0);
             let tempo = readout(ui, component.transport_tempo_w, tempo);
             settings.tempo =
                 ProjectTempo::from_tenths((bpm * 10.0).round() as u16).unwrap_or(shown.tempo);

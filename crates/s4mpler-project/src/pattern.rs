@@ -22,16 +22,22 @@ pub struct ProjectTempo {
 }
 
 impl ProjectTempo {
-    /// The tempo of `tenths` tenths of a BPM, or an error when it is outside 400 to 2500.
+    /// The slowest tempo, 40.0 BPM.
+    pub const MIN: Self = Self { tenths: 400 };
+    /// The fastest tempo, 250.0 BPM.
+    pub const MAX: Self = Self { tenths: 2_500 };
+
+    /// The tempo of `tenths` tenths of a BPM, or an error when it is outside
+    /// [`Self::MIN`] to [`Self::MAX`].
     pub fn from_tenths(tenths: u16) -> Result<Self, OutOfRange> {
-        if (400..=2_500).contains(&tenths) {
+        if (Self::MIN.tenths..=Self::MAX.tenths).contains(&tenths) {
             Ok(Self { tenths })
         } else {
             Err(OutOfRange {
                 setting: "Project Tempo",
                 value: f64::from(tenths) / 10.0,
-                min: 40.0,
-                max: 250.0,
+                min: f64::from(Self::MIN.tenths) / 10.0,
+                max: f64::from(Self::MAX.tenths) / 10.0,
             })
         }
     }
