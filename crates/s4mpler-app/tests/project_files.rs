@@ -1464,6 +1464,139 @@ fn unsaved_changes_a_hit_drag_in_progress_counts_as_unsaved_and_ends_with_the_pr
     );
 }
 
+/// Presses (`true`) or releases the primary button at `pos`.
+fn pointer_button(harness: &mut Harness<'_, App>, pos: egui::Pos2, pressed: bool) {
+    harness.event(egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    });
+    harness.run();
+}
+
+fn pointer_to(harness: &mut Harness<'_, App>, pos: egui::Pos2) {
+    harness.event(egui::Event::PointerMoved(pos));
+    harness.run();
+}
+
+/// New and Open during a drag of a Fader, answered with Don't Save, leave the Project that
+/// opens as it is (#143).
+#[test]
+fn unsaved_changes_dont_save_during_a_fader_drag_doesnt_change_the_project_that_opens() {
+    for key in [egui::Key::N, egui::Key::O] {
+        let temp = tempfile::tempdir().expect("a temporary folder");
+        let folder = temp.path().join("Beat.s4mpler");
+        let project = write_project(&folder, &[]);
+        let device = SimulatedDevice::new();
+        let script = Rc::new(RefCell::new(Script::default()));
+        let mut harness = start(&device, &temp.path().join("Untitled"), Vec::new(), &script);
+        show_pad_settings(&mut harness);
+        let start = harness
+            .get_by_role_and_label(Role::Slider, "VOLUME")
+            .rect()
+            .center();
+        pointer_to(&mut harness, start);
+        pointer_button(&mut harness, start, true);
+        pointer_to(&mut harness, start - egui::vec2(40.0, 0.0));
+        {
+            let mut script = script.borrow_mut();
+            script.save_changes.push_back(SaveChanges::DontSave);
+            script.projects.push_back(Some(folder.clone()));
+        }
+
+        press(&mut harness, egui::Modifiers::COMMAND, key);
+        // Open shows the Chop View; the drag must not go on in the Play View either.
+        press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Num1);
+        let end = start - egui::vec2(80.0, 0.0);
+        pointer_to(&mut harness, end);
+        pointer_button(&mut harness, end, false);
+
+        assert_eq!(script.borrow().save_changes_asked, ["Untitled"], "{key:?}");
+        let expected = if key == egui::Key::N {
+            Project::new()
+        } else {
+            project
+        };
+        assert_eq!(harness.state().project(), &expected, "{key:?}");
+    }
+}
+
+/// New, Open and Quit while a control is still held, its value dragged away and back to where
+/// it began, have nothing to ask about.
+#[test]
+fn unsaved_changes_a_drag_back_to_where_it_began_doesnt_ask() {
+    for name in [
+        "VOLUME",
+        "Tempo",
+        "Metronome volume",
+        "Swing",
+        "Hit A1 1.1.1",
+    ] {
+        for key in [egui::Key::N, egui::Key::O, egui::Key::Q] {
+            let temp = tempfile::tempdir().expect("a temporary folder");
+            let target = temp.path().join("Kicks.s4mpler");
+            let device = SimulatedDevice::new();
+            let script = Rc::new(RefCell::new(Script::default()));
+            let mut harness = start(&device, &temp.path().join("Untitled"), Vec::new(), &script);
+            // A saved Project with one Hit.
+            harness.get_by_label("Grid").focus();
+            harness.run();
+            press(&mut harness, egui::Modifiers::NONE, egui::Key::Space);
+            if name == "VOLUME" {
+                show_pad_settings(&mut harness);
+                // A value that its place on the track, an f32, gives back only nearly.
+                harness
+                    .get_by_role_and_label(Role::TextInput, name)
+                    .set_text_value_accesskit("-3.3");
+                harness.run();
+            }
+            script
+                .borrow_mut()
+                .save_locations
+                .push_back(Some(target.clone()));
+            press(&mut harness, egui::Modifiers::COMMAND, egui::Key::S);
+            let control = if name == "VOLUME" {
+                harness.get_by_role_and_label(Role::Slider, name)
+            } else {
+                harness.get_by_label(name)
+            };
+            let from = control.rect().center();
+            pointer_to(&mut harness, from);
+            pointer_button(&mut harness, from, true);
+            let shown = |harness: &Harness<'static, App>| {
+                let node = if name == "VOLUME" {
+                    harness.get_by_role_and_label(Role::Slider, name)
+                } else {
+                    harness.get_by_label(name)
+                };
+                node.accesskit_node().value().expect("it has a value")
+            };
+            let before = shown(&harness);
+            let away = if name == "VOLUME" {
+                egui::vec2(-37.0, 0.0)
+            } else {
+                egui::vec2(0.0, -20.0)
+            };
+            pointer_to(&mut harness, from + away);
+            assert_ne!(shown(&harness), before, "{name}: dragged away");
+            pointer_to(&mut harness, from);
+            assert_eq!(shown(&harness), before, "{name}: dragged back");
+
+            script.borrow_mut().projects.push_back(Some(target));
+            // An answer the app must not need: the asked question fails the test below.
+            script
+                .borrow_mut()
+                .save_changes
+                .push_back(SaveChanges::Cancel);
+            press(&mut harness, egui::Modifiers::COMMAND, key);
+
+            let asked = script.borrow().save_changes_asked.clone();
+            assert!(asked.is_empty(), "{name}, {key:?}: asked about {asked:?}");
+        }
+    }
+}
+
 #[test]
 fn unsaved_changes_dont_save_then_a_cancelled_open_keeps_the_recovery_copy() {
     let temp = tempfile::tempdir().expect("a temporary folder");

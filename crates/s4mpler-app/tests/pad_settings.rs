@@ -643,3 +643,95 @@ fn the_whole_pad_settings_panel_fits_the_window_above_the_shortcut_bar() {
         );
     }
 }
+
+/// Undo and redo during a drag of a Fader end the drag: what is left of it makes no edit,
+/// and the redo history stays (#143). Also when the Fader is held where it was: egui calls
+/// that a drag after a second.
+#[test]
+fn undo_or_redo_during_a_drag_of_a_fader_ends_the_drag_and_keeps_the_redo_history() {
+    for moved in [vec2(-40.0, 0.0), vec2(0.0, 0.0)] {
+        let device = SimulatedDevice::new();
+        let (project, sources) = project_of(vec![constant(0.5, 48_000)]);
+        let mut harness = start(&device, project, sources);
+        for decibels in [-20.0, -30.0] {
+            set_fader(&mut harness, "VOLUME", decibels);
+        }
+        let start = harness
+            .get_by_role_and_label(Role::Slider, "VOLUME")
+            .rect()
+            .center();
+        let mut drag_through = |command: fn(&mut Harness<'_, App>), expected: f64| {
+            pointer_to(&mut harness, start);
+            pointer_button(&mut harness, start, true);
+            for _ in 0..5 {
+                pointer_to(&mut harness, start + moved);
+            }
+            command(&mut harness);
+            assert_eq!(volume(&harness), expected, "{moved}: the command's value");
+            let end = start + moved + vec2(-40.0, 0.0);
+            pointer_to(&mut harness, end);
+            pointer_button(&mut harness, end, false);
+            assert_eq!(volume(&harness), expected, "{moved}: the drag ended");
+        };
+
+        drag_through(undo, -20.0);
+        drag_through(undo, 0.0);
+        drag_through(redo, -20.0);
+        redo(&mut harness);
+        assert_eq!(volume(&harness), -30.0, "{moved}: the drags made no edit");
+    }
+}
+
+/// With no edit to undo, ⌘Z during a drag of a Fader still ends it, and the Pad plays as the
+/// Project has it again.
+#[test]
+fn undo_without_history_during_a_drag_of_a_fader_plays_the_projects_value_again() {
+    let device = SimulatedDevice::new();
+    let (project, sources) = project_of(vec![constant(0.5, 48_000)]);
+    let mut harness = start(&device, project, sources);
+    let start = harness
+        .get_by_role_and_label(Role::Slider, "VOLUME")
+        .rect()
+        .center();
+    pointer_to(&mut harness, start);
+    pointer_button(&mut harness, start, true);
+    pointer_to(&mut harness, start - vec2(80.0, 0.0));
+    assert!(volume(&harness) < -3.0, "the drag turned the volume down");
+
+    undo(&mut harness);
+    pointer_button(&mut harness, start - vec2(80.0, 0.0), false);
+
+    assert_eq!(volume(&harness), 0.0);
+    harness.key_press(Key::Num1);
+    harness.run();
+    assert_matches(
+        &device.render_buffer(),
+        &constant(0.5, BUFFER_FRAMES),
+        1e-6,
+        "the Project's volume",
+    );
+}
+
+/// The left end of the VOLUME track is silence, also for a drag from a typed volume below the
+/// track's −60 dB, which the track shows at that same end.
+#[test]
+fn dragging_a_volume_below_the_track_to_its_left_end_silences_the_pad() {
+    let device = SimulatedDevice::new();
+    let (project, sources) = project_of(vec![constant(0.5, 48_000)]);
+    let mut harness = start(&device, project, sources);
+    type_value(&mut harness, "VOLUME", "-70");
+    assert_eq!(volume(&harness), -70.0);
+    let start = harness
+        .get_by_role_and_label(Role::Slider, "VOLUME")
+        .rect()
+        .center();
+
+    pointer_to(&mut harness, start);
+    pointer_button(&mut harness, start, true);
+    pointer_to(&mut harness, start + vec2(40.0, 0.0));
+    pointer_to(&mut harness, start - vec2(40.0, 0.0));
+    pointer_button(&mut harness, start - vec2(40.0, 0.0), false);
+
+    let settings = harness.state().project().pad(pad(1)).settings;
+    assert_eq!(settings.volume.decibels(), f32::NEG_INFINITY);
+}

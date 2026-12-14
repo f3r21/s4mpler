@@ -274,11 +274,11 @@ impl App {
         }
     }
 
-    /// Whether the Project has edits since it was last saved or opened, a Fader, a
-    /// Readout or a Hit dragged right now and a Gate Pad held during Overdub included.
+    /// Whether the Project has edits since it was last saved or opened, the one that a
+    /// Fader, a Readout or a Hit dragged or a Gate Pad held in Overdub right now would make
+    /// included.
     fn has_unsaved_changes(&self) -> bool {
-        self.draft.is_some()
-            || self.drags_dropped_by_commands()
+        self.drags_change_project()
             || self.patterns.overdub().is_some_and(Overdub::has_unrecorded)
             || self.saved.as_ref() != Some(self.project.project())
     }

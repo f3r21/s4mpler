@@ -19,6 +19,9 @@ use crate::widgets::corner;
 const LOG_STEPS: f32 = 100.0;
 /// How much slower ⇧ makes a drag, a scroll or an arrow key.
 pub(crate) const FINE: f32 = 0.1;
+/// How near to where a drag started, on the track from 0 to 1, it is back there: more than
+/// rounding adds up to, and less than the finest move.
+const SAME_POSITION: f32 = 1e-5;
 
 /// How the track's positions map to values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -292,11 +295,16 @@ impl Widget for Fader<'_> {
         let before = *self.value;
 
         // Drag: relative to where the drag started, from a position kept in memory so
-        // whole-number Faders still move under a slow ⇧-drag.
+        // whole-number Faders still move under a slow ⇧-drag. Back where it started, the value
+        // is exactly the one it had, which its position gives only nearly.
         let drag_id = id.with("position");
+        let start_id = id.with("start");
         if response.drag_started() {
             let position = self.position(*self.value);
-            ui.data_mut(|data| data.insert_temp(drag_id, position));
+            ui.data_mut(|data| {
+                data.insert_temp(drag_id, position);
+                data.insert_temp(start_id, (position, *self.value));
+            });
         }
         if response.dragged() {
             let fine = ui.input(|input| input.modifiers.shift);
@@ -308,7 +316,16 @@ impl Widget for Fader<'_> {
                 + delta;
             let position = position.clamp(0.0, 1.0);
             ui.data_mut(|data| data.insert_temp(drag_id, position));
-            *self.value = self.value_at(position);
+            let start = ui.data(|data| data.get_temp::<(f32, f32)>(start_id));
+            *self.value = match start {
+                // A value below the track starts at its left end, which is silence.
+                Some((start, value))
+                    if (position - start).abs() < SAME_POSITION && value >= *self.range.start() =>
+                {
+                    value
+                }
+                _ => self.value_at(position),
+            };
         }
 
         let reset = response.double_clicked()
