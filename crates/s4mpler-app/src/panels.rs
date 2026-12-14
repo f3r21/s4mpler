@@ -28,43 +28,37 @@ pub(crate) fn at_right(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 }
 
 impl App {
-    /// The Pad Settings panel of the selected Pad, right of the Pad area: an edit takes
+    /// What the right panel says of the selected Pad above its Pad Settings.
+    pub(crate) fn pad_settings_header(&self, ui: &mut egui::Ui) {
+        let pad = self.pad_area.selected();
+        let project = self.project.project();
+        let content = project.pad(pad);
+        let source = content
+            .chop
+            .and_then(|chop| project.source(chop.source))
+            .map(|source| source.file_name.as_str());
+        pad_settings::header(ui, pad, content, self.pad_area.chop_length(pad), source);
+    }
+
+    /// The Pad Settings of the selected Pad, in the right panel: an edit takes
     /// effect from the engine's next buffer; a dragged Fader's value is one edit when
     /// the drag ends.
     pub(crate) fn pad_settings(&mut self, ui: &mut egui::Ui) {
         let pad = self.pad_area.selected();
-        let project = self.project.project();
-        let content = project.pad(pad).clone();
-        let source = content
-            .chop
-            .and_then(|chop| project.source(chop.source))
-            .map(|source| source.file_name.clone());
         let shown = match self.draft {
             Some((draft_pad, settings)) if draft_pad == pad => settings,
-            _ => content.settings,
+            _ => self.project.project().pad(pad).settings,
         };
         let mut settings = shown;
-        let interaction = pad_settings::show(
-            ui,
-            pad,
-            &content,
-            self.pad_area.chop_length(pad),
-            source.as_deref(),
-            &mut settings,
-        );
+        let dragging = pad_settings::show(ui, pad, &mut settings);
         if settings != shown {
-            if interaction.dragging {
+            if dragging {
                 self.draft = Some((pad, settings));
                 self.play_settings(pad, &settings);
             } else {
                 self.draft = None;
                 self.edit_pad_settings(pad, settings);
             }
-        }
-        if interaction.drag_stopped
-            && let Some((pad, settings)) = self.draft.take()
-        {
-            self.edit_pad_settings(pad, settings);
         }
     }
 

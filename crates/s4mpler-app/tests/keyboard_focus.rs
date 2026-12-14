@@ -10,7 +10,8 @@ use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use s4mpler_app::App;
 use s4mpler_project::{Bank, FilterType, PadId, PadSettings, SourceFrames, TriggerMode, VoiceMode};
 use support::{
-    SimulatedDevice, show_chop_view, start_app_with_test_sound, start_app_with_test_sound_on,
+    SimulatedDevice, show_chop_view, show_pad_settings, start_app_with_test_sound,
+    start_app_with_test_sound_on,
 };
 
 /// More presses of Tab than either view has controls.
@@ -129,6 +130,7 @@ fn command_1_and_2_show_the_play_view_and_the_chop_view_from_either() {
 fn command_2_shows_the_chop_view_while_a_text_field_has_focus() {
     let device = SimulatedDevice::new();
     let mut harness = start_app_with_test_sound(&device);
+    show_pad_settings(&mut harness);
     tab_to(&mut harness, Role::TextInput, "VOLUME");
     press(&mut harness, Key::Enter);
     assert!(harness.ctx.text_edit_focused(), "the Readout is typed into");
@@ -168,6 +170,9 @@ fn tab_reaches_every_control_of_the_play_view_in_both_directions() {
     let device = SimulatedDevice::new();
     let mut harness = start_app_with_test_sound(&device);
 
+    let grid = stops(&mut harness, Modifiers::NONE);
+    let mut grid_backwards = stops(&mut harness, Modifiers::SHIFT);
+    show_pad_settings(&mut harness);
     let forwards = stops(&mut harness, Modifiers::NONE);
     let mut backwards = stops(&mut harness, Modifiers::SHIFT);
 
@@ -178,6 +183,7 @@ fn tab_reaches_every_control_of_the_play_view_in_both_directions() {
         (Role::Button, "METRONOME, M".to_owned()),
         (Role::TextInput, "Metronome volume".to_owned()),
         (Role::RadioButton, "1/16".to_owned()),
+        (Role::RadioButton, "A".to_owned()),
     ];
     let keys = [
         "1", "2", "3", "4", "Q", "W", "E", "R", "A", "S", "D", "F", "Z", "X", "C", "V",
@@ -187,6 +193,21 @@ fn tab_reaches_every_control_of_the_play_view_in_both_directions() {
         let name = format!("Pad A{}, key {key}{chop}", index + 1);
         expected.push((Role::Button, name));
     }
+    let mut expected_grid = expected.clone();
+    for (role, name) in [
+        (Role::RadioButton, "GRID"),
+        (Role::RadioButton, "1"),
+        (Role::RadioButton, "4/4"),
+        (Role::TextInput, "Swing"),
+        (Role::RadioButton, "1/16"),
+        (Role::Grid, "Grid"),
+    ] {
+        expected_grid.push((role, name.to_owned()));
+    }
+    assert_eq!(grid, expected_grid);
+    grid_backwards.reverse();
+    assert_eq!(grid_backwards, expected_grid);
+    expected.push((Role::RadioButton, "PAD SETTINGS".to_owned()));
     for name in [
         "VOLUME",
         "PAN",
@@ -219,6 +240,7 @@ fn tab_reaches_every_control_of_the_play_view_in_both_directions() {
 fn every_pad_setting_changes_with_the_keyboard_alone() {
     let device = SimulatedDevice::new();
     let mut harness = start_app_with_test_sound(&device);
+    show_pad_settings(&mut harness);
 
     for (name, key) in [
         ("VOLUME", Key::ArrowRight),
@@ -311,6 +333,7 @@ fn every_pad_setting_changes_with_the_keyboard_alone() {
 fn space_types_into_a_readout_without_a_space() {
     let device = SimulatedDevice::new();
     let mut harness = start_app_with_test_sound(&device);
+    show_pad_settings(&mut harness);
     tab_to(&mut harness, Role::TextInput, "PAN");
 
     harness.key_press(Key::Space);
@@ -631,6 +654,8 @@ fn tab_runs_left_to_right_in_every_row() {
     let device = SimulatedDevice::new();
     let mut harness = start_app_with_test_sound(&device);
     assert_rows_run_left_to_right(&mut harness);
+    show_pad_settings(&mut harness);
+    assert_rows_run_left_to_right(&mut harness);
 
     show_chop_view(&mut harness);
     // A selected range enables Make Chop.
@@ -671,6 +696,7 @@ fn type_over(harness: &mut Harness<'static, App>, name: &str, text: &str) {
 fn tab_in_a_readout_confirms_the_value_and_moves_focus() {
     let device = SimulatedDevice::new();
     let mut harness = start_app_with_test_sound(&device);
+    show_pad_settings(&mut harness);
 
     type_over(&mut harness, "VOLUME", "-6");
     press(&mut harness, Key::Tab);
@@ -697,6 +723,7 @@ fn tab_in_a_readout_confirms_the_value_and_moves_focus() {
 fn tab_in_a_readout_keeps_text_that_is_no_value_as_return_does() {
     let device = SimulatedDevice::new();
     let mut harness = start_app_with_test_sound(&device);
+    show_pad_settings(&mut harness);
     for modifiers in [Modifiers::NONE, Modifiers::SHIFT] {
         type_over(&mut harness, "CUTOFF", "3.5q");
         harness.key_press_modifiers(modifiers, Key::Tab);

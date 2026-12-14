@@ -305,6 +305,12 @@ pub fn show_play_view(harness: &mut Harness<'static, App>) {
     harness.run();
 }
 
+/// Switches the Play View's right panel, which starts with the Grid, to the Pad Settings.
+pub fn show_pad_settings(harness: &mut Harness<'static, App>) {
+    harness.key_press(egui::Key::G);
+    harness.run();
+}
+
 /// Shows the Chop View with ⌘2.
 pub fn show_chop_view(harness: &mut Harness<'static, App>) {
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Num2);

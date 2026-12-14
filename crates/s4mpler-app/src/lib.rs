@@ -14,10 +14,12 @@ mod pad_area;
 mod pad_settings;
 mod panels;
 mod project_files;
+mod right_panel;
 mod session;
 mod settings;
 mod settings_window;
 mod shortcuts;
+mod status_bar;
 mod termination;
 mod transport;
 mod transport_bar;
@@ -32,8 +34,8 @@ use eframe::egui;
 use s4mpler_engine::{SampleRate, StereoBuffer};
 use s4mpler_media::{PeakPyramid, PendingPeaks};
 use s4mpler_project::{
-    Chop, OpenProject, PadId, PadSettings, Project, Quantize, RecoverableProject, SourceFrames,
-    SourceId, UntitledProjects,
+    Chop, OpenProject, PadId, PadSettings, PatternId, Project, Quantize, RecoverableProject,
+    SourceFrames, SourceId, Swing, UntitledProjects,
 };
 
 use audio::{AudioOutput, OutputChoices};
@@ -50,10 +52,12 @@ pub use project_files::{
     MoveToTrash, ProjectDialogs, SaveChanges, SaveChangesAnswer, default_untitled_directory,
     move_to_trash,
 };
+use right_panel::RightPanel;
 use settings::Settings;
 pub use settings::default_path as default_settings_path;
+use status_bar::StatusMessage;
 pub use termination::{TerminationReply, termination_requests};
-use transport_bar::TransportSettings;
+use transport_bar::{PlayingPattern, TransportSettings};
 
 /// Bytes of Source memory above which the app warns (NFR-5): 2 GB.
 const SOURCES_MEMORY_WARNING: u64 = 2_000_000_000;
@@ -183,6 +187,15 @@ pub struct App {
     /// The Project Tempo and the Metronome volume while one of their Readouts is dragged:
     /// the engine plays them already, and they become one edit when the drag ends.
     transport_draft: Option<TransportSettings>,
+    /// The Swing of a Pattern while its Readout is dragged; it becomes one edit when the drag
+    /// ends.
+    swing_draft: Option<(PatternId, Swing)>,
+    /// The Pattern that plays, as the engine got it; `None` while none plays.
+    playing: Option<PlayingPattern>,
+    /// What the status bar says in place of the keys, for a few seconds.
+    status_message: Option<StatusMessage>,
+    /// What the right panel of the Play View shows.
+    right_panel: RightPanel,
     /// Whether the Metronome clicks during playback (M).
     metronome: bool,
     /// The resolution recorded Hits move to, and that of the Steps shown.
@@ -358,6 +371,10 @@ impl App {
             project: OpenProject::new(project),
             draft: None,
             transport_draft: None,
+            swing_draft: None,
+            playing: None,
+            status_message: None,
+            right_panel: RightPanel::Grid,
             metronome: false,
             quantize: Quantize::Sixteenth,
             project_folder: untitled.new_folder(),

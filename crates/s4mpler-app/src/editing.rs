@@ -45,11 +45,21 @@ impl App {
         self.play_project_settings();
     }
 
+    /// Makes the value of a Fader or a Readout dragged right now, if any, an edit.
+    pub(crate) fn end_drags(&mut self) {
+        if let Some((pad, settings)) = self.draft.take() {
+            self.edit_pad_settings(pad, settings);
+        }
+        self.end_transport_drag();
+        self.end_swing_drag();
+    }
+
     /// Undoes the last edit, or redoes the last edit undone, and plays the result. When
     /// no Source is shown after it, the first Source of the Project is shown, if any.
     pub(crate) fn undo_or_redo(&mut self, redo: bool) {
         self.draft = None;
         self.transport_draft = None;
+        self.swing_draft = None;
         let changed = if redo {
             self.project.redo()
         } else {
@@ -58,6 +68,8 @@ impl App {
         if changed {
             self.play_project_settings();
             self.play_project_chops();
+            // It may tell of the edit undone.
+            self.status_message = None;
             let project = self.project.project();
             let shown = self.shown_source.filter(|&id| project.source(id).is_some());
             if shown.is_none() {

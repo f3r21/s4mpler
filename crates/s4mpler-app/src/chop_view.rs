@@ -170,6 +170,7 @@ pub(crate) fn show(
             ui.horizontal_top(|ui| {
                 ui.allocate_ui_with_layout(egui::vec2(width, 0.0), column, |ui| {
                     ui.set_width(width);
+                    pad_area.bank_name_row(ui);
                     let pads = pad_area.show(ui, state.project, PadSize::Compact);
                     input.commands = pads.commands;
                     input.moved = pads.moved;

@@ -3,10 +3,11 @@
 
 use eframe::egui;
 use s4mpler_engine::{Metronome, TickCount};
-use s4mpler_project::{Edit, Pattern, ProjectTempo, Quantize, Ticks, TimeSignature, Volume};
-use s4mpler_ui::{Button, Choice, Glyph, LedToggle, Readout, Segmented, Unit};
+use s4mpler_project::{Edit, Pattern, ProjectTempo, Quantize, Volume};
+use s4mpler_ui::{Button, Choice, Glyph, GridTick, LedToggle, Readout, Segmented, Unit};
 
 use crate::engine_mapping::{engine_pattern, engine_tempo};
+use crate::right_panel::grid_steps;
 use crate::{App, PLAYHEAD_REFRESH, VOLUME_FLOOR};
 
 /// Position at the start of a Pattern, which it also shows while stopped.
@@ -19,13 +20,30 @@ pub(crate) struct TransportSettings {
     metronome_volume: Volume,
 }
 
+/// The Pattern that plays, as the engine got it.
+#[derive(Debug)]
+pub(crate) struct PlayingPattern {
+    /// The one whose pass sounds.
+    sounding: Pattern,
+    /// Those queued since, oldest first, each with its number from
+    /// [`crate::audio::AudioOutput::queue_pattern`]. The last one plays from the next pass on,
+    /// unless an earlier one has started that was not heard yet.
+    queued: Vec<(u32, Pattern)>,
+}
+
 impl App {
-    /// The Pattern Play plays: the Project's first, until the Pattern list chooses one (#135).
-    fn current_pattern(&self) -> &Pattern {
+    /// Where the current Pattern is in the Project's list: the first, until the Pattern list
+    /// chooses one (#135).
+    pub(crate) fn current_pattern_index(&self) -> usize {
+        0
+    }
+
+    /// The Pattern that Play plays and the Grid shows.
+    pub(crate) fn current_pattern(&self) -> &Pattern {
         self.project
             .project()
             .patterns()
-            .first()
+            .get(self.current_pattern_index())
             .expect("the last Pattern of a Project can't be deleted")
     }
 
@@ -75,25 +93,67 @@ impl App {
     pub(crate) fn toggle_playback(&mut self) {
         if self.audio.pattern_plays() {
             self.audio.stop_playback();
+            self.play_patterns();
             return;
         }
         // Before the Pattern, so the Metronome is right from its first beat.
         self.play_transport_settings();
-        let pattern = engine_pattern(self.current_pattern());
+        let pattern = self.current_pattern().clone();
         let tempo = engine_tempo(self.transport_settings().tempo);
-        self.audio.play_pattern(pattern, tempo);
+        self.audio.play_pattern(engine_pattern(&pattern), tempo);
+        if self.audio.pattern_plays() {
+            self.playing = Some(PlayingPattern {
+                sounding: pattern,
+                queued: Vec::new(),
+            });
+        }
     }
 
-    /// Where the playhead is in the current Pattern, as bar.beat.Step.
+    /// Gives the engine the current Pattern for the next pass after any edit, undo or redo
+    /// while it plays (M2-AC-11). Called every frame.
+    pub(crate) fn play_patterns(&mut self) {
+        if !self.audio.pattern_plays() {
+            self.playing = None;
+            return;
+        }
+        let started = self.audio.started_pattern();
+        let current = self.current_pattern_index();
+        let (Some(current), Some(playing)) = (
+            self.project.project().patterns().get(current),
+            &mut self.playing,
+        ) else {
+            return;
+        };
+        let mut queued = playing.queued.iter();
+        if let Some(index) = queued.position(|(number, _)| Some(*number) == started)
+            && let Some((_, pattern)) = playing.queued.drain(..=index).next_back()
+        {
+            playing.sounding = pattern;
+        }
+        let sent = playing.queued.last().map(|(_, pattern)| pattern);
+        if current != sent.unwrap_or(&playing.sounding)
+            && let Some(number) = self.audio.queue_pattern(engine_pattern(current))
+        {
+            playing.queued.push((number, current.clone()));
+        }
+    }
+
+    /// Where the playhead is in the pass that sounds; `None` while no Pattern plays.
+    pub(crate) fn playhead_tick(&self) -> Option<GridTick> {
+        let length = self.playing.as_ref()?.sounding.length();
+        let time = self.audio.pattern_position(TickCount(length.0))?;
+        // Whole ticks: bars, beats and Steps start on them.
+        Some(GridTick(time.0 as u32))
+    }
+
+    /// The playhead as bar.beat.Step of the Pattern whose pass sounds.
     fn position(&self) -> String {
-        let pattern = self.current_pattern();
-        self.audio
-            .pattern_position(TickCount(pattern.length().0))
-            .map_or_else(
-                || START.to_owned(),
-                // Whole ticks: bars, beats and Steps start on them.
-                |time| format_position(Ticks(time.0 as u32), pattern.time_signature, self.quantize),
-            )
+        match (self.playhead_tick(), &self.playing) {
+            (Some(tick), Some(playing)) => {
+                grid_steps(&playing.sounding, self.quantize).position(tick)
+            }
+            _ => START.to_owned(),
+        }
     }
 
     /// Draws the transport bar and does what the user asks of it.
@@ -190,25 +250,4 @@ impl App {
             ui.add(Segmented::new("Quantize", &mut self.quantize, &choices));
         });
     }
-}
-
-/// `at`, from the start of a Pattern, as bar.beat.Step, each counted from 1: beats of the
-/// denominator of `time_signature`, and the Grid's Steps under `quantize`. The first Step of a
-/// beat is the one the beat starts in, also where Steps don't line up with beats, as 1/8T in
-/// 6/8: the number changes only where a beat or a column of the Grid starts.
-fn format_position(Ticks(at): Ticks, time_signature: TimeSignature, quantize: Quantize) -> String {
-    let (Ticks(bar), Ticks(beat)) = (time_signature.bar(), time_signature.beat());
-    // The Grid shows sixteenths while Quantize is off.
-    let Ticks(step) = quantize
-        .step()
-        .or(Quantize::Sixteenth.step())
-        .expect("1/16 has Steps");
-    let in_bar = at % bar;
-    let beat_start = at - in_bar % beat;
-    format!(
-        "{}.{}.{}",
-        at / bar + 1,
-        in_bar / beat + 1,
-        at / step - beat_start / step + 1
-    )
 }

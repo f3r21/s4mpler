@@ -55,7 +55,7 @@ impl eframe::App for App {
             // Nothing else runs while the question is open on the window.
             menu_commands.clear();
         }
-        let dragging_transport = self.transport_draft.is_some();
+        let dragging_readout = self.transport_draft.is_some() || self.swing_draft.is_some();
         for command in menu_commands {
             match command {
                 MenuCommand::OpenSettings => self.open_settings(),
@@ -84,7 +84,7 @@ impl eframe::App for App {
                 }
             }
         }
-        if dragging_transport && self.transport_draft.is_none() {
+        if dragging_readout && self.transport_draft.is_none() && self.swing_draft.is_none() {
             // The command dropped the dragged value; the rest of the drag would set it again.
             ctx.stop_dragging();
         }
@@ -141,6 +141,7 @@ impl eframe::App for App {
                         PlayKey::PlayPattern => self.toggle_playback(),
                         PlayKey::Overdub => {}
                         PlayKey::Metronome => self.metronome = !self.metronome,
+                        PlayKey::RightPanel => self.right_panel = self.right_panel.other(),
                     }
                 }
             }
@@ -175,7 +176,7 @@ impl eframe::App for App {
         egui::Panel::bottom("shortcuts")
             .resizable(false)
             .frame(bar)
-            .show(ui, |ui| self.shortcut_bar(ui));
+            .show(ui, |ui| self.status_bar(ui));
         if self.view == View::Chop {
             egui::Panel::left("sources")
                 .resizable(false)
@@ -191,24 +192,26 @@ impl eframe::App for App {
             .frame(frame)
             .show(ui, |ui| match self.view {
                 View::Play => {
-                    // The Pad area on the left half, the Pad Settings of the selected Pad
-                    // on the right.
-                    let width = (ui.available_width() - tokens.space.s6) / 2.0;
+                    // The Pad area on the left, the Grid or the Pad Settings on the right.
+                    let width = tokens.component.pad_area_w;
                     let column = egui::Layout::top_down(egui::Align::LEFT);
                     ui.horizontal_top(|ui| {
                         let size = egui::vec2(width, ui.available_height());
                         ui.allocate_ui_with_layout(size, column, |ui| {
                             ui.set_width(width);
+                            let marked = self.banks_with_hits();
+                            self.pad_area.bank_buttons(ui, &marked);
                             let pads =
                                 self.pad_area
                                     .show(ui, self.project.project(), PadSize::Large);
                             commands.extend(pads.commands);
                             moved = pads.moved;
                         });
-                        ui.add_space(tokens.space.s6 - ui.spacing().item_spacing.x);
+                        ui.add_space(tokens.space.s4 - ui.spacing().item_spacing.x);
+                        let size = ui.available_size();
                         ui.allocate_ui_with_layout(size, column, |ui| {
-                            ui.set_width(width);
-                            self.pad_settings(ui);
+                            ui.set_width(size.x);
+                            self.right_panel(ui);
                         });
                     });
                 }
@@ -276,11 +279,13 @@ impl eframe::App for App {
             self.move_pad(from, to);
             ui.ctx().request_repaint();
         }
-        // Not by the Readout's own response: it is gone if the view changed during the drag.
+        // Not by the control's own response: it is gone if the view or the right panel
+        // changed during the drag.
         if !ui.input(|input| input.pointer.any_down()) {
-            self.end_transport_drag();
+            self.end_drags();
         }
         self.play_transport_settings();
+        self.play_patterns();
         self.show_settings(ui.ctx());
     }
 }
