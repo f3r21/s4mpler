@@ -12,7 +12,9 @@ use s4mpler_engine::{
     SwingResolution, Tick, TickCount, TimeSignature, TriggerMode, Velocity, VoiceMode,
     render_offline, render_pattern_offline,
 };
-use support::{assert_frame_of_tenth_ticks, assert_frame_of_tick};
+use support::{
+    LEVELS, assert_frame_of_tenth_ticks, assert_frame_of_tick, level_changes, starts_in,
+};
 
 const SAMPLE_RATE: SampleRate = SampleRate::from_hz(48_000);
 
@@ -149,9 +151,6 @@ fn starts_of(pattern: &Pattern, sample_rate: SampleRate, length: usize, tenths: 
         .collect()
 }
 
-/// The level of the one-frame Chop of each Pad of [`leveled_pads`], A1 to A3.
-const LEVELS: [f32; 3] = [1.0, 0.5, 0.25];
-
 /// Pads whose Pads A1 to A3 hold a Chop of a single frame at their level of [`LEVELS`],
 /// so that a frame tells which of them start at it.
 fn leveled_pads() -> Pads {
@@ -200,14 +199,7 @@ fn starts_with(
     )
     .expect("rates match")
     .audio;
-    (0..)
-        .zip(output.frames())
-        .filter(|(_, frame)| **frame != [0.0, 0.0])
-        .map(|(frame, &[level, _])| {
-            let number = (1..).zip(LEVELS).find(|&(_, pad)| pad == level);
-            (frame, number.expect("one Pad starts at a time").0)
-        })
-        .collect()
+    starts_in(&output)
 }
 
 #[test]
@@ -783,18 +775,6 @@ fn gate_pads(sample_rate: SampleRate, length: usize) -> Pads {
     pads
 }
 
-/// The frames at which the level of `output` changes, each with its new level, from
-/// silence.
-fn level_changes(output: &StereoBuffer) -> Vec<(u64, f32)> {
-    let mut level = 0.0;
-    (0..)
-        .zip(output.frames())
-        .filter_map(|(frame, &[left, _])| {
-            (std::mem::replace(&mut level, left) != left).then_some((frame, left))
-        })
-        .collect()
-}
-
 #[test]
 fn issue_80_a_gate_pads_hit_enters_release_its_length_after_its_start() {
     let a1 = pad(Bank::A, 1);
@@ -897,7 +877,7 @@ fn issue_80_the_end_of_a_hit_leaves_the_voices_of_keys_unchanged() {
 }
 
 fn stop_pattern(at: u64) -> PadEvent {
-    PadEvent::StopPattern {
+    PadEvent::StopPlayback {
         at: OutputFrame(at),
     }
 }

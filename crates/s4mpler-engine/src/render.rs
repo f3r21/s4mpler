@@ -2,11 +2,11 @@
 
 use crate::{
     Engine, EngineError, FrameCount, Metronome, OutputFrame, PadId, Pads, Pattern, ProjectTempo,
-    SampleRate, StereoBuffer, Velocity,
+    SampleRate, Song, StereoBuffer, Velocity,
 };
 
-/// Something that happens to a Pad, to the playing Pattern or to the Metronome, at a given
-/// output frame.
+/// Something that happens to a Pad, to the playing Pattern or Song or to the Metronome, at a
+/// given output frame.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PadEvent {
     /// `pad` is pressed at `velocity`: a Voice of it starts at `at`.
@@ -30,19 +30,31 @@ pub enum PadEvent {
     },
     /// `pattern` is queued at `at`: it plays from the end of the current pass, or of the
     /// Count-in, in place of any Pattern queued before. At the frame a pass starts, it still
-    /// makes that pass. Does nothing when no Pattern plays.
+    /// makes that pass. Does nothing when no Pattern plays in a loop.
     QueuePattern { pattern: Pattern, at: OutputFrame },
-    /// The Project Tempo becomes `tempo` at `at`: the playing Pattern goes on from the
-    /// exact position it reached. Does nothing when no Pattern plays.
+    /// The Project Tempo becomes `tempo` at `at`: the playing Pattern or Song goes on from
+    /// the exact position it reached. Does nothing when neither plays.
     SetTempo {
         tempo: ProjectTempo,
         at: OutputFrame,
     },
-    /// The playing Pattern stops at `at`, before its Hits at that frame: every Voice a Hit
-    /// started enters release. Does nothing when no Pattern plays.
-    StopPattern { at: OutputFrame },
-    /// `pattern` starts at `at` with a Count-in, at `tempo`, in place of any Pattern that
-    /// plays.
+    /// The playing Pattern or Song stops at `at`, before its Hits at that frame: every Voice
+    /// a Hit started enters release.
+    StopPlayback { at: OutputFrame },
+    /// `song` starts at `at` from its Song Entry at index `from`, at `tempo`, in place of any
+    /// Pattern or Song that plays. It stops by itself after its last entry.
+    PlaySong {
+        song: Song,
+        from: usize,
+        tempo: ProjectTempo,
+        at: OutputFrame,
+    },
+    /// The edited Patterns of `song` are queued at `at`, as [`Engine::queue_song`] does: they
+    /// play from the next pass of the playing Song. At the frame a pass starts, they still
+    /// make that pass. Does nothing when no Song plays.
+    QueueSong { song: Song, at: OutputFrame },
+    /// `pattern` starts at `at` with a Count-in, at `tempo`, in place of any Pattern or Song
+    /// that plays.
     CountIn {
         pattern: Pattern,
         tempo: ProjectTempo,
@@ -64,7 +76,9 @@ impl PadEvent {
             | Self::SetChop { at, .. }
             | Self::QueuePattern { at, .. }
             | Self::SetTempo { at, .. }
-            | Self::StopPattern { at }
+            | Self::StopPlayback { at }
+            | Self::PlaySong { at, .. }
+            | Self::QueueSong { at, .. }
             | Self::CountIn { at, .. }
             | Self::SetMetronome { at, .. } => at,
         }
@@ -93,16 +107,22 @@ pub struct OfflineRender {
     pub released_chops: usize,
     /// How many Patterns the engine handed back once a Pattern queued by
     /// [`PadEvent::QueuePattern`] played in their place, or because
-    /// [`PadEvent::StopPattern`] or [`PadEvent::CountIn`] came while they were queued. A
-    /// queued Pattern replaced before it played is dropped at once and not counted.
+    /// [`PadEvent::StopPlayback`], [`PadEvent::PlaySong`] or [`PadEvent::CountIn`] came while
+    /// they were queued. A queued Pattern replaced before it played is dropped at once and
+    /// not counted.
     pub released_patterns: usize,
+    /// How many Songs the engine handed back once a Song queued by [`PadEvent::QueueSong`]
+    /// played in their place, or because playback stopped or something else started while they
+    /// were queued. A queued Song replaced before it played is dropped at once and not
+    /// counted.
+    pub released_songs: usize,
 }
 
 /// Renders `length` frames of `pads`, with `events` applied at their frames, through the
 /// same processing as the audio device.
 ///
-/// Events may come in any order. Chops and Patterns the engine lets go of are counted and
-/// dropped here, off its processing, as the audio device's caller does (ADR-0005).
+/// Events may come in any order. Chops, Patterns and Songs the engine lets go of are counted
+/// and dropped here, off its processing, as the audio device's caller does (ADR-0005).
 ///
 /// # Panics
 ///
@@ -163,7 +183,7 @@ fn render(
     let mut events = events.into_iter().peekable();
 
     let mut out = vec![[0.0; 2]; length];
-    let (mut released_chops, mut released_patterns) = (0, 0);
+    let (mut released_chops, mut released_patterns, mut released_songs) = (0, 0, 0);
     // Renders `out`, then counts and drops what the engine let go of.
     let mut process = |engine: &mut Engine, out: &mut [[f32; 2]]| {
         engine.process(out);
@@ -174,6 +194,10 @@ fn render(
         if let Some(old) = engine.released_pattern() {
             drop(old);
             released_patterns += 1;
+        }
+        if let Some(old) = engine.released_song() {
+            drop(old);
+            released_songs += 1;
         }
     };
     for (index, buffer) in out.chunks_mut(buffer_size).enumerate() {
@@ -191,7 +215,11 @@ fn render(
                 PadEvent::SetChop { pad, chop, .. } => drop(engine.set_chop(pad, chop)),
                 PadEvent::QueuePattern { pattern, .. } => drop(engine.queue_pattern(pattern)),
                 PadEvent::SetTempo { tempo, .. } => engine.set_tempo(tempo),
-                PadEvent::StopPattern { .. } => engine.stop_pattern(),
+                PadEvent::StopPlayback { .. } => engine.stop_playback(),
+                PadEvent::PlaySong {
+                    song, from, tempo, ..
+                } => drop(engine.play_song(song, from, tempo)),
+                PadEvent::QueueSong { song, .. } => drop(engine.queue_song(song)),
                 PadEvent::CountIn { pattern, tempo, .. } => {
                     drop(engine.count_in_pattern(pattern, tempo));
                 }
@@ -204,5 +232,6 @@ fn render(
         audio: StereoBuffer::new(settings.sample_rate, out),
         released_chops,
         released_patterns,
+        released_songs,
     })
 }

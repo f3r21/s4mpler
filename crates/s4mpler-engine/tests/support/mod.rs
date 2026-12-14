@@ -91,6 +91,35 @@ pub fn assert_frame_of_tenth_ticks(
     );
 }
 
+/// The level of the one-frame Chop of each of Pads A1 to A3, so that a frame tells which of
+/// them starts at it.
+pub const LEVELS: [f32; 3] = [1.0, 0.5, 0.25];
+
+/// The frames of `output` that sound, each with the Pad number of Bank A whose Chop of a
+/// single frame, at its level of [`LEVELS`], starts there.
+pub fn starts_in(output: &StereoBuffer) -> Vec<(u64, u8)> {
+    (0..)
+        .zip(output.frames())
+        .filter(|(_, frame)| **frame != [0.0, 0.0])
+        .map(|(frame, &[level, _])| {
+            let number = (1..).zip(LEVELS).find(|&(_, pad)| pad == level);
+            (frame, number.expect("one Pad starts at a time").0)
+        })
+        .collect()
+}
+
+/// The frames at which the level of `output` changes, each with its new level, from
+/// silence.
+pub fn level_changes(output: &StereoBuffer) -> Vec<(u64, f32)> {
+    let mut level = 0.0;
+    (0..)
+        .zip(output.frames())
+        .filter_map(|(frame, &[left, _])| {
+            (std::mem::replace(&mut level, left) != left).then_some((frame, left))
+        })
+        .collect()
+}
+
 /// Set in the child process that [`run_in_child_process`] starts.
 const CHILD_VARIABLE: &str = "S4MPLER_TEST_CHILD";
 
