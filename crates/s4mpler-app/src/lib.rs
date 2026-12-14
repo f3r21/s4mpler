@@ -13,6 +13,7 @@ mod output_settings;
 mod pad_area;
 mod pad_settings;
 mod panels;
+mod pattern_list;
 mod project_files;
 mod right_panel;
 mod session;
@@ -47,6 +48,7 @@ pub use log_file::{
 use menu::MenuCommands;
 pub use menu::install_menu_bar;
 use pad_area::PadArea;
+use pattern_list::PatternChoice;
 use project_files::MissingSource;
 pub use project_files::{
     MoveToTrash, ProjectDialogs, SaveChanges, SaveChangesAnswer, default_untitled_directory,
@@ -57,7 +59,7 @@ use settings::Settings;
 pub use settings::default_path as default_settings_path;
 use status_bar::StatusMessage;
 pub use termination::{TerminationReply, termination_requests};
-use transport_bar::{PlayingPattern, TransportSettings};
+use transport_bar::TransportSettings;
 
 /// Bytes of Source memory above which the app warns (NFR-5): 2 GB.
 const SOURCES_MEMORY_WARNING: u64 = 2_000_000_000;
@@ -188,6 +190,10 @@ pub struct App {
     audio: AudioOutput,
     pad_area: PadArea,
     project: OpenProject,
+    /// The current Pattern, the one that plays and the one due next.
+    patterns: PatternChoice,
+    /// What the status bar says in place of the keys, for a few seconds.
+    status_message: Option<StatusMessage>,
     /// The Pad Settings of a Pad while one of its Faders is dragged: the engine plays
     /// them already, and they become one edit when the drag ends.
     draft: Option<(PadId, PadSettings)>,
@@ -197,10 +203,6 @@ pub struct App {
     /// The Swing of a Pattern while its Readout is dragged; it becomes one edit when the drag
     /// ends.
     swing_draft: Option<(PatternId, Swing)>,
-    /// The Pattern that plays, as the engine got it; `None` while none plays.
-    playing: Option<PlayingPattern>,
-    /// What the status bar says in place of the keys, for a few seconds.
-    status_message: Option<StatusMessage>,
     /// What the right panel of the Play View shows.
     right_panel: RightPanel,
     /// Whether the Metronome clicks during playback (M).
@@ -375,12 +377,12 @@ impl App {
             pad_area: PadArea::new(),
             last_written: project.clone(),
             saved: Some(project.clone()),
+            patterns: PatternChoice::new(&project),
+            status_message: None,
             project: OpenProject::new(project),
             draft: None,
             transport_draft: None,
             swing_draft: None,
-            playing: None,
-            status_message: None,
             right_panel: RightPanel::Grid,
             metronome: false,
             quantize: Quantize::Sixteenth,

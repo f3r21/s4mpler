@@ -260,9 +260,10 @@ impl PadArea {
         ui.add_space(tokens.space.s2);
     }
 
-    /// Draws the 4 × 4 grid of the shown Bank's Pads in `size`. A Pad pressed with the pointer is selected and plays until the button goes
-    /// up. A Pad holding a Chop can be dragged onto another Pad, which shows what the drop
-    /// will do while the pointer is over it (M1-AC-31). Returns what the user did.
+    /// Draws the 4 × 4 grid of the shown Bank's Pads in `size`. A Pad pressed with the pointer
+    /// is selected and plays until the button goes up. A Pad holding a Chop can be dragged
+    /// onto another Pad, which shows what the drop will do while the pointer is over it
+    /// (M1-AC-31). Returns what the user did.
     pub(crate) fn show(
         &mut self,
         ui: &mut egui::Ui,

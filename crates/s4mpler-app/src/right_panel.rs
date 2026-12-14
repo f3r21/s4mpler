@@ -13,6 +13,7 @@ use s4mpler_ui::{
 
 use crate::App;
 use crate::pad_area::{bank_name, key_label, pad_name, pad_of, pad_position};
+use crate::pattern_list::numbered;
 
 /// Pads, and so rows of the Grid, in a Bank.
 const BANK_PADS: usize = 16;
@@ -71,7 +72,7 @@ impl App {
                     RightPanel::Grid => {
                         let title = format!(
                             "{} · {} · Bank {}",
-                            self.current_pattern_number(),
+                            numbered(self.current_pattern_index()),
                             self.current_pattern().name,
                             bank_name(self.pad_area.bank()),
                         );
@@ -92,11 +93,6 @@ impl App {
         });
     }
 
-    /// The current Pattern as messages name it, by its place in the list, e.g. `Pattern 01`.
-    fn current_pattern_number(&self) -> String {
-        format!("Pattern {:02}", self.current_pattern_index() + 1)
-    }
-
     /// The Banks whose Pads have Hits in the current Pattern (M2-AC-22).
     pub(crate) fn banks_with_hits(&self) -> Vec<Bank> {
         let hits = &self.current_pattern().hits;
@@ -113,7 +109,7 @@ impl App {
         let applied = self
             .edit(edit)
             .expect("the Grid asks only for what the current Pattern takes");
-        let number = self.current_pattern_number();
+        let number = numbered(self.current_pattern_index());
         match applied.hits_past_end {
             0 => {}
             1 => self.say(format!(
@@ -251,8 +247,12 @@ impl App {
                 })
             })
             .collect();
-        // The pass that sounds may be longer than the Pattern since an edit.
-        let playhead = self.playhead_tick().filter(|&tick| tick < steps.length);
+        // The pass that sounds may be longer than the Pattern since an edit, or be one of a
+        // Pattern deleted since.
+        let playhead = self
+            .playhead_tick()
+            .filter(|_| self.patterns.sounding_in_list() == Some(pattern.id))
+            .filter(|&tick| tick < steps.length);
         let state = GridState {
             steps,
             rows,

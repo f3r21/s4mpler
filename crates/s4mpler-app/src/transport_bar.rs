@@ -3,7 +3,7 @@
 
 use eframe::egui;
 use s4mpler_engine::{Metronome, TickCount};
-use s4mpler_project::{Edit, Pattern, ProjectTempo, Quantize, Volume};
+use s4mpler_project::{Edit, ProjectTempo, Quantize, Volume};
 use s4mpler_ui::{Button, Choice, Glyph, GridTick, LedToggle, Readout, Segmented, Unit};
 
 use crate::engine_mapping::{engine_pattern, engine_tempo};
@@ -20,33 +20,7 @@ pub(crate) struct TransportSettings {
     metronome_volume: Volume,
 }
 
-/// The Pattern that plays, as the engine got it.
-#[derive(Debug)]
-pub(crate) struct PlayingPattern {
-    /// The one whose pass sounds.
-    sounding: Pattern,
-    /// Those queued since, oldest first, each with its number from
-    /// [`crate::audio::AudioOutput::queue_pattern`]. The last one plays from the next pass on,
-    /// unless an earlier one has started that was not heard yet.
-    queued: Vec<(u32, Pattern)>,
-}
-
 impl App {
-    /// Where the current Pattern is in the Project's list: the first, until the Pattern list
-    /// chooses one (#135).
-    pub(crate) fn current_pattern_index(&self) -> usize {
-        0
-    }
-
-    /// The Pattern that Play plays and the Grid shows.
-    pub(crate) fn current_pattern(&self) -> &Pattern {
-        self.project
-            .project()
-            .patterns()
-            .get(self.current_pattern_index())
-            .expect("the last Pattern of a Project can't be deleted")
-    }
-
     /// The transport's settings as they show and play: the Project's, or those of a Readout
     /// being dragged.
     fn transport_settings(&self) -> TransportSettings {
@@ -101,45 +75,13 @@ impl App {
         let tempo = engine_tempo(self.transport_settings().tempo);
         self.audio.play_pattern(engine_pattern(&pattern), tempo);
         if self.audio.pattern_plays() {
-            self.playing = Some(PlayingPattern {
-                sounding: pattern,
-                queued: Vec::new(),
-            });
-        }
-    }
-
-    /// Gives the engine the current Pattern for the next pass after any edit, undo or redo
-    /// while it plays (M2-AC-11). Called every frame.
-    pub(crate) fn play_patterns(&mut self) {
-        if !self.audio.pattern_plays() {
-            self.playing = None;
-            return;
-        }
-        let started = self.audio.started_pattern();
-        let current = self.current_pattern_index();
-        let (Some(current), Some(playing)) = (
-            self.project.project().patterns().get(current),
-            &mut self.playing,
-        ) else {
-            return;
-        };
-        let mut queued = playing.queued.iter();
-        if let Some(index) = queued.position(|(number, _)| Some(*number) == started)
-            && let Some((_, pattern)) = playing.queued.drain(..=index).next_back()
-        {
-            playing.sounding = pattern;
-        }
-        let sent = playing.queued.last().map(|(_, pattern)| pattern);
-        if current != sent.unwrap_or(&playing.sounding)
-            && let Some(number) = self.audio.queue_pattern(engine_pattern(current))
-        {
-            playing.queued.push((number, current.clone()));
+            self.patterns.start(pattern);
         }
     }
 
     /// Where the playhead is in the pass that sounds; `None` while no Pattern plays.
     pub(crate) fn playhead_tick(&self) -> Option<GridTick> {
-        let length = self.playing.as_ref()?.sounding.length();
+        let length = self.patterns.sounding()?.length();
         let time = self.audio.pattern_position(TickCount(length.0))?;
         // Whole ticks: bars, beats and Steps start on them.
         Some(GridTick(time.0 as u32))
@@ -147,10 +89,8 @@ impl App {
 
     /// The playhead as bar.beat.Step of the Pattern whose pass sounds.
     fn position(&self) -> String {
-        match (self.playhead_tick(), &self.playing) {
-            (Some(tick), Some(playing)) => {
-                grid_steps(&playing.sounding, self.quantize).position(tick)
-            }
+        match (self.playhead_tick(), self.patterns.sounding()) {
+            (Some(tick), Some(sounding)) => grid_steps(sounding, self.quantize).position(tick),
             _ => START.to_owned(),
         }
     }

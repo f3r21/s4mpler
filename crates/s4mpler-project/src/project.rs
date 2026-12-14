@@ -77,8 +77,8 @@ pub enum Edit {
     /// Adds an empty Pattern after the others, with the id that
     /// [`Project::next_pattern_id`] gives.
     CreatePattern,
-    /// Adds a copy of a Pattern after it, with the id that [`Project::next_pattern_id`]
-    /// gives and "copy" added to its name.
+    /// Adds a copy of a Pattern after the last one, with the id that
+    /// [`Project::next_pattern_id`] gives and "copy" added to its name.
     DuplicatePattern(PatternId),
     /// Renames a Pattern. Names need not be unique.
     RenamePattern { pattern: PatternId, name: String },
@@ -381,7 +381,7 @@ impl Project {
             Edit::CreatePattern => {
                 let id = self.next_pattern_id().ok_or(EditError::NoPatternIdLeft)?;
                 let pattern = Pattern::new(id, self.new_pattern_name());
-                self.insert_pattern(self.patterns.len(), pattern)
+                self.add_pattern(pattern)
             }
             Edit::DuplicatePattern(id) => {
                 let index = self.pattern_index(*id)?;
@@ -391,7 +391,7 @@ impl Project {
                     name: format!("{} copy", original.name),
                     ..original.clone()
                 };
-                self.insert_pattern(index + 1, copy)
+                self.add_pattern(copy)
             }
             Edit::RenamePattern { pattern, name } => self.change_pattern(*pattern, |pattern| {
                 pattern.name.clone_from(name);
@@ -563,13 +563,13 @@ impl Project {
         )))
     }
 
-    /// Inserts a new `pattern` at `index`, unless the Project is full.
-    fn insert_pattern(&mut self, index: usize, pattern: Pattern) -> Result<Undo, EditError> {
+    /// Adds a new `pattern` after the last one, unless the Project is full.
+    fn add_pattern(&mut self, pattern: Pattern) -> Result<Undo, EditError> {
         if self.patterns.len() == MAX_PATTERNS {
             return Err(EditError::TooManyPatterns);
         }
         let id = pattern.id;
-        self.patterns.insert(index, pattern);
+        self.patterns.push(pattern);
         Ok(Undo::RemovePattern(id))
     }
 
@@ -722,7 +722,7 @@ impl Project {
             for hit in std::mem::take(&mut pattern.hits) {
                 insert_hit(&mut pattern, hit)?;
             }
-            project.insert_pattern(project.patterns.len(), pattern)?;
+            project.add_pattern(pattern)?;
         }
         for entry in file.song {
             project.apply(&Edit::AddSongEntry(entry))?;

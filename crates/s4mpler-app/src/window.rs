@@ -107,6 +107,7 @@ impl eframe::App for App {
         self.keep_recovery_copy(ui.ctx());
 
         self.follow_playback(&ctx);
+        self.play_patterns();
         // After following playback, so a tap lands where the Source has played to.
         if self.view == View::Chop && !typing {
             for (key, _, _, action) in CHOP_VIEW_KEYS {
@@ -192,10 +193,18 @@ impl eframe::App for App {
             .frame(frame)
             .show(ui, |ui| match self.view {
                 View::Play => {
-                    // The Pad area on the left, the Grid or the Pad Settings on the right.
+                    // The Pattern list on the left, then the Pads, then the Grid or the Pad
+                    // Settings.
+                    let list = tokens.component.pattern_list_w;
                     let width = tokens.component.pad_area_w;
                     let column = egui::Layout::top_down(egui::Align::LEFT);
                     ui.horizontal_top(|ui| {
+                        let size = egui::vec2(list, ui.available_height());
+                        ui.allocate_ui_with_layout(size, column, |ui| {
+                            ui.set_width(list);
+                            self.pattern_list(ui);
+                        });
+                        ui.add_space(tokens.space.s4 - ui.spacing().item_spacing.x);
                         let size = egui::vec2(width, ui.available_height());
                         ui.allocate_ui_with_layout(size, column, |ui| {
                             ui.set_width(width);

@@ -328,32 +328,32 @@ impl<'a> Pad<'a> {
         let detail = match (state.drop, &state.chop) {
             (Some(PadDrop::Move), _) => text.body.job("Drop: move", colors.text_3),
             (Some(PadDrop::Swap), _) => text.body.job("Drop: swap", colors.text_3),
-            (None, Some(chop)) => {
-                let mut job = text.value.job(chop, detail_color);
-                if !state.modes.is_empty() {
-                    let format = match self.size {
-                        PadSize::Compact => text.value.format(detail_color),
-                        PadSize::Large if state.source_missing => {
-                            text.value_sm.format(detail_color)
-                        }
-                        PadSize::Large => text.value_sm.format(colors.text_3),
-                    };
-                    job.append(&format!(" {}", state.modes), 0.0, format);
+            (None, Some(chop)) if state.modes.is_empty() => text.value.job(chop, detail_color),
+            (None, Some(chop)) => match self.size {
+                PadSize::Compact => {
+                    let detail = format!("{chop} {}", state.modes);
+                    text.value.job(&detail, detail_color)
                 }
-                job
-            }
+                PadSize::Large => {
+                    let color = if state.source_missing {
+                        detail_color
+                    } else {
+                        colors.text_3
+                    };
+                    let chop = text.value.job(chop, detail_color);
+                    let format = text.value_sm.format(color);
+                    with_modes(ui, chop, &state.modes, &format, inner.width())
+                }
+            },
             (None, None) => text.body.job("Empty", detail_color),
         };
         let mut detail = one_line(detail, inner.width());
-        let below_row = row.bottom() + tokens.space.s1;
-        let below_well = below_row + tokens.component.pad_waveform_h + tokens.space.s2;
-        if self.size == PadSize::Large && filled {
-            // As many lines as fit, so every active mode shows.
-            let lines = (inner.bottom() - below_well) / text.value.line_height;
-            detail.wrap.max_rows = (lines as usize).max(1);
-            detail.wrap.break_anywhere = false;
+        if self.size == PadSize::Large {
+            // `with_modes` broke it into lines that fit.
+            detail.wrap.max_rows = usize::MAX;
         }
         let detail = ui.fonts_mut(|f| f.layout_job(detail));
+        let below_row = row.bottom() + tokens.space.s1;
         let bar_at = |top: f32| {
             Rect::from_min_size(
                 pos2(inner.left(), top),
@@ -375,13 +375,17 @@ impl<'a> Pad<'a> {
             }
             // Large with a Chop: the waveform under the top row, the detail under it.
             (PadSize::Large, true) => {
+                // Lower when the modes need the room.
+                let detail_h = detail.size().y + tokens.space.s2;
+                let room = inner.bottom() - below_row - detail_h;
                 let well = Rect::from_min_size(
                     pos2(inner.left(), below_row),
-                    vec2(inner.width(), tokens.component.pad_waveform_h),
+                    vec2(inner.width(), room.min(tokens.component.pad_waveform_h)),
                 );
                 painter.rect_filled(well, corner(tokens.radius.r0), kit.display.background);
                 paint_waveform(painter, well, &state.waveform, bar_color, size.stroke);
-                painter.galley(pos2(inner.left(), below_well), detail, colors.text);
+                let detail_at = pos2(inner.left(), well.bottom() + tokens.space.s2);
+                painter.galley(detail_at, detail, colors.text);
             }
             // Large and empty: the bar just above the detail at the bottom.
             (PadSize::Large, false) => {
@@ -394,8 +398,32 @@ impl<'a> Pad<'a> {
     }
 }
 
+/// `chop`, a Chop's length, with every mode of `modes` after it in `format`: each on the same
+/// line while it fits `width`, or else on a new one, without the `·` between them.
+fn with_modes(
+    ui: &Ui,
+    chop: egui::text::LayoutJob,
+    modes: &str,
+    format: &egui::TextFormat,
+    width: f32,
+) -> egui::text::LayoutJob {
+    let mut job = chop;
+    let mut before = " ";
+    for mode in modes.split(" · ") {
+        let mut longer = job.clone();
+        longer.append(&format!("{before}{mode}"), 0.0, format.clone());
+        if ui.fonts_mut(|f| f.layout_job(longer.clone())).size().x > width {
+            longer = job;
+            longer.append(&format!("\n{mode}"), 0.0, format.clone());
+        }
+        job = longer;
+        before = " · ";
+    }
+    job
+}
+
 /// `job` kept to one line of at most `width`, ending in "…" when it is longer.
-fn one_line(mut job: egui::text::LayoutJob, width: f32) -> egui::text::LayoutJob {
+pub(crate) fn one_line(mut job: egui::text::LayoutJob, width: f32) -> egui::text::LayoutJob {
     job.wrap.max_width = width;
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;

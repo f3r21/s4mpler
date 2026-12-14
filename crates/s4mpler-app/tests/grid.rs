@@ -505,17 +505,23 @@ fn m2_ac_16_m2_ac_20_shortening_says_how_many_hits_went_and_undo_restores_them()
     assert_eq!(hits(&harness).len(), 2);
     let message = "Pattern 01: 6 Hits past the new end removed. ⌘Z restores them.";
     harness.get_by_label(message);
+    let shortened = pattern(&harness);
     undo(&mut harness);
     assert_eq!(pattern(&harness), full);
     assert!(harness.query_by_label(message).is_none(), "undone");
     redo(&mut harness);
-    assert_eq!(hits(&harness).len(), 2);
+    assert_eq!(pattern(&harness), shortened);
     undo(&mut harness);
 
     // Two bars of 7/8 end at 6720; of 5/4 at 9600, so nothing goes.
     choose(&mut harness, "Time Signature", "7/8");
     assert_eq!(hits(&harness).len(), 5);
     harness.get_by_label("Pattern 01: 3 Hits past the new end removed. ⌘Z restores them.");
+    let shortened = pattern(&harness);
+    undo(&mut harness);
+    assert_eq!(pattern(&harness), full);
+    redo(&mut harness);
+    assert_eq!(pattern(&harness), shortened);
     undo(&mut harness);
     assert_eq!(pattern(&harness), full);
     choose(&mut harness, "Time Signature", "5/4");
@@ -609,6 +615,7 @@ fn m2_ac_20_swing_is_a_whole_percent_and_each_change_is_one_undoable_edit() {
         SwingResolution::Sixteenth
     );
     redo(&mut harness);
+    assert_eq!(pattern(&harness).swing.resolution, SwingResolution::Eighth);
     undo(&mut harness);
 
     // A drag is one edit, also when the Grid goes away during it.
@@ -683,6 +690,45 @@ fn m2_ac_22_every_bank_with_hits_has_a_marker_while_playing_and_stopped() {
     harness.run();
     undo(&mut harness);
     assert_eq!(marked(&harness), [true, false, true, false], "stopped");
+}
+
+#[test]
+fn the_grid_shows_and_edits_the_pattern_the_list_chose_and_no_playhead_of_a_deleted_one() {
+    let device = SimulatedDevice::new();
+    let mut harness = start(&device, project(Vec::new(), &[hit(a(1), 0)]));
+    harness.get_by_label("Hit A1 1.1.1");
+    harness.get_by_role_and_label(Role::Button, "NEW").click();
+    harness.run();
+    harness.get_by_label("Pattern 02 · Pattern 2 · Bank A");
+    assert!(harness.query_by_label("Hit A1 1.1.1").is_none());
+    let at = step_at(&harness, "A2", 4, 16);
+    click_at(&mut harness, at);
+    let patterns = |harness: &Harness<'static, App>| {
+        let patterns = harness.state().project().patterns().iter();
+        patterns
+            .map(|pattern| pattern.hits.len())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(patterns(&harness), [1, 1]);
+    harness.get_by_label("Hit A2 1.2.1");
+
+    harness.key_press(Key::Space);
+    harness.step();
+    play(&mut harness, &device, 100);
+    harness.get_by_label("Grid playhead");
+    harness
+        .get_by_role_and_label(Role::Button, "DELETE")
+        .click();
+    for _ in 0..3 {
+        harness.step();
+    }
+    harness.get_by_label("Hit A1 1.1.1");
+    assert!(
+        harness.query_by_label("Grid playhead").is_none(),
+        "the pass of the deleted Pattern goes on"
+    );
+    play(&mut harness, &device, 700);
+    harness.get_by_label("Grid playhead");
 }
 
 #[test]

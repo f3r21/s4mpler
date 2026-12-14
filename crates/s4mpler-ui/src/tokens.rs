@@ -116,7 +116,10 @@ pub struct ComponentSizes {
     pub transport_tempo_w: f32,
     /// Metronome volume in the Play View's transport bar.
     pub transport_volume_w: f32,
-    /// Left side of the Play View, which holds the Pads; the right panel takes the rest.
+    /// Pattern list on the left of the Play View.
+    pub pattern_list_w: f32,
+    /// Pads of the Play View, between the Pattern list and the right panel, which takes the
+    /// rest.
     pub pad_area_w: f32,
     /// Right column of the Pad Settings: room for every Choke Group.
     pub pad_settings_right_w: f32,
@@ -305,6 +308,7 @@ impl Tokens {
                 transport_position_w: component("transport-position-w"),
                 transport_tempo_w: component("transport-tempo-w"),
                 transport_volume_w: component("transport-volume-w"),
+                pattern_list_w: component("pattern-list-w"),
                 pad_area_w: component("pad-area-w"),
                 pad_settings_right_w: component("pad-settings-right-w"),
                 swing_w: component("swing-w"),

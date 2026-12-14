@@ -67,13 +67,13 @@ fn m2_ac_01_a_100th_pattern_is_refused() {
 }
 
 #[test]
-fn m2_ac_20_duplicate_pattern_adds_an_equal_pattern_after_it_and_undoes() {
+fn m2_ac_20_duplicate_pattern_adds_an_equal_pattern_after_the_last_and_undoes() {
     let (mut open, first) = pattern_with(&[hit(0, pad(Bank::A, 1))]);
     let id = open.project().next_pattern_id().expect("an id is left");
 
     apply_undo_and_redo(&mut open, Edit::DuplicatePattern(first));
 
-    assert_eq!(names(&open), ["Pattern 1", "Pattern 1 copy", "Pattern 2"]);
+    assert_eq!(names(&open), ["Pattern 1", "Pattern 2", "Pattern 1 copy"]);
     let copy = open.project().pattern(id).expect("the id given beforehand");
     let original = open.project().pattern(first).expect("still there");
     assert_eq!(

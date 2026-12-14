@@ -26,7 +26,8 @@ impl App {
         self.egui_ctx.request_repaint();
     }
 
-    /// The message the status bar shows now, if any.
+    /// The message the status bar shows now, if any: the last one said, or that a Pattern
+    /// waits for the end of the pass.
     fn shown_message(&mut self, ctx: &egui::Context) -> Option<String> {
         if let Some(message) = &mut self.status_message {
             let now = ctx.input(|input| input.time);
@@ -37,7 +38,7 @@ impl App {
             }
             self.status_message = None;
         }
-        None
+        self.next_pattern_message()
     }
 
     /// Draws the status bar: a message, or the keys of the shown view, on the left and the
