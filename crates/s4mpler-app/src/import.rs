@@ -90,7 +90,7 @@ pub fn import(
         content_hash,
         sample_rate: audio.sample_rate(),
         channels,
-        length: SourceFrames(audio.frames()),
+        length: audio.frames(),
     };
     Ok(Imported {
         source,
@@ -120,8 +120,8 @@ fn free_path(folder: &Path, name: &str) -> PathBuf {
 }
 
 /// `frames` at `sample_rate` as `m:ss.mmm` (`design/README.md`, Content).
-pub fn format_time(frames: u64, sample_rate: u32) -> String {
-    let millis = frames * 1000 / u64::from(sample_rate.max(1));
+pub fn format_time(frames: SourceFrames, sample_rate: u32) -> String {
+    let millis = frames.0 * 1000 / u64::from(sample_rate.max(1));
     format!(
         "{}:{:02}.{:03}",
         millis / 60_000,

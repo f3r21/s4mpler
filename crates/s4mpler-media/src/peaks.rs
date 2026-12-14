@@ -77,7 +77,7 @@ impl PeakPyramid {
         if count == 0 {
             return;
         }
-        let length = audio.frames();
+        let length = audio.frames().0;
         let per_column = (end - start) / count as f64;
         // The coarsest level whose buckets are no wider than a column.
         let level = (per_column / BUCKET_FRAMES as f64)

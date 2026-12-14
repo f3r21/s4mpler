@@ -3019,6 +3019,7 @@ version = "0.0.1-rc.1"
 dependencies = [
  "rubato",
  "s4mpler-engine",
+ "s4mpler-project",
  "sha2",
  "symphonia",
  "thiserror 2.0.21",
