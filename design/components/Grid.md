@@ -6,7 +6,7 @@ The current Pattern as rows of Pads and columns of Steps, where Hits are added a
 
 **Width.** The Steps share the width beside the row labels and are never narrower than `grid-step-min-w`. When they don't fit, the Steps and the ruler scroll sideways together, with a scroll bar under them, 6 px high in `edge`, `text-3` under the pointer; the row labels stay, and the ruler stays on top.
 
-**States.** Stopped; playing (the playhead); scrolling (the Steps don't fit); focused (a 2 px `focus` ring around one Step of the selected Pad's row). The states of one row and its Hits are in [GridRow](GridRow.md).
+**States.** Stopped; playing (the playhead); scrolling (the Steps don't fit); focused (a 2 px `focus` ring around one Step of the selected Pad's row, or of the first row while the selected Pad is in another Bank). The states of one row and its Hits are in [GridRow](GridRow.md).
 
 **Behaviour.** Click an empty Step to add a Hit there, at velocity 100 and one Step long; click a Hit to remove it. Where Hits overlap, the one that starts last is on top. Clicking anywhere in a row selects its Pad. While the Pattern plays, the Grid turns to the page with the playhead when the playhead leaves the Steps in view; after the user scrolls away from it, the Grid stays until the playhead is in view again. Positions are the stored ones: Swing moves Hits only when they play.
 
