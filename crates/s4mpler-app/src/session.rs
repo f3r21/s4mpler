@@ -14,6 +14,7 @@ use s4mpler_project::{
 
 use crate::audio::AudioOutput;
 use crate::engine_mapping::{chops_of, engine_pads_at, settings_of};
+use crate::overdub::Overdub;
 use crate::pad_area::PadArea;
 use crate::pattern_list::PatternChoice;
 use crate::project_files::{self, MoveToTrash, SaveChanges};
@@ -274,9 +275,12 @@ impl App {
     }
 
     /// Whether the Project has edits since it was last saved or opened, the one that a
-    /// Fader, a Readout or a Hit dragged right now would make included.
+    /// Fader, a Readout or a Hit dragged or a Gate Pad held in Overdub right now would make
+    /// included.
     fn has_unsaved_changes(&self) -> bool {
-        self.drags_change_project() || self.saved.as_ref() != Some(self.project.project())
+        self.drags_change_project()
+            || self.patterns.overdub().is_some_and(Overdub::has_unrecorded)
+            || self.saved.as_ref() != Some(self.project.project())
     }
 
     /// Asks whether to save unsaved changes before they are discarded, and saves them if
@@ -302,11 +306,13 @@ impl App {
 
     /// Does what the user answered about unsaved changes, and returns whether to go on
     /// and discard those left. Save makes a Fader or a Readout dragged right now an edit
-    /// first, so its value is saved; the other answers leave the drag as it is.
+    /// first, so its value is saved, and records the Pads held; the other answers leave the
+    /// drag and the Pads as they are.
     fn follow_save_changes(&mut self, answer: SaveChanges) -> bool {
         match answer {
             SaveChanges::Save => {
                 self.end_drags();
+                self.record_held_presses();
                 self.save_project()
             }
             SaveChanges::DontSave => true,

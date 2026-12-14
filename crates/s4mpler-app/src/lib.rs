@@ -10,6 +10,7 @@ mod import;
 mod log_file;
 mod menu;
 mod output_settings;
+mod overdub;
 mod pad_area;
 mod pad_settings;
 mod panels;

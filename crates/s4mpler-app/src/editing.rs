@@ -99,6 +99,7 @@ impl App {
         self.transport_draft = None;
         self.swing_draft = None;
         self.hit_draft = None;
+        self.drop_held_presses();
         let pattern_index = self.current_pattern_index();
         let pattern = self.current_pattern().clone();
         let edit = if redo {

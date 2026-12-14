@@ -35,6 +35,13 @@ pub(crate) fn engine_pad(id: PadId) -> s4mpler_engine::PadId {
     s4mpler_engine::PadId::new(bank, id.number()).expect("both number Pads 1 to 16")
 }
 
+/// The Project's id of the engine's Pad `id`.
+pub(crate) fn project_pad(id: s4mpler_engine::PadId) -> PadId {
+    PadId::all()
+        .find(|&pad| engine_pad(pad) == id)
+        .expect("both have the same 64 Pads")
+}
+
 /// The 64 Pads of `project` as the engine plays them at `rate`, with each Chop's audio
 /// cut from its Source's copy at that rate, which is converted first where `loaded`
 /// holds it at another rate. Takes time and allocates: never on the audio thread.

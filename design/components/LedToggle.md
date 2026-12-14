@@ -4,7 +4,7 @@ An on/off switch drawn as a button with a square LED: the LED is `signal` when o
 
 **Anatomy.** `Button` at rest (never latched fill), a 6 px `led` square, then the label, and the key cap of its shortcut at the right when it has one (Metronome: `M`).
 
-**States.** Off (LED `line`), on (LED `signal`), plus the `Button` states. Disabled for settings that arrive in a later milestone (Sync to BPM until M5) or a later ticket of the same one (Overdub).
+**States.** Off (LED `line`), on (LED `signal`), plus the `Button` states. Disabled for settings that arrive in a later milestone (Sync to BPM until M5).
 
 **Behaviour.** Click toggles. `aria-pressed` reflects the state.
 

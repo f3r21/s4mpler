@@ -8,8 +8,8 @@ use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
 use cpal::{FromSample, SampleFormat, SizedSample, SupportedStreamConfigRange};
 use s4mpler_engine::{
     Engine, EngineMonitor, FrameCount, MAX_VOICES, Metronome, PAD_COUNT, PadId, PadSettings, Pads,
-    Pattern, PatternTime, PlaybackPosition, ProjectTempo, SampleRate, Song, SongProgress,
-    StereoBuffer, TickCount, Velocity,
+    Pattern, PatternTime, PlaybackPosition, PressReport, ProjectTempo, SampleRate, Song,
+    SongProgress, StereoBuffer, TickCount, Velocity,
 };
 
 use crate::settings::{BufferSize, Settings};
@@ -83,6 +83,8 @@ enum SourceCommand {
 enum PlaybackCommand {
     /// Plays the Pattern in a loop from its start, at a tempo.
     PlayPattern(Pattern, ProjectTempo),
+    /// Plays the Pattern the same way after a Count-in.
+    CountInPattern(Pattern, ProjectTempo),
     /// Plays the Pattern from the end of the current pass.
     QueuePattern(Pattern),
     /// Plays the Song once from the Song Entry at an index, at a tempo.
@@ -101,8 +103,23 @@ enum PlaybackCommand {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Playing {
     Nothing,
-    Pattern,
+    Pattern {
+        /// After a Count-in, which may still play.
+        counted_in: bool,
+    },
     Song,
+}
+
+/// The last queued Pattern or Song that the engine started, as [`AudioOutput::started`]
+/// reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Started {
+    /// The number [`AudioOutput::queue_pattern`] or [`AudioOutput::queue_song`] gave it.
+    pub number: u32,
+    /// The first pass it plays.
+    pub pass: u32,
+    /// Whether the device plays that pass already, by the stream's clock.
+    pub heard: bool,
 }
 
 /// The Song report when the engine says nothing of the Song.
@@ -415,11 +432,13 @@ impl AudioOutput {
     }
 
     /// Sends `command` to the engine, which applies it before the next buffer it
-    /// renders.
-    pub fn send(&mut self, command: PadCommand) {
-        if self.commands.push(command).is_err() {
+    /// renders. Returns whether the queue had room for it.
+    pub fn send(&mut self, command: PadCommand) -> bool {
+        let sent = self.commands.push(command).is_ok();
+        if !sent {
             tracing::warn!("engine command queue full; {command:?} dropped");
         }
+        sent
     }
 
     /// Gives `pad` the Chop `chop`, at the engine rate, or takes its Chop away with
@@ -478,7 +497,15 @@ impl AudioOutput {
     /// renders, in place of what plays.
     pub fn play_pattern(&mut self, pattern: Pattern, tempo: ProjectTempo) {
         if self.send_playback(PlaybackCommand::PlayPattern(pattern, tempo)) {
-            self.count_change(Playing::Pattern);
+            self.count_change(Playing::Pattern { counted_in: false });
+            self.tempo = Some(tempo);
+        }
+    }
+
+    /// [`AudioOutput::play_pattern`] after a Count-in in the Time Signature of `pattern`.
+    pub fn count_in_pattern(&mut self, pattern: Pattern, tempo: ProjectTempo) {
+        if self.send_playback(PlaybackCommand::CountInPattern(pattern, tempo)) {
+            self.count_change(Playing::Pattern { counted_in: true });
             self.tempo = Some(tempo);
         }
     }
@@ -524,18 +551,44 @@ impl AudioOutput {
         })
     }
 
-    /// The number of the last queued Pattern or Song that the device has started to play, by
-    /// the stream's clock. One that was never queued, as from [`AudioOutput::play_pattern`],
-    /// has a number that no queued one has.
-    pub fn started(&self) -> Option<u32> {
+    /// The last queued Pattern or Song that the engine started. One that was never queued, as
+    /// from [`AudioOutput::play_pattern`], has a number that no queued one has.
+    pub fn started(&self) -> Option<Started> {
         let started = self.started.load(Ordering::Acquire);
         let (number, pass) = ((started >> u32::BITS) as u32, started as u32);
         // Read after it, so at least as new.
         let report = self.monitor.playback();
         let position = report.position?;
         let heard = position.pass > pass || self.time_now(&position)? >= 0.0;
-        (self.is_of_this_playback(number) && self.is_of_this_playback(report.commands) && heard)
-            .then_some(number)
+        (self.is_of_this_playback(number) && self.is_of_this_playback(report.commands)).then_some(
+            Started {
+                number,
+                pass,
+                heard,
+            },
+        )
+    }
+
+    /// Where playback was at the last frame the engine rendered, heard or not; `None` until it
+    /// has started what plays.
+    pub fn rendered(&self) -> Option<PlaybackPosition> {
+        let report = self.monitor.playback();
+        report
+            .position
+            .filter(|_| self.is_of_this_playback(report.commands))
+    }
+
+    /// The oldest press or release of a Pad not returned yet that sounded since the last play
+    /// or stop, while a Pattern or its Count-in played; call it until it returns `None`.
+    pub fn next_press(&mut self) -> Option<PressReport> {
+        loop {
+            match self.monitor.next_press() {
+                Ok(Some(press)) if self.is_of_this_playback(press.commands) => return Some(press),
+                Ok(Some(_)) => {}
+                Ok(None) => return None,
+                Err(dropped) => tracing::warn!("{dropped}"),
+            }
+        }
     }
 
     /// Which Song Entry the device plays, by the stream's clock, or that the Song ended.
@@ -590,10 +643,10 @@ impl AudioOutput {
         self.playing != Playing::Nothing
     }
 
-    /// Whether a Pattern plays, from [`AudioOutput::play_pattern`] until another play or
-    /// [`AudioOutput::stop_playback`].
+    /// Whether a Pattern or its Count-in plays, from [`AudioOutput::play_pattern`] or
+    /// [`AudioOutput::count_in_pattern`] until another play or [`AudioOutput::stop_playback`].
     pub fn pattern_plays(&self) -> bool {
-        self.playing == Playing::Pattern
+        matches!(self.playing, Playing::Pattern { .. })
     }
 
     /// Whether the Song plays, from [`AudioOutput::play_song`] until another play,
@@ -632,9 +685,12 @@ impl AudioOutput {
 
     /// Where in the pass that sounds, `length` long, the device plays now by the stream's
     /// clock: the last position the engine reported, moved by the time between its frame and
-    /// now. `None` while neither a Pattern nor the Song plays, and until the engine has
-    /// started it.
+    /// now. `None` while neither a Pattern nor the Song plays, during the Count-in, and until
+    /// the engine has started it.
     pub fn pattern_position(&self, TickCount(length): TickCount) -> Option<PatternTime> {
+        if self.count_in_time().is_some() {
+            return None;
+        }
         let report = self.monitor.playback();
         if !self.is_of_this_playback(report.commands) {
             return None;
@@ -652,6 +708,20 @@ impl AudioOutput {
         let time = time.rem_euclid(length);
         // A time just short of zero rounds to the length itself.
         Some(PatternTime(if time < length { time } else { 0.0 }))
+    }
+
+    /// While the Count-in plays, the time the device plays now by the stream's clock: negative,
+    /// as the first pass starts at zero, and −∞ until the engine has started the Count-in.
+    pub fn count_in_time(&self) -> Option<PatternTime> {
+        if self.playing != (Playing::Pattern { counted_in: true }) {
+            return None;
+        }
+        let Some(position) = self.rendered() else {
+            return Some(PatternTime(f64::NEG_INFINITY));
+        };
+        // The first pass may be rendered while the end of the Count-in is heard.
+        let time = self.time_now(&position).filter(|_| position.pass <= 1)?;
+        (time < 0.0).then_some(PatternTime(time))
     }
 
     /// Where in the Song's last pass, `length` ticks long, the device plays now, once the
@@ -777,6 +847,11 @@ impl Renderer {
                 PlaybackCommand::PlayPattern(pattern, tempo) => {
                     if let Some(old) = self.engine.play_pattern(pattern, tempo) {
                         // The queue holds more than the UI ever leaves in it.
+                        release(&mut self.released_patterns, old);
+                    }
+                }
+                PlaybackCommand::CountInPattern(pattern, tempo) => {
+                    if let Some(old) = self.engine.count_in_pattern(pattern, tempo) {
                         release(&mut self.released_patterns, old);
                     }
                 }
