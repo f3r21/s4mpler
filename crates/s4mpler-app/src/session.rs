@@ -273,12 +273,10 @@ impl App {
         }
     }
 
-    /// Whether the Project has edits since it was last saved or opened, a Fader, a
-    /// Readout or a Hit dragged right now included.
+    /// Whether the Project has edits since it was last saved or opened, the one that a
+    /// Fader, a Readout or a Hit dragged right now would make included.
     fn has_unsaved_changes(&self) -> bool {
-        self.draft.is_some()
-            || self.drags_dropped_by_commands()
-            || self.saved.as_ref() != Some(self.project.project())
+        self.drags_change_project() || self.saved.as_ref() != Some(self.project.project())
     }
 
     /// Asks whether to save unsaved changes before they are discarded, and saves them if

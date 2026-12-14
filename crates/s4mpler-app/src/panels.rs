@@ -51,14 +51,13 @@ impl App {
         };
         let mut settings = shown;
         let dragging = pad_settings::show(ui, pad, &mut settings);
-        if settings != shown {
-            if dragging {
-                self.draft = Some((pad, settings));
-                self.play_settings(pad, &settings);
-            } else {
-                self.draft = None;
-                self.edit_pad_settings(pad, settings);
-            }
+        if dragging {
+            // Also while the value is as before: the draft tells that a drag goes on.
+            self.draft = Some((pad, settings));
+            self.play_settings(pad, &settings);
+        } else if settings != shown {
+            self.draft = None;
+            self.edit_pad_settings(pad, settings);
         }
     }
 
