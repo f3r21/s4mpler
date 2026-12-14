@@ -137,6 +137,16 @@ pub struct ComponentSizes {
     pub grid_hit_inset: f32,
     /// Dash, and gap between two, of the edge of a Hit off the Grid's Steps.
     pub grid_hit_dash: f32,
+    /// Right edge of a Gate Hit in the selected Grid row, which drags its length.
+    pub grid_hit_edge: f32,
+    /// Width at the right end of a Gate Hit where a drag takes its edge; half of a narrower
+    /// Hit.
+    pub grid_hit_grab: f32,
+    /// How far a drag on a Hit, or on its bar in the velocity lane, goes for one step of its
+    /// velocity.
+    pub velocity_drag_step: f32,
+    /// Velocity lane under the Grid.
+    pub velocity_lane_h: f32,
     /// How far every second beat of a Grid row is shaded from `raised` towards `panel`,
     /// from 0 to 1.
     pub grid_beat_shade: f32,
@@ -318,6 +328,10 @@ impl Tokens {
                 grid_step_min_w: component("grid-step-min-w"),
                 grid_hit_inset: component("grid-hit-inset"),
                 grid_hit_dash: component("grid-hit-dash"),
+                grid_hit_edge: component("grid-hit-edge"),
+                grid_hit_grab: component("grid-hit-grab"),
+                velocity_drag_step: component("velocity-drag-step"),
+                velocity_lane_h: component("velocity-lane-h"),
                 grid_beat_shade: file.component.fraction("grid-beat-shade"),
                 grid_step_shade: file.component.fraction("grid-step-shade"),
                 bank_marker: component("bank-marker"),

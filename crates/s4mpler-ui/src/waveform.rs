@@ -74,21 +74,21 @@ impl ChopMark {
     }
 }
 
-/// Where egui's memory keeps the waveform view, or edge tab, that last had keyboard focus.
+/// Where egui's memory keeps the waveform view, edge tab or velocity lane that last had keyboard focus.
 fn focused_view_id() -> Id {
     Id::unique("focused waveform view")
 }
 
-/// Notes that `response`, a waveform view or an edge tab, has keyboard focus if it does.
-fn note_focus(ui: &Ui, response: &Response) {
+/// Notes that `response`, a waveform view, an edge tab or the velocity lane, has keyboard focus if it does.
+pub(crate) fn note_focus(ui: &Ui, response: &Response) {
     if response.has_focus() {
         ui.data_mut(|data| data.insert_temp(focused_view_id(), response.id));
     }
 }
 
 /// Whether the control with keyboard focus uses Space and Return itself, so they must not
-/// act on anything else. The Overview, the Zoom and its edge tabs don't: a key press says
-/// no place in them.
+/// act on anything else. The Overview, the Zoom, its edge tabs and the velocity lane don't: a
+/// key press says no place in them.
 #[must_use]
 pub fn focus_uses_press_keys(ctx: &Context) -> bool {
     let focused = ctx.memory(|memory| memory.focused());

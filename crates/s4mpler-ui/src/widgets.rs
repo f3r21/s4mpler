@@ -115,6 +115,38 @@ impl Widget for KeyLegend<'_> {
     }
 }
 
+/// What the gestures of a view do (`design/components/GestureLegend.md`), as many to a line as
+/// fit.
+pub struct GestureLegend<'a> {
+    gestures: &'a [(&'a str, &'a str)],
+}
+
+impl<'a> GestureLegend<'a> {
+    /// A legend of `gestures`: each the gesture and what it does, e.g.
+    /// `("CLICK ROW", "SELECT PAD")`.
+    #[must_use]
+    pub fn new(gestures: &'a [(&'a str, &'a str)]) -> Self {
+        Self { gestures }
+    }
+}
+
+impl Widget for GestureLegend<'_> {
+    fn ui(self, ui: &mut Ui) -> Response {
+        let kit = active_kit(ui.ctx());
+        let tokens = tokens();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(tokens.space.s4, tokens.space.s1);
+            for (gesture, effect) in self.gestures {
+                let text = format!("{gesture} · {effect}");
+                let text = tokens.text.label.job(&text, kit.colors.text_4);
+                // Extended, so no gesture breaks across two lines.
+                ui.add(egui::Label::new(text).extend());
+            }
+        })
+        .response
+    }
+}
+
 /// What dropping the dragged Pad on this one will do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PadDrop {

@@ -7,18 +7,21 @@
 use egui::emath::GuiRounding as _;
 use egui::style::ScrollStyle;
 use egui::{
-    Align, Align2, Color32, EventFilter, Id, Key, Mesh, Painter, Pos2, Rect, Response, Role,
-    ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, Vec2b, WidgetInfo, pos2, vec2,
+    Align, Align2, Color32, CursorIcon, EventFilter, Id, Key, Mesh, Painter, Pos2, Rangef, Rect,
+    Response, Role, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, Vec2b, WidgetInfo, pos2,
+    vec2,
 };
 
 use crate::active_kit;
 use crate::choice::{keep_arrows, paint_focus};
+use crate::fader::FINE;
 use crate::kit::{Kit, PadPosition, PadTone};
 use crate::tokens::{Tokens, tokens};
+use crate::velocity_lane::VelocityLane;
 use crate::widgets::corner;
 
 /// The highest velocity, which fills a Hit to its top.
-const FULL_VELOCITY: f32 = 127.0;
+pub(crate) const FULL_VELOCITY: u8 = 127;
 
 /// A position in the Pattern the Grid shows, from 0, or a length in it. The app maps the
 /// Pattern's ticks to these one to one.
@@ -60,7 +63,7 @@ impl GridSteps {
     }
 
     /// The start of the Step that `at` is in, at most that of the last one.
-    fn step_of(&self, GridTick(at): GridTick) -> GridTick {
+    pub(crate) fn step_of(&self, GridTick(at): GridTick) -> GridTick {
         GridTick((at / self.step.0).min(self.count() - 1) * self.step.0)
     }
 }
@@ -104,6 +107,28 @@ pub struct GridState {
     pub hits: Vec<GridHit>,
     /// Where the Pattern plays; `None` while it doesn't.
     pub playhead: Option<GridTick>,
+    /// The velocities of the selected Pad's Hits, under the rows.
+    pub lane: Option<VelocityLane>,
+}
+
+/// Another velocity or length for a Hit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HitChange {
+    /// The index of its Pad's row; `None` for a Hit of the velocity lane's Pad.
+    pub row: Option<usize>,
+    /// Where the Hit is.
+    pub tick: GridTick,
+    /// What it gets.
+    pub value: HitValue,
+}
+
+/// A velocity or a length.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HitValue {
+    /// 1 to 127.
+    Velocity(u8),
+    /// At least one tick. A drag ends it at most where the Pattern ends.
+    Length(GridTick),
 }
 
 /// A change of the Pattern that a click or a key asks for.
@@ -123,6 +148,8 @@ pub enum GridEdit {
         /// Where the Hit is.
         tick: GridTick,
     },
+    /// Changes a Hit at once, without a drag.
+    Change(HitChange),
 }
 
 /// What the user did in the Grid this frame.
@@ -132,6 +159,23 @@ pub struct GridResponse {
     pub selected: Option<usize>,
     /// The change asked for.
     pub edit: Option<GridEdit>,
+    /// The Hit being dragged as it is now, in every frame of the drag; one edit when the
+    /// drag ends.
+    pub drag: Option<HitChange>,
+}
+
+/// The Hit under the pointer since it was pressed, kept while it drags the Hit.
+#[derive(Clone, Copy)]
+struct Grab {
+    /// As in [`HitChange`].
+    row: Option<usize>,
+    tick: GridTick,
+    /// The drag sets the length, not the velocity.
+    length: bool,
+    /// Where the drag got to: unrounded, so a slow ⇧-drag moves the value too.
+    at: f32,
+    value: u32,
+    fine: bool,
 }
 
 /// The current Pattern as rows of Pads and columns of Steps (`design/components/Grid.md`).
@@ -147,6 +191,11 @@ impl<'a> Grid<'a> {
         Self { state }
     }
 
+    /// How the Pattern is divided.
+    pub(crate) fn steps(&self) -> &GridSteps {
+        &self.state.steps
+    }
+
     /// Draws the Grid.
     pub fn show(self, ui: &mut Ui) -> GridResponse {
         let kit = active_kit(ui.ctx());
@@ -155,7 +204,12 @@ impl<'a> Grid<'a> {
         let ruler = tokens.text.value_sm.line_height + tokens.space.s1;
         let pitch = component.grid_row_h + component.grid_row_gap;
         let rows = self.state.rows.len() as f32 * pitch - component.grid_row_gap;
-        let height = ruler + rows;
+        let lane_gap = tokens.space.s2;
+        let lane = match self.state.lane {
+            Some(_) => lane_gap + component.velocity_lane_h,
+            None => 0.0,
+        };
+        let height = ruler + rows + lane;
         let mut output = GridResponse::default();
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = tokens.space.s1;
@@ -169,6 +223,10 @@ impl<'a> Grid<'a> {
                 if show_label(ui, rect, row, &kit, tokens).clicked() {
                     output.selected = Some(index);
                 }
+            }
+            if let Some(lane) = &self.state.lane {
+                let top = labels.top() + ruler + rows + lane_gap;
+                lane.paint_label(ui, labels.with_min_y(top), &kit, tokens);
             }
             // `scroll_to_rect` would leave this much room before a page.
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -198,18 +256,24 @@ impl<'a> Grid<'a> {
                         (least, least * length)
                     };
                     let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-                    let (ruler, rows) = rect.split_top_bottom_at_y(rect.top() + ruler);
+                    let (ruler, below) = rect.split_top_bottom_at_y(rect.top() + ruler);
+                    let (rows, _) = below.split_top_bottom_at_y(below.top() + rows);
                     let layout = Layout { rows, scale, pitch };
                     self.follow_playhead(ui, &layout, viewport);
                     self.show_steps(ui, &layout, &mut output, &kit, tokens);
                     self.paint_ruler(ui, ruler, &layout, &kit, tokens);
+                    if let Some(lane) = &self.state.lane {
+                        let rect = below.with_min_y(rows.bottom() + lane_gap);
+                        lane.show(ui, rect, &self, &layout, &mut output);
+                    }
                 });
         });
         output
     }
 
     /// Turns to the page with the playhead when the playhead leaves `viewport`, the part of
-    /// the Steps in view; not after the user scrolled away from it.
+    /// the Steps in view; not after the user scrolled away from it, nor while a Hit is
+    /// dragged.
     fn follow_playhead(&self, ui: &Ui, layout: &Layout, viewport: Rect) {
         /// What the last frame showed.
         #[derive(Clone, Copy)]
@@ -238,7 +302,10 @@ impl<'a> Grid<'a> {
             }
         };
         let mut left = viewport.left();
-        if following && !in_view {
+        let dragging = [grid_id(ui), VelocityLane::id(ui)]
+            .into_iter()
+            .any(|id| ui.ctx().is_being_dragged(id));
+        if following && !in_view && !dragging {
             let step = self.state.steps.step.0 as f32 * layout.scale;
             // Whole Steps to a page.
             let page = (viewport.width() / step).floor().max(1.0) * step;
@@ -269,8 +336,8 @@ impl<'a> Grid<'a> {
     ) {
         let state = self.state;
         let steps = state.steps;
-        let id = ui.scope_id().with("grid");
-        let response = ui.interact(layout.rows, id, Sense::click());
+        let id = grid_id(ui);
+        let response = ui.interact(layout.rows, id, Sense::click_and_drag());
 
         // The focused Step is in the row of the selected Pad.
         let cursor_id = id.with("cursor");
@@ -309,7 +376,19 @@ impl<'a> Grid<'a> {
         }
 
         let hovered = response.hover_pos().map(|pos| layout.at(&steps, pos));
-        if response.clicked() {
+        let grab = |pos: Pos2| {
+            let (row, step) = layout.at(&steps, pos);
+            let hit = self.hit_at(layout, row, step, pos.x)?;
+            Some((hit.tick, layout.on_edge(&steps, hit, pos.x), Some(row)))
+        };
+        output.drag = self.dragged_hit(ui, &response, layout, grab);
+        if response.drag_started()
+            && let Some(drag) = output.drag
+        {
+            output.selected = drag.row;
+        }
+        // A drag that comes back to where it began ends like a click.
+        if response.clicked() && !response.drag_stopped() {
             let (row, step, hit) = match response.interact_pointer_pos() {
                 Some(pos) => {
                     let (row, step) = layout.at(&steps, pos);
@@ -333,12 +412,23 @@ impl<'a> Grid<'a> {
         if ui.is_rect_visible(layout.rows) {
             let painter = ui.painter_at(ui.clip_rect());
             self.paint_rows(&painter, layout, kit, tokens);
-            if let (Some((row, step)), Some(pos)) = (hovered, response.hover_pos())
-                && self.hit_at(layout, row, step, pos.x).is_none()
-            {
-                let mut cell = layout.cell(&steps, row, step);
-                cell.min.x += tokens.size.stroke;
-                painter.rect_filled(cell, corner(tokens.radius.r0), kit.colors.line);
+            if let (Some((row, step)), Some(pos)) = (hovered, response.hover_pos()) {
+                let length = match output.drag {
+                    Some(drag) => Some(matches!(drag.value, HitValue::Length(_))),
+                    None => self
+                        .hit_at(layout, row, step, pos.x)
+                        .map(|hit| layout.on_edge(&steps, hit, pos.x)),
+                };
+                match length {
+                    Some(true) => ui.set_cursor_icon(CursorIcon::ResizeHorizontal),
+                    Some(false) => ui.set_cursor_icon(CursorIcon::ResizeVertical),
+                    None if response.dragged() => {}
+                    None => {
+                        let mut cell = layout.cell(&steps, row, step);
+                        cell.min.x += tokens.size.stroke;
+                        painter.rect_filled(cell, corner(tokens.radius.r0), kit.colors.line);
+                    }
+                }
             }
         }
         for hit in &state.hits {
@@ -371,12 +461,7 @@ impl<'a> Grid<'a> {
             }
         }
         let cell = layout.cell(&steps, row, cursor);
-        // The ring of the first or the last Step in view reaches past the Steps.
-        let clip = ui.clip_rect();
-        let ring = 2.0 * tokens.size.stroke_strong;
-        ui.set_clip_rect(clip.expand2(vec2(ring, 0.0)));
-        paint_focus(ui, cell, &response, kit, tokens);
-        ui.set_clip_rect(clip);
+        paint_step_focus(ui, cell, &response, kit, tokens);
 
         let held = self.hit_in(layout, row, cursor, cell.center().x);
         response.widget_info(|| WidgetInfo {
@@ -395,6 +480,107 @@ impl<'a> Grid<'a> {
                 steps.count()
             ));
         });
+    }
+
+    /// The Hit that `response`, the rows or the velocity lane, drags, as it is now. `grab`
+    /// finds the Hit under the pointer: where it is, whether its right edge is taken, and its
+    /// row, as in [`HitChange`].
+    pub(crate) fn dragged_hit(
+        &self,
+        ui: &Ui,
+        response: &Response,
+        layout: &Layout,
+        grab: impl FnOnce(Pos2) -> Option<(GridTick, bool, Option<usize>)>,
+    ) -> Option<HitChange> {
+        let id = response.id.with("grab");
+        let steps = &self.state.steps;
+        let (pressed, primary, origin, fine) = ui.input(|input| {
+            let pointer = &input.pointer;
+            let primary = pointer.primary_pressed();
+            let fine = input.modifiers.shift;
+            (pointer.any_pressed(), primary, pointer.press_origin(), fine)
+        });
+        if pressed && response.is_pointer_button_down_on() {
+            // Now, not when the drag starts: the pointer has left the Hit's edge by then.
+            let grab = origin.filter(|_| primary).and_then(grab);
+            let grab = grab.map(|(tick, length, row)| Grab {
+                row,
+                tick,
+                length,
+                at: 0.0,
+                value: 0,
+                fine: false,
+            });
+            ui.data_mut(|data| data.insert_temp(id, grab));
+        }
+        if !response.dragged() {
+            return None;
+        }
+        let mut grab = ui
+            .data(|data| data.get_temp::<Option<Grab>>(id))
+            .flatten()?;
+        let most = if grab.length {
+            steps.length.0.saturating_sub(grab.tick.0).max(1) as f32
+        } else {
+            f32::from(FULL_VELOCITY)
+        };
+        if response.drag_started() {
+            // An undo may have changed or removed the Hit since the press.
+            let Some(value) = self.value_of(&grab) else {
+                ui.data_mut(|data| data.insert_temp(id, None::<Grab>));
+                return None;
+            };
+            grab.value = value;
+            // The edge is taken where it shows, at most at the Pattern's end.
+            grab.at = (value as f32).min(most);
+        }
+        if fine && !grab.fine {
+            grab.at = (grab.value as f32).min(most);
+        }
+        grab.fine = fine;
+        let delta = response.drag_delta();
+        let moved = if grab.length {
+            delta.x / layout.scale
+        } else {
+            -delta.y / tokens().component.velocity_drag_step
+        };
+        if moved != 0.0 {
+            let speed = if fine { FINE } else { 1.0 };
+            grab.at = (grab.at + moved * speed).clamp(1.0, most);
+            let step = steps.step.0 as f32;
+            let value = if grab.length && !fine {
+                ((grab.at / step).round() * step).clamp(step.min(most), most)
+            } else {
+                grab.at.round()
+            };
+            grab.value = value as u32;
+        }
+        ui.data_mut(|data| data.insert_temp(id, Some(grab)));
+        Some(HitChange {
+            row: grab.row,
+            tick: grab.tick,
+            value: if grab.length {
+                HitValue::Length(GridTick(grab.value))
+            } else {
+                HitValue::Velocity(grab.value as u8)
+            },
+        })
+    }
+
+    /// What the Hit of `grab` has now of what its drag sets; `None` when there is no such Hit.
+    fn value_of(&self, grab: &Grab) -> Option<u32> {
+        let Some(row) = grab.row else {
+            let mut hits = self.state.lane.as_ref()?.hits.iter();
+            let hit = hits.find(|hit| hit.tick == grab.tick)?;
+            return Some(hit.velocity.into());
+        };
+        let mut hits = self.state.hits.iter();
+        let hit = hits.find(|hit| hit.row == row && hit.tick == grab.tick)?;
+        if grab.length {
+            hit.length.map(|length| length.0)
+        } else {
+            Some(hit.velocity.into())
+        }
     }
 
     /// The Hit of `row` that a click at `x`, in the Step at `step`, removes: the one drawn on
@@ -493,8 +679,29 @@ impl<'a> Grid<'a> {
     }
 }
 
+/// The id of the Steps of every row, in the [`Ui`] they scroll in.
+fn grid_id(ui: &Ui) -> Id {
+    ui.scope_id().with("grid")
+}
+
+/// Draws the focus ring of `response` around `cell`, a Step or a part of one. At the first or
+/// the last Step in view it reaches past the Steps.
+pub(crate) fn paint_step_focus(
+    ui: &mut Ui,
+    cell: Rect,
+    response: &Response,
+    kit: &Kit,
+    tokens: &Tokens,
+) {
+    let clip = ui.clip_rect();
+    let ring = 2.0 * tokens.size.stroke_strong;
+    ui.set_clip_rect(clip.expand2(vec2(ring, 0.0)));
+    paint_focus(ui, cell, response, kit, tokens);
+    ui.set_clip_rect(clip);
+}
+
 /// Where the Steps of the rows are on the screen.
-struct Layout {
+pub(crate) struct Layout {
     /// The Steps of every row, those out of view included.
     rows: Rect,
     /// Points per tick.
@@ -527,7 +734,7 @@ impl Layout {
         // The last row has no gap under it.
         let last = ((self.rows.height() - 1.0) / self.pitch) as usize;
         let row = ((offset.y / self.pitch) as usize).min(last);
-        (row, steps.step_of(GridTick((offset.x / self.scale) as u32)))
+        (row, self.step_at(steps, pos.x))
     }
 
     /// The line of the playhead, inside the Pattern also at its end.
@@ -537,17 +744,34 @@ impl Layout {
         Rect::from_x_y_ranges(left..=left + width, self.rows.y_range().expand(width))
     }
 
-    /// The block of `hit`: at least its two edges wide, and cut where the Pattern ends.
-    fn hit(&self, steps: &GridSteps, hit: &GridHit) -> Rect {
-        let tokens = tokens();
-        let stroke = tokens.size.stroke;
-        let length = hit.length.unwrap_or(steps.step);
-        let end = GridTick(hit.tick.0.saturating_add(length.0).min(steps.length.0));
-        let left = self.x(hit.tick);
+    /// The start of the Step at `x`.
+    pub(crate) fn step_at(&self, steps: &GridSteps, x: f32) -> GridTick {
+        let offset = (x - self.rows.left()).max(0.0);
+        steps.step_of(GridTick((offset / self.scale) as u32))
+    }
+
+    /// From `tick` to the end of `length`: at least a Hit's two edges wide, and cut where the
+    /// Pattern ends.
+    pub(crate) fn span(&self, steps: &GridSteps, tick: GridTick, length: GridTick) -> Rangef {
+        let stroke = tokens().size.stroke;
+        let end = GridTick(tick.0.saturating_add(length.0).min(steps.length.0));
+        let left = self.x(tick);
         // The line of the next Step stays in view.
-        let right = (self.x(end) - stroke).max(left + 2.0 * stroke);
+        Rangef::new(left, (self.x(end) - stroke).max(left + 2.0 * stroke))
+    }
+
+    /// The block of `hit`.
+    fn hit(&self, steps: &GridSteps, hit: &GridHit) -> Rect {
+        let x = self.span(steps, hit.tick, hit.length.unwrap_or(steps.step));
         let y = self.row(hit.row).y_range();
-        Rect::from_x_y_ranges(left..=right, y.shrink(tokens.component.grid_hit_inset))
+        Rect::from_x_y_ranges(x, y.shrink(tokens().component.grid_hit_inset))
+    }
+
+    /// Whether a press on `hit` at `x` takes its right edge, which only a Gate Pad's Hit has.
+    fn on_edge(&self, steps: &GridSteps, hit: &GridHit, x: f32) -> bool {
+        let rect = self.hit(steps, hit);
+        let grab = tokens().component.grid_hit_grab.min(rect.width() / 2.0);
+        hit.length.is_some() && x >= rect.right() - grab
     }
 }
 
@@ -613,7 +837,7 @@ fn paint_hit(
     let stroke = tokens.size.stroke;
     painter.rect_filled(rect, corner(tokens.radius.r1), dim);
     let inner = rect.shrink(stroke);
-    let level = inner.height() * f32::from(hit.velocity) / FULL_VELOCITY;
+    let level = inner.height() * f32::from(hit.velocity) / f32::from(FULL_VELOCITY);
     painter.rect_filled(
         inner.with_min_y(inner.bottom() - level),
         corner(tokens.radius.r0),
@@ -648,10 +872,15 @@ fn paint_hit(
             dash,
         ));
     }
+    if row.selected && hit.length.is_some() {
+        let width = tokens.component.grid_hit_edge.min(rect.width() / 2.0);
+        let edge = rect.with_min_x(rect.right() - width);
+        painter.rect_filled(edge, corner(tokens.radius.r1), kit.colors.text);
+    }
 }
 
 /// Names what is drawn in `rect` in the accessibility tree, with `value`.
-fn describe(ui: &Ui, rect: Rect, id: Id, name: &str, value: String) {
+pub(crate) fn describe(ui: &Ui, rect: Rect, id: Id, name: &str, value: String) {
     ui.interact(rect, id, Sense::hover())
         .widget_info(|| WidgetInfo {
             current_text_value: Some(value.clone()),
