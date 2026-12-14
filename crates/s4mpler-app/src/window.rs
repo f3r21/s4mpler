@@ -8,7 +8,7 @@ use s4mpler_ui::PadSize;
 use crate::chop_view::{self, ChopViewState, ShownSource, SourceWaveform};
 use crate::menu::MenuCommand;
 use crate::shortcuts::{CHOP_VIEW_KEYS, ChopKey, PLAY_VIEW_KEYS, PlayKey, UNDO, VIEW_KEYS};
-use crate::{App, Transport, View};
+use crate::{App, Transport, View, song_strip};
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -108,6 +108,7 @@ impl eframe::App for App {
 
         self.follow_playback(&ctx);
         self.play_patterns();
+        self.follow_song();
         // After following playback, so a tap lands where the Source has played to.
         if self.view == View::Chop && !typing {
             for (key, _, _, action) in CHOP_VIEW_KEYS {
@@ -194,11 +195,18 @@ impl eframe::App for App {
             .show(ui, |ui| match self.view {
                 View::Play => {
                     // The Pattern list on the left, then the Pads, then the Grid or the Pad
-                    // Settings.
+                    // Settings. The Song strip is under them, and drawn after them, so Tab
+                    // visits it last.
+                    let room = ui.available_rect_before_wrap();
+                    let strip_top = room.bottom() - song_strip::height();
+                    let above = room.with_max_y(strip_top - tokens.space.s4);
                     let list = tokens.component.pattern_list_w;
                     let width = tokens.component.pad_area_w;
                     let column = egui::Layout::top_down(egui::Align::LEFT);
-                    ui.horizontal_top(|ui| {
+                    let panels = egui::UiBuilder::new()
+                        .max_rect(above)
+                        .layout(egui::Layout::left_to_right(egui::Align::TOP));
+                    ui.scope_builder(panels, |ui| {
                         let size = egui::vec2(list, ui.available_height());
                         ui.allocate_ui_with_layout(size, column, |ui| {
                             ui.set_width(list);
@@ -223,6 +231,8 @@ impl eframe::App for App {
                             self.right_panel(ui);
                         });
                     });
+                    let strip = egui::UiBuilder::new().max_rect(room.with_min_y(strip_top));
+                    ui.scope_builder(strip, |ui| self.song_strip(ui));
                 }
                 View::Chop => {
                     let zoom_view = self.zoom_view();
@@ -295,6 +305,7 @@ impl eframe::App for App {
         }
         self.play_transport_settings();
         self.play_patterns();
+        self.follow_song();
         self.show_settings(ui.ctx());
     }
 }

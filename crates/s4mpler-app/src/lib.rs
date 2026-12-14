@@ -20,6 +20,7 @@ mod session;
 mod settings;
 mod settings_window;
 mod shortcuts;
+mod song_strip;
 mod status_bar;
 mod termination;
 mod transport;
@@ -57,6 +58,7 @@ pub use project_files::{
 use right_panel::{HitDraft, RightPanel};
 use settings::Settings;
 pub use settings::default_path as default_settings_path;
+use song_strip::SongStrip;
 use status_bar::StatusMessage;
 pub use termination::{TerminationReply, termination_requests};
 use transport_bar::TransportSettings;
@@ -75,10 +77,11 @@ pub fn window_size() -> egui::Vec2 {
 }
 
 /// The smallest size the user can give the main window: the Play View's panels have no room
-/// in a narrower one.
+/// in a narrower or lower one.
 #[must_use]
 pub fn window_min_size() -> egui::Vec2 {
-    egui::vec2(s4mpler_ui::tokens().component.window_min_w, 0.0)
+    let component = &s4mpler_ui::tokens().component;
+    egui::vec2(component.window_min_w, component.window_min_h)
 }
 
 /// How often the app writes the recovery copy of an open Project, in seconds (M1-AC-24).
@@ -101,7 +104,7 @@ const SNAP_DISTANCE: Duration = Duration::from_millis(5);
 /// is −∞ dB.
 const VOLUME_FLOOR: f32 = -60.0;
 
-/// How often the window redraws while the Source or a Pattern plays, so the playhead moves.
+/// How often the window redraws while the Source, a Pattern or the Song plays, so the playhead moves.
 const PLAYHEAD_REFRESH: Duration = Duration::from_millis(16);
 
 /// The decoded audio of a Source, its copy at the engine rate and its peaks.
@@ -192,6 +195,8 @@ pub struct App {
     project: OpenProject,
     /// The current Pattern, the one that plays and the one due next.
     patterns: PatternChoice,
+    /// The selected Song Entry and the one that plays.
+    song: SongStrip,
     /// What the status bar says in place of the keys, for a few seconds.
     status_message: Option<StatusMessage>,
     /// The Pad Settings of a Pad while one of its Faders is dragged: the engine plays
@@ -381,6 +386,7 @@ impl App {
             last_written: project.clone(),
             saved: Some(project.clone()),
             patterns: PatternChoice::new(&project),
+            song: SongStrip::new(&project),
             status_message: None,
             project: OpenProject::new(project),
             draft: None,

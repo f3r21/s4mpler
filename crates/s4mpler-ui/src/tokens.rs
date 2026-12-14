@@ -155,6 +155,10 @@ pub struct ComponentSizes {
     pub grid_step_shade: f32,
     /// Width and height of the marker on a Bank with Hits in the Pattern.
     pub bank_marker: f32,
+    /// Song Entry in the Song strip.
+    pub song_entry_w: f32,
+    /// Repeats of the selected Song Entry in the Song strip.
+    pub song_repeats_w: f32,
     /// Sources list on the left of the Chop View.
     pub source_list_w: f32,
     /// Chop Strip entry: short, so the Zoom keeps `zoom_min_h` in the Chop View.
@@ -187,6 +191,8 @@ pub struct ComponentSizes {
     pub window_w: f32,
     /// Least width of the main window.
     pub window_min_w: f32,
+    /// Least height of the main window: the Play View fits it.
+    pub window_min_h: f32,
     /// Height the main window opens at: it fits a 1440 × 900 screen under the menu bar,
     /// and gives large Pads room for a Chop's length and four modes.
     pub window_h: f32,
@@ -335,6 +341,8 @@ impl Tokens {
                 grid_beat_shade: file.component.fraction("grid-beat-shade"),
                 grid_step_shade: file.component.fraction("grid-step-shade"),
                 bank_marker: component("bank-marker"),
+                song_entry_w: component("song-entry-w"),
+                song_repeats_w: component("song-repeats-w"),
                 source_list_w: component("source-list-w"),
                 chop_strip_h: component("chop-strip-h"),
                 chop_strip_entry_max_w: component("chop-strip-entry-max-w"),
@@ -350,6 +358,7 @@ impl Tokens {
                 selection_tint: file.component.fraction("selection-tint"),
                 window_w: component("window-w"),
                 window_min_w: component("window-min-w"),
+                window_min_h: component("window-min-h"),
                 window_h: component("window-h"),
             },
             text: TypeStyles {
