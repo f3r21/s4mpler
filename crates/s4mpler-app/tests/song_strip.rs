@@ -815,6 +815,21 @@ fn issue_150_choosing_a_pattern_during_the_song_only_shows_or_hides_the_playhead
 }
 
 #[test]
+fn issue_150_a_count_in_that_replaces_the_song_puts_the_led_and_the_playhead_out() {
+    let device = SimulatedDevice::new();
+    let mut harness = start(&device, &[(VERSE, 2)]);
+    click(&mut harness, "PLAY SONG");
+    play(&mut harness, &device, 200);
+    assert_playing(&harness, "Verse", Some("1.2.1"));
+    press(&mut harness, Key::Enter);
+    play(&mut harness, &device, 100);
+    assert_eq!(position(&harness), "COUNT-IN 4");
+    assert_none_playing(&harness);
+    play(&mut harness, &device, 700);
+    assert_playing(&harness, "Verse", Some("1.1.2"));
+}
+
+#[test]
 fn issue_150_the_led_and_the_playhead_stay_when_the_playing_entry_is_moved_or_removed() {
     let device = SimulatedDevice::new();
     let mut harness = start(&device, &[(VERSE, 1), (CHORUS, 1)]);
