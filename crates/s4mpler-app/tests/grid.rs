@@ -1317,20 +1317,6 @@ fn undo_during_a_drag_of_a_hit_ends_the_drag_and_keeps_the_redo_history() {
 }
 
 #[test]
-fn a_new_project_during_a_drag_of_a_hit_stays_as_it_is() {
-    let device = SimulatedDevice::new();
-    let mut harness = start(&device, project(Vec::new(), &[hit(a(1), 0)]));
-    let from = harness.get_by_label("Hit A1 1.1.1").rect().center();
-    let at = drag(&mut harness, from, &[vec2(0.0, 30.0)]);
-    harness.key_press_modifiers(Modifiers::COMMAND, Key::N);
-    steps(&mut harness);
-    assert!(hits(&harness).is_empty(), "the new Project shows");
-    move_to(&mut harness, at + vec2(0.0, 30.0));
-    button(&mut harness, at, false, Modifiers::NONE);
-    assert!(hits(&harness).is_empty());
-}
-
-#[test]
 fn a_drag_stays_on_its_hit_while_keys_show_another_bank_or_the_pad_settings() {
     let device = SimulatedDevice::new();
     let b1 = pad(Bank::B, 1);
@@ -1501,4 +1487,48 @@ fn the_lane_and_the_legend_fit_the_window_the_app_opens_with() {
         assert!(rect.bottom() + space < status, "{text}: {rect:?}");
         assert!(rect.right() < s4mpler_app::window_size().x - 2.0 * space);
     }
+}
+
+#[test]
+fn a_drag_of_a_length_keeps_a_velocity_set_with_the_keyboard_during_it() {
+    let device = SimulatedDevice::new();
+    let start_hit = at_velocity(hit(a(1), 0), 100);
+    let mut harness = start(&device, project(vec![gate(1)], &[start_hit]));
+    harness.get_by_label("Velocity lane").focus();
+    harness.run();
+    let step = 240.0 * per_tick(&harness, 3840.0);
+    let from = right_edge(&harness, "Hit A1 1.1.1");
+    let at = drag(&mut harness, from, &[vec2(2.0 * step, 0.0)]);
+    press(&mut harness, Key::ArrowUp);
+    button(&mut harness, at, false, Modifiers::NONE);
+    assert_eq!(hits(&harness), [(a(1), 0, 110, 720)]);
+}
+
+#[test]
+fn a_press_on_a_hit_drags_no_hit_of_a_bank_shown_before_the_pointer_moves() {
+    let device = SimulatedDevice::new();
+    let all = [hit(a(1), 0), hit(pad(Bank::B, 1), 0)];
+    let mut harness = start(&device, project(Vec::new(), &all));
+    let before = pattern(&harness);
+    let from = harness.get_by_label("Hit A1 1.1.1").rect().center();
+    let at = drag(&mut harness, from, &[]);
+    press(&mut harness, Key::ArrowRight);
+    harness.get_by_label("Hit B1 1.1.1");
+    move_to(&mut harness, at + vec2(0.0, 30.0));
+    button(&mut harness, at + vec2(0.0, 30.0), false, Modifiers::NONE);
+    assert_eq!(pattern(&harness), before);
+}
+
+#[test]
+fn space_during_a_drag_neither_adds_nor_removes_a_hit_under_the_pointer() {
+    let device = SimulatedDevice::new();
+    let start_hit = at_velocity(hit(a(5), 0), 50);
+    let mut harness = start(&device, project(Vec::new(), &[start_hit]));
+    harness.get_by_label("Grid").focus();
+    harness.run();
+    let from = harness.get_by_label("Hit A5 1.1.1").rect().center();
+    let at = drag(&mut harness, from, &[vec2(0.0, -50.0)]);
+    press(&mut harness, Key::Space);
+    button(&mut harness, at, false, Modifiers::NONE);
+    assert_eq!(hits(&harness), [(a(5), 0, 100, 240)]);
 }

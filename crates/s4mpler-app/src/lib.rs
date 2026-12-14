@@ -35,7 +35,7 @@ use eframe::egui;
 use s4mpler_engine::{SampleRate, StereoBuffer};
 use s4mpler_media::{PeakPyramid, PendingPeaks};
 use s4mpler_project::{
-    Chop, Hit, OpenProject, PadId, PadSettings, PatternId, Project, Quantize, RecoverableProject,
+    Chop, OpenProject, PadId, PadSettings, PatternId, Project, Quantize, RecoverableProject,
     SourceFrames, SourceId, Swing, UntitledProjects,
 };
 
@@ -54,7 +54,7 @@ pub use project_files::{
     MoveToTrash, ProjectDialogs, SaveChanges, SaveChangesAnswer, default_untitled_directory,
     move_to_trash,
 };
-use right_panel::RightPanel;
+use right_panel::{HitDraft, RightPanel};
 use settings::Settings;
 pub use settings::default_path as default_settings_path;
 use status_bar::StatusMessage;
@@ -203,9 +203,9 @@ pub struct App {
     /// The Swing of a Pattern while its Readout is dragged; it becomes one edit when the drag
     /// ends.
     swing_draft: Option<(PatternId, Swing)>,
-    /// A Hit of a Pattern while its velocity or its length is dragged in the Grid; it becomes
-    /// one edit when the drag ends.
-    hit_draft: Option<(PatternId, Hit)>,
+    /// The velocity or the length of a Hit while it is dragged in the Grid; it becomes one
+    /// edit when the drag ends.
+    hit_draft: Option<HitDraft>,
     /// What the right panel of the Play View shows.
     right_panel: RightPanel,
     /// Whether the Metronome clicks during playback (M).

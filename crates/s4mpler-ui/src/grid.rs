@@ -165,8 +165,10 @@ pub struct GridResponse {
 }
 
 /// The Hit under the pointer since it was pressed, kept while it drags the Hit.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 struct Grab {
+    /// The Pad's name: a key may show another Pad in its row or in the lane.
+    pad: String,
     /// As in [`HitChange`].
     row: Option<usize>,
     tick: GridTick,
@@ -387,8 +389,9 @@ impl<'a> Grid<'a> {
         {
             output.selected = drag.row;
         }
-        // A drag that comes back to where it began ends like a click.
-        if response.clicked() && !response.drag_stopped() {
+        // A drag that comes back to where it began ends like a click, and Space during one
+        // would act at the pointer.
+        if response.clicked() && !response.dragged() && !response.drag_stopped() {
             let (row, step, hit) = match response.interact_pointer_pos() {
                 Some(pos) => {
                     let (row, step) = layout.at(&steps, pos);
@@ -503,13 +506,16 @@ impl<'a> Grid<'a> {
         if pressed && response.is_pointer_button_down_on() {
             // Now, not when the drag starts: the pointer has left the Hit's edge by then.
             let grab = origin.filter(|_| primary).and_then(grab);
-            let grab = grab.map(|(tick, length, row)| Grab {
-                row,
-                tick,
-                length,
-                at: 0.0,
-                value: 0,
-                fine: false,
+            let grab = grab.and_then(|(tick, length, row)| {
+                Some(Grab {
+                    pad: self.pad_at(row)?.to_owned(),
+                    row,
+                    tick,
+                    length,
+                    at: 0.0,
+                    value: 0,
+                    fine: false,
+                })
             });
             ui.data_mut(|data| data.insert_temp(id, grab));
         }
@@ -525,7 +531,8 @@ impl<'a> Grid<'a> {
             f32::from(FULL_VELOCITY)
         };
         if response.drag_started() {
-            // An undo may have changed or removed the Hit since the press.
+            // Since the press, an undo may have changed or removed the Hit, or a key shown
+            // another Pad in its place.
             let Some(value) = self.value_of(&grab) else {
                 ui.data_mut(|data| data.insert_temp(id, None::<Grab>));
                 return None;
@@ -555,8 +562,7 @@ impl<'a> Grid<'a> {
             };
             grab.value = value as u32;
         }
-        ui.data_mut(|data| data.insert_temp(id, Some(grab)));
-        Some(HitChange {
+        let change = HitChange {
             row: grab.row,
             tick: grab.tick,
             value: if grab.length {
@@ -564,11 +570,24 @@ impl<'a> Grid<'a> {
             } else {
                 HitValue::Velocity(grab.value as u8)
             },
-        })
+        };
+        ui.data_mut(|data| data.insert_temp(id, Some(grab)));
+        Some(change)
+    }
+
+    /// The name of the Pad in `row`, or of the velocity lane's for `None`.
+    fn pad_at(&self, row: Option<usize>) -> Option<&str> {
+        match row {
+            Some(row) => self.state.rows.get(row).map(|row| row.pad.as_str()),
+            None => self.state.lane.as_ref().map(|lane| lane.pad.as_str()),
+        }
     }
 
     /// What the Hit of `grab` has now of what its drag sets; `None` when there is no such Hit.
     fn value_of(&self, grab: &Grab) -> Option<u32> {
+        if self.pad_at(grab.row) != Some(grab.pad.as_str()) {
+            return None;
+        }
         let Some(row) = grab.row else {
             let mut hits = self.state.lane.as_ref()?.hits.iter();
             let hit = hits.find(|hit| hit.tick == grab.tick)?;

@@ -56,6 +56,15 @@ pub(crate) fn grid_steps(pattern: &Pattern, quantize: Quantize) -> GridSteps {
     }
 }
 
+/// A Hit's new velocity or length.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct HitDraft {
+    pattern: PatternId,
+    pad: PadId,
+    tick: Ticks,
+    value: HitValue,
+}
+
 /// `hit` with `value` as its velocity or its length.
 fn with_value(hit: Hit, value: HitValue) -> Hit {
     match value {
@@ -161,40 +170,42 @@ impl App {
 
     /// Makes the velocity or the length of the Hit dragged in the Grid, if any, an edit.
     pub(crate) fn end_hit_drag(&mut self) {
-        if let Some((pattern, hit)) = self.hit_draft.take() {
-            self.set_hit(pattern, hit);
+        if let Some(draft) = self.hit_draft.take() {
+            self.set_hit(draft);
         }
     }
 
-    /// Gives the Hit of the same Pad and tick as `hit` in `pattern` its velocity or its length,
-    /// whichever changed, as one undoable edit. Nothing happens when that Hit is gone.
-    fn set_hit(&mut self, pattern: PatternId, hit: Hit) {
+    /// Gives a Hit its new velocity or length as one undoable edit, unless it has it or is
+    /// gone.
+    fn set_hit(&mut self, draft: HitDraft) {
+        let HitDraft {
+            pattern, pad, tick, ..
+        } = draft;
         let Some(before) = self.project.project().pattern(pattern) else {
             return;
         };
-        let (pad, tick) = (hit.pad, hit.tick);
         let mut hits = before.hits.iter();
-        let Some(stored) = hits.find(|stored| (stored.pad, stored.tick) == (pad, tick)) else {
+        let Some(&stored) = hits.find(|hit| (hit.pad, hit.tick) == (pad, tick)) else {
             return;
         };
-        let edit = if stored.velocity != hit.velocity {
-            Edit::SetHitVelocity {
+        let hit = with_value(stored, draft.value);
+        if hit == stored {
+            return;
+        }
+        let edit = match draft.value {
+            HitValue::Velocity(_) => Edit::SetHitVelocity {
                 pattern,
                 pad,
                 tick,
                 velocity: hit.velocity,
-            }
-        } else if stored.length != hit.length {
-            // The Pattern may have got shorter during the drag.
-            let room = before.length().0 - tick.0;
-            Edit::SetHitLength {
+            },
+            HitValue::Length(_) => Edit::SetHitLength {
                 pattern,
                 pad,
                 tick,
-                length: hit.length.min(Ticks(room)),
-            }
-        } else {
-            return;
+                // The Pattern may have got shorter during the drag.
+                length: hit.length.min(Ticks(before.length().0 - tick.0)),
+            },
         };
         self.edit(edit)
             .expect("the Hit exists, and no Pattern is longer than a Hit may be");
@@ -304,10 +315,11 @@ impl App {
             .hits
             .iter()
             .map(|&hit| match self.hit_draft {
-                Some((dragged, draft))
-                    if (dragged, draft.pad, draft.tick) == (pattern.id, hit.pad, hit.tick) =>
+                Some(draft)
+                    if (draft.pattern, draft.pad, draft.tick)
+                        == (pattern.id, hit.pad, hit.tick) =>
                 {
-                    draft
+                    with_value(hit, draft.value)
                 }
                 _ => hit,
             })
@@ -351,13 +363,11 @@ impl App {
             }),
         };
         let pattern = pattern.id;
-        // The Hit of `change` with its new velocity or length.
-        let changed = |change: HitChange| {
-            let pad = change.row.map_or(selected, |row| pads[row]);
-            let tick = Ticks(change.tick.0);
-            let mut hits = shown.iter();
-            let hit = *hits.find(|hit| (hit.pad, hit.tick) == (pad, tick))?;
-            Some(with_value(hit, change.value))
+        let changed = |change: HitChange| HitDraft {
+            pattern,
+            pad: change.row.map_or(selected, |row| pads[row]),
+            tick: Ticks(change.tick.0),
+            value: change.value,
         };
 
         let response = Grid::new(&state).show(ui);
@@ -379,21 +389,17 @@ impl App {
                 pad: pads[row],
                 tick: Ticks(tick.0),
             }),
-            Some(GridEdit::Change(change)) => {
-                if let Some(hit) = changed(change) {
-                    self.set_hit(pattern, hit);
-                }
-            }
+            Some(GridEdit::Change(change)) => self.set_hit(changed(change)),
             None => {}
         }
         if let Some(drag) = response.drag {
             // The Hit the drag began on, whatever Pattern, Bank or Pad a key chose since.
-            let draft = match self.hit_draft {
-                Some((pattern, hit)) => Some((pattern, with_value(hit, drag.value))),
-                None => changed(drag).map(|hit| (pattern, hit)),
+            let draft = HitDraft {
+                value: drag.value,
+                ..self.hit_draft.unwrap_or_else(|| changed(drag))
             };
-            if draft != self.hit_draft {
-                self.hit_draft = draft;
+            if self.hit_draft != Some(draft) {
+                self.hit_draft = Some(draft);
                 ui.ctx().request_repaint();
             }
         }
