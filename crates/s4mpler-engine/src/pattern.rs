@@ -15,6 +15,11 @@ pub struct Tick(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct TickCount(pub u32);
 
+/// When something happened in a pass of a Pattern, in ticks from its start: between ticks too,
+/// negative before the pass, in the Count-in, and past the Pattern's end.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub struct PatternTime(pub f64);
+
 /// The meter of a Pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimeSignature {
@@ -201,10 +206,12 @@ impl Add for FineTicks {
 /// An exact position or distance in a Pattern, in units of 1 / (600 × sample rate) of a
 /// tick. One frame at `tenths` / 10 BPM lasts 960 × `tenths` of them, a whole number at
 /// any Project Tempo, so going on frame by frame never rounds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct PatternPosition(i64);
 
 impl PatternPosition {
+    pub(crate) const ZERO: Self = Self(0);
+
     /// The position of `ticks` at `sample_rate`.
     pub(crate) fn new(ticks: FineTicks, sample_rate: SampleRate) -> Self {
         Self(ticks.0 * (600 / FineTicks::PER_TICK) * i64::from(sample_rate.hz()))
@@ -223,9 +230,27 @@ impl PatternPosition {
         self.0 += frames as i64 * tempo.frame_units();
     }
 
+    /// The position one frame before this one at `tempo`.
+    pub(crate) fn previous_frame(self, tempo: ProjectTempo) -> Self {
+        Self(self.0 - tempo.frame_units())
+    }
+
+    /// The position in ticks at `sample_rate`.
+    pub(crate) fn time(self, sample_rate: SampleRate) -> PatternTime {
+        PatternTime(self.0 as f64 / (600.0 * f64::from(sample_rate.hz())))
+    }
+
     /// The same position counted from `start`; negative when it is before `start`.
     pub(crate) fn since(self, start: Self) -> Self {
         Self(self.0 - start.0)
+    }
+}
+
+impl Add for PatternPosition {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        Self(self.0 + other.0)
     }
 }
 
@@ -316,6 +341,11 @@ impl Pattern {
         FineTicks::of_ticks(self.length)
     }
 
+    /// The length of one pass, in whole ticks.
+    pub(crate) fn length_in_ticks(&self) -> TickCount {
+        TickCount(self.length)
+    }
+
     /// The length of one beat of the Time Signature's denominator.
     pub(crate) fn beat(&self) -> FineTicks {
         FineTicks::of_ticks(self.beat)
@@ -324,6 +354,12 @@ impl Pattern {
     /// Where a Count-in starts: one bar before the Pattern.
     pub(crate) fn count_in_start(&self) -> FineTicks {
         FineTicks(-FineTicks::of_ticks(self.bar).0)
+    }
+
+    /// The beat of the Count-in before the one at `next`, counted from 1.
+    pub(crate) fn count_in_beat_before(&self, next: FineTicks) -> u8 {
+        // At most the 7 beats of a bar of 7/8.
+        ((next.0 - self.count_in_start().0) / self.beat().0) as u8
     }
 
     /// Whether a bar starts at `position`.

@@ -50,6 +50,19 @@ impl<T> Handover<T> {
         }
     }
 
+    /// The one that plays from the next pass.
+    pub(crate) fn next(&self) -> &T {
+        match &self.other {
+            Some(queued) if self.queued => queued,
+            _ => &self.current,
+        }
+    }
+
+    /// Whether one is queued.
+    pub(crate) fn is_queued(&self) -> bool {
+        self.queued
+    }
+
     /// The one let go of, if it was not taken back yet.
     pub(crate) fn released(&mut self) -> Option<T> {
         if self.queued { None } else { self.other.take() }

@@ -57,6 +57,11 @@ impl PadId {
     pub(crate) const fn index(self) -> usize {
         self.0 as usize
     }
+
+    /// The Pad whose [`PadId::index`] is `index`.
+    pub(crate) const fn from_index(index: usize) -> Self {
+        Self(index as u8)
+    }
 }
 
 impl fmt::Display for PadId {
