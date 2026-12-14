@@ -6,6 +6,7 @@ mod support;
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use eframe::egui::accesskit::{Role, Toggled};
 use eframe::egui::{Event, Key, Modifiers};
@@ -18,8 +19,8 @@ use s4mpler_project::{
     Project, Repeats, SongEntry, Source, SourceFrames, SourceId, Ticks, TimeSignature, Velocity,
 };
 use support::{
-    SimulatedDevice, show_play_view, start_app, start_app_with_dialogs, start_app_with_project,
-    start_app_with_project_rendered,
+    SimulatedDevice, show_chop_view, show_play_view, start_app, start_app_with_dialogs,
+    start_app_with_project, start_app_with_project_rendered,
 };
 
 const RATE: u32 = 48_000;
@@ -608,6 +609,116 @@ fn deleting_the_playing_pattern_plays_the_one_in_its_place_from_the_next_pass() 
         list(&harness)[0],
         "*Pattern 01, Chorus, 1 BAR · 3/4, playing"
     );
+}
+
+/// A new Pattern gets the id of a deleted one that had the highest: it is another Pattern.
+#[test]
+fn a_new_pattern_is_not_taken_for_the_deleted_one_that_still_plays() {
+    let device = SimulatedDevice::new();
+    let mut harness = start(&device, three_patterns());
+    choose(&mut harness, "Break");
+    press(&mut harness, Key::Space);
+    play(&mut harness, &device, 100);
+    click(&mut harness, "DELETE");
+    click(&mut harness, "NEW");
+    let expected = [
+        "Pattern 01, Verse, 1 BAR · 4/4",
+        "*Pattern 02, Chorus, 1 BAR · 3/4, next",
+        "Pattern 03, Pattern 1, 1 BAR · 4/4",
+    ];
+    assert_eq!(list(&harness), expected);
+    undo(&mut harness);
+    redo(&mut harness);
+    assert_eq!(list(&harness), expected);
+    choose(&mut harness, "Pattern 1");
+    assert_eq!(
+        list(&harness)[2],
+        "Pattern 03, Pattern 1, 1 BAR · 4/4, next"
+    );
+}
+
+#[test]
+fn undoing_the_deletion_of_the_playing_pattern_keeps_the_one_chosen_next() {
+    let device = SimulatedDevice::new();
+    let mut harness = start(&device, three_patterns());
+    press(&mut harness, Key::Space);
+    let mut played = play(&mut harness, &device, 100);
+    choose(&mut harness, "Break");
+    click(&mut harness, "DELETE");
+    assert_eq!(list(&harness)[1], "*Pattern 02, Break, 2 BARS · 4/4, next");
+    undo(&mut harness);
+    assert_eq!(
+        list(&harness),
+        [
+            "*Pattern 01, Verse, 1 BAR · 4/4, playing",
+            "Pattern 02, Chorus, 1 BAR · 3/4",
+            "Pattern 03, Break, 2 BARS · 4/4, next",
+        ]
+    );
+    played.extend(play(&mut harness, &device, 1200));
+    assert_eq!(onsets(&played), [0, 96_000, 144_000]);
+}
+
+/// The engine renders a Pattern before it is heard. Another one chosen in between waits for
+/// the end of the pass that is about to be heard.
+#[test]
+fn m2_ac_14_a_pattern_chosen_as_the_queued_one_starts_waits_for_its_pass() {
+    let device = SimulatedDevice::new();
+    // Ten buffers.
+    device.set_output_latency(1280);
+    let mut harness = start(&device, three_patterns());
+    press(&mut harness, Key::Space);
+    let mut played = play(&mut harness, &device, 100);
+    choose(&mut harness, "Chorus");
+    played.extend(play(&mut harness, &device, 655));
+    assert_eq!(onsets(&played), [0, 96_000], "the Chorus is rendered");
+    assert_eq!(
+        list(&harness)[1],
+        "Pattern 02, Chorus, 1 BAR · 3/4, next",
+        "but not heard"
+    );
+    assert_eq!(position(&harness), "1.4.4");
+
+    choose(&mut harness, "Break");
+    played.extend(play(&mut harness, &device, 20));
+    assert_eq!(
+        list(&harness),
+        [
+            "Pattern 01, Verse, 1 BAR · 4/4",
+            "*Pattern 02, Chorus, 1 BAR · 3/4, playing",
+            "Pattern 03, Break, 2 BARS · 4/4, next",
+        ]
+    );
+    // The Chorus ends at 168 000, the Break's second Hit is 48 000 later.
+    played.extend(play(&mut harness, &device, 1000));
+    assert_eq!(onsets(&played), [0, 96_000, 120_000, 168_000, 216_000]);
+    assert_eq!(
+        list(&harness)[2],
+        "*Pattern 03, Break, 2 BARS · 4/4, playing"
+    );
+}
+
+#[test]
+fn the_chop_view_sees_the_queued_pattern_start() {
+    let device = SimulatedDevice::new();
+    let mut harness = start(&device, three_patterns());
+    press(&mut harness, Key::Space);
+    play(&mut harness, &device, 100);
+    choose(&mut harness, "Chorus");
+    show_chop_view(&mut harness);
+    harness.get_by_label("Pattern 02 starts at the end of this pass.");
+    let delay = harness
+        .output()
+        .viewport_output
+        .values()
+        .map(|viewport| viewport.repaint_delay)
+        .min();
+    assert!(
+        delay.is_some_and(|delay| delay <= Duration::from_millis(16)),
+        "a frame comes without any input: {delay:?}"
+    );
+    play(&mut harness, &device, 700);
+    harness.get_by_label("⌘Z UNDO");
 }
 
 /// Which Pattern is current is not saved: New and Open… start on the first one.

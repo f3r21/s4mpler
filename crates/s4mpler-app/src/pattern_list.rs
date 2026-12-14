@@ -6,8 +6,8 @@ use eframe::egui;
 use s4mpler_project::{Edit, EditError, MAX_PATTERNS, Pattern, PatternId, Project};
 use s4mpler_ui::{Button, PatternItem, PatternItemState};
 
-use crate::App;
 use crate::engine_mapping::engine_pattern;
+use crate::{App, PLAYHEAD_REFRESH};
 
 /// Which Patterns the Play View shows and the engine plays. Not saved in the Project.
 #[derive(Debug)]
@@ -29,8 +29,22 @@ pub(crate) struct PatternChoice {
 struct PlayingPattern {
     /// The one whose pass sounds.
     sounding: Pattern,
-    /// The one that plays from the next pass on.
-    queued: Option<Pattern>,
+    /// Set while the one that sounds is not in the Project. A new Pattern can get its id, so
+    /// the id alone doesn't tell.
+    deleted: Option<Deleted>,
+    /// Those queued since, oldest first, each with its number from
+    /// [`crate::audio::AudioOutput::queue_pattern`]. The last one plays from the next pass on,
+    /// unless an earlier one has started that was not heard yet.
+    queued: Vec<(u32, Pattern)>,
+}
+
+/// A Pattern deleted while it sounds.
+#[derive(Debug)]
+struct Deleted {
+    /// As it was in the Project, to know it when an undo brings it back.
+    pattern: Pattern,
+    /// [`PatternChoice::next`] was filled in for it, not chosen by the user.
+    replaced: bool,
 }
 
 impl PatternChoice {
@@ -49,11 +63,18 @@ impl PatternChoice {
         self.playing.as_ref().map(|playing| &playing.sounding)
     }
 
+    /// The Pattern of the list whose pass sounds; `None` also when that one was deleted.
+    fn sounding_in_list(&self) -> Option<PatternId> {
+        let playing = self.playing.as_ref()?;
+        playing.deleted.is_none().then_some(playing.sounding.id)
+    }
+
     /// Plays `pattern`, the current one, from its start.
     pub(crate) fn start(&mut self, pattern: Pattern) {
         self.playing = Some(PlayingPattern {
             sounding: pattern,
-            queued: None,
+            deleted: None,
+            queued: Vec::new(),
         });
     }
 
@@ -67,36 +88,58 @@ impl PatternChoice {
 
     /// Makes `id` current at once, or due at the end of the pass while another one plays.
     fn choose(&mut self, id: PatternId) {
-        match self.sounding() {
-            Some(sounding) if sounding.id != id => self.next = Some(id),
-            _ => {
-                self.current = id;
-                self.next = None;
-            }
+        if self.playing.is_none() || self.sounding_in_list() == Some(id) {
+            self.current = id;
+            self.next = None;
+            return;
+        }
+        self.next = Some(id);
+        if let Some(deleted) = self.deleted() {
+            deleted.replaced = false;
         }
     }
 
-    /// The queued Pattern has started: it is the current one.
-    fn start_queued(&mut self, project: &Project) {
+    fn deleted(&mut self) -> Option<&mut Deleted> {
+        self.playing.as_mut()?.deleted.as_mut()
+    }
+
+    /// The queued Pattern with `number` has started, if it is one: it is the current one.
+    fn start_queued(&mut self, number: u32, project: &Project) {
         let Some(playing) = &mut self.playing else {
             return;
         };
-        let Some(started) = playing.queued.take() else {
+        let queued = playing.queued.iter();
+        let Some(index) = queued.map(|(number, _)| *number).position(|n| n == number) else {
             return;
         };
-        if project.pattern(started.id).is_some() {
-            self.current = started.id;
+        let (_, started) = playing.queued.drain(..=index).next_back().expect("index");
+        let id = started.id;
+        playing.sounding = started.clone();
+        playing.deleted = None;
+        if project.pattern(id).is_some() {
+            self.current = id;
+            if self.next == Some(id) {
+                self.next = None;
+            }
+        } else {
+            self.replace_deleted(started);
         }
-        if self.next == Some(started.id) {
-            self.next = None;
+    }
+
+    /// `pattern`, which sounds, is not in the Project any more: the current one is due next
+    /// unless the user chose another.
+    fn replace_deleted(&mut self, pattern: Pattern) {
+        let replaced = self.next.is_none();
+        self.next = self.next.or(Some(self.current));
+        if let Some(playing) = &mut self.playing {
+            playing.deleted = Some(Deleted { pattern, replaced });
         }
-        playing.sounding = started;
     }
 
     /// Keeps to the Patterns `project` has after an edit, an undo or a redo. `at` is where
-    /// the current one was in the list: the one due next takes its place if it is gone, or
-    /// else the one now there, or the last.
-    fn keep_to(&mut self, project: &Project, at: usize) {
+    /// the current one, `before`, was in the list: the one due next takes its place if it is
+    /// gone, or else the one now there, or the last.
+    fn keep_to(&mut self, project: &Project, at: usize, before: Pattern) {
         let exists = |id: PatternId| project.pattern(id).is_some();
         self.next = self.next.filter(|&next| exists(next));
         if !exists(self.current) {
@@ -105,18 +148,30 @@ impl PatternChoice {
             self.current = self.next.unwrap_or(there);
             self.reveal = Some(self.current);
         }
-        let Some(sounding) = self.sounding().map(|sounding| sounding.id) else {
-            return;
-        };
-        if sounding == self.current {
+        if self.sounding_in_list().is_some_and(|id| !exists(id)) {
+            // The one that sounds is the current one until it is deleted.
+            self.replace_deleted(before);
             return;
         }
-        if exists(sounding) {
-            // It is back, after an undo of its deletion.
-            self.current = sounding;
-            self.next = None;
-        } else if self.next.is_none() {
-            self.next = Some(self.current);
+        let due = self.next.is_some();
+        let current = self.current;
+        let Some(deleted) = self.deleted() else {
+            return;
+        };
+        if project.pattern(deleted.pattern.id) == Some(&deleted.pattern) {
+            // An undo brought it back.
+            let (id, replaced) = (deleted.pattern.id, deleted.replaced);
+            self.current = id;
+            if replaced {
+                self.next = None;
+            }
+            if let Some(playing) = &mut self.playing {
+                playing.deleted = None;
+            }
+        } else if !due {
+            // The edit took the one due next away.
+            deleted.replaced = true;
+            self.next = Some(current);
         }
     }
 }
@@ -159,9 +214,10 @@ impl App {
     }
 
     /// Follows the Patterns of the Project after an edit, an undo or a redo that may have
-    /// added or removed some; `at` is what [`App::current_pattern_index`] was before.
-    pub(crate) fn follow_project_patterns(&mut self, at: usize) {
-        self.patterns.keep_to(self.project.project(), at);
+    /// added or removed some; `at` and `before` are what [`App::current_pattern_index`] and
+    /// [`App::current_pattern`] were before.
+    pub(crate) fn follow_project_patterns(&mut self, at: usize, before: Pattern) {
+        self.patterns.keep_to(self.project.project(), at, before);
         self.play_patterns();
     }
 
@@ -174,16 +230,22 @@ impl App {
             return;
         }
         let project = self.project.project();
-        if self.audio.queued_pattern_started() {
-            self.patterns.start_queued(project);
+        if let Some(number) = self.audio.started_pattern() {
+            self.patterns.start_queued(number, project);
+        }
+        if self.patterns.next.is_some() {
+            // In the Chop View too, where nothing else may ask for a frame when it starts.
+            self.egui_ctx.request_repaint_after(PLAYHEAD_REFRESH);
         }
         let due = self.patterns.next.unwrap_or(self.patterns.current);
         let (Some(due), Some(playing)) = (project.pattern(due), &mut self.patterns.playing) else {
             return;
         };
-        let sent = playing.queued.as_ref().unwrap_or(&playing.sounding);
-        if due != sent && self.audio.queue_pattern(engine_pattern(due)) {
-            playing.queued = Some(due.clone());
+        let queued = playing.queued.last().map(|(_, pattern)| pattern);
+        if due != queued.unwrap_or(&playing.sounding)
+            && let Some(number) = self.audio.queue_pattern(engine_pattern(due))
+        {
+            playing.queued.push((number, due.clone()));
         }
     }
 
@@ -232,11 +294,12 @@ impl App {
     fn delete_pattern(&mut self) {
         let id = self.patterns.current;
         let at = self.current_pattern_index();
+        let before = self.current_pattern().clone();
         let song = self.project.project().song().iter();
         let entries = song.filter(|entry| entry.pattern == id).count();
         match self.project.apply(Edit::DeletePattern(id)) {
             Ok(_) => {
-                self.follow_project_patterns(at);
+                self.follow_project_patterns(at, before);
                 let with = match entries {
                     0 => String::new(),
                     1 => " with its 1 Song Entry".to_owned(),
@@ -274,7 +337,7 @@ impl App {
             });
         });
 
-        let sounding = self.patterns.sounding().map(|sounding| sounding.id);
+        let sounding = self.patterns.sounding_in_list();
         let items: Vec<(PatternId, PatternItemState)> = self
             .project
             .project()
