@@ -20,6 +20,7 @@ mod settings_window;
 mod shortcuts;
 mod termination;
 mod transport;
+mod transport_bar;
 mod window;
 
 use std::collections::{BTreeMap, HashMap};
@@ -31,8 +32,8 @@ use eframe::egui;
 use s4mpler_engine::{SampleRate, StereoBuffer};
 use s4mpler_media::{PeakPyramid, PendingPeaks};
 use s4mpler_project::{
-    Chop, OpenProject, PadId, PadSettings, Project, RecoverableProject, SourceFrames, SourceId,
-    UntitledProjects,
+    Chop, OpenProject, PadId, PadSettings, Project, Quantize, RecoverableProject, SourceFrames,
+    SourceId, UntitledProjects,
 };
 
 use audio::{AudioOutput, OutputChoices};
@@ -52,6 +53,7 @@ pub use project_files::{
 use settings::Settings;
 pub use settings::default_path as default_settings_path;
 pub use termination::{TerminationReply, termination_requests};
+use transport_bar::TransportSettings;
 
 /// Bytes of Source memory above which the app warns (NFR-5): 2 GB.
 const SOURCES_MEMORY_WARNING: u64 = 2_000_000_000;
@@ -82,7 +84,11 @@ const NO_LOG_FILE: &str = "The log can't be shown: there is no log file.";
 /// How far a boundary moves to snap to a zero crossing (M1-AC-08).
 const SNAP_DISTANCE: Duration = Duration::from_millis(5);
 
-/// How often the window redraws while the Source plays, so the playhead moves.
+/// The lowest volume above silence that a volume control's gestures set, in dB; below it
+/// is −∞ dB.
+const VOLUME_FLOOR: f32 = -60.0;
+
+/// How often the window redraws while the Source or a Pattern plays, so the playhead moves.
 const PLAYHEAD_REFRESH: Duration = Duration::from_millis(16);
 
 /// The decoded audio of a Source, its copy at the engine rate and its peaks.
@@ -174,6 +180,13 @@ pub struct App {
     /// The Pad Settings of a Pad while one of its Faders is dragged: the engine plays
     /// them already, and they become one edit when the drag ends.
     draft: Option<(PadId, PadSettings)>,
+    /// The Project Tempo and the Metronome volume while one of their Readouts is dragged:
+    /// the engine plays them already, and they become one edit when the drag ends.
+    transport_draft: Option<TransportSettings>,
+    /// Whether the Metronome clicks during playback (M).
+    metronome: bool,
+    /// The resolution recorded Hits move to, and that of the Steps shown.
+    quantize: Quantize,
     /// Keeps the folders of untitled Projects.
     untitled: UntitledProjects,
     /// What a crash left to restore, until it is offered.
@@ -344,6 +357,9 @@ impl App {
             saved: Some(project.clone()),
             project: OpenProject::new(project),
             draft: None,
+            transport_draft: None,
+            metronome: false,
+            quantize: Quantize::Sixteenth,
             project_folder: untitled.new_folder(),
             untitled,
             untitled_restore: None,

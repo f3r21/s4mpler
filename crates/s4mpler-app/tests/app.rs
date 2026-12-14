@@ -831,6 +831,9 @@ fn the_shortcut_bar_lists_the_keys_of_the_shown_view() {
     let device = SimulatedDevice::new();
     let mut harness = start_app(&device);
     for key in [
+        "Space PLAY/STOP",
+        "Return OVERDUB",
+        "M METRONOME",
         "1–V PLAY",
         "⇧ + key STOP PAD",
         "← → BANK",

@@ -7,7 +7,7 @@ use s4mpler_ui::PadSize;
 
 use crate::chop_view::{self, ChopViewState, ShownSource, SourceWaveform};
 use crate::menu::MenuCommand;
-use crate::shortcuts::{CHOP_VIEW_KEYS, ChopKey, UNDO, VIEW_KEYS};
+use crate::shortcuts::{CHOP_VIEW_KEYS, ChopKey, PLAY_VIEW_KEYS, PlayKey, UNDO, VIEW_KEYS};
 use crate::{App, Transport, View};
 
 impl eframe::App for App {
@@ -118,6 +118,21 @@ impl eframe::App for App {
             }
         }
 
+        if self.view == View::Play && !typing {
+            for (key, _, _, action) in PLAY_VIEW_KEYS {
+                if focus_uses_press_keys && matches!(key, egui::Key::Space | egui::Key::Enter) {
+                    continue;
+                }
+                if ui.input_mut(|input| take_first_press(input, key)) {
+                    match action {
+                        PlayKey::PlayPattern => self.toggle_playback(),
+                        PlayKey::Overdub => {}
+                        PlayKey::Metronome => self.metronome = !self.metronome,
+                    }
+                }
+            }
+        }
+
         let mut commands = if typing {
             Vec::new()
         } else {
@@ -135,6 +150,12 @@ impl eframe::App for App {
             .resizable(false)
             .frame(toolbar)
             .show(ui, |ui| self.toolbar(ui));
+        if self.view == View::Play {
+            egui::Panel::top("transport")
+                .resizable(false)
+                .frame(toolbar)
+                .show(ui, |ui| self.transport_bar(ui));
+        }
         let bar = egui::Frame::new()
             .fill(kit.colors.panel)
             .inner_margin(egui::vec2(tokens.space.s4, tokens.space.s2));
@@ -242,8 +263,25 @@ impl eframe::App for App {
             self.move_pad(from, to);
             ui.ctx().request_repaint();
         }
+        // Not by the Readout's own response: it is gone if the view changed during the drag.
+        if !ui.input(|input| input.pointer.any_down()) {
+            self.end_transport_drag();
+        }
+        self.play_transport_settings();
         self.show_settings(ui.ctx());
     }
+}
+
+/// Takes the presses of `key` without ⌘ or ⌃ out of `input`; returns whether one of them is
+/// no repeat of a key held down, which must not switch playback on and off.
+fn take_first_press(input: &mut egui::InputState, key: egui::Key) -> bool {
+    let first = input.events.iter().any(|event| {
+        matches!(
+            event,
+            egui::Event::Key { key: pressed, pressed: true, repeat: false, .. } if *pressed == key
+        )
+    });
+    input.consume_key(egui::Modifiers::NONE, key) && first
 }
 
 /// The menu commands whose shortcuts were pressed in the window this frame. The menu

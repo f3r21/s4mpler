@@ -110,16 +110,27 @@ pub enum TimeSignature {
 }
 
 impl TimeSignature {
-    /// The length of one bar.
-    fn bar_ticks(self) -> u32 {
-        let (numerator, denominator) = match self {
+    /// The beats of one bar and the part of a whole note each lasts.
+    fn fraction(self) -> (u32, u32) {
+        match self {
             Self::ThreeFour => (3, 4),
             Self::FourFour => (4, 4),
             Self::FiveFour => (5, 4),
             Self::SixEight => (6, 8),
             Self::SevenEight => (7, 8),
-        };
-        numerator * 4 * TICKS_PER_QUARTER / denominator
+        }
+    }
+
+    /// The length of one beat of the denominator.
+    #[must_use]
+    pub fn beat(self) -> Ticks {
+        Ticks(4 * TICKS_PER_QUARTER / self.fraction().1)
+    }
+
+    /// The length of one bar.
+    #[must_use]
+    pub fn bar(self) -> Ticks {
+        Ticks(self.fraction().0 * self.beat().0)
     }
 }
 
@@ -181,8 +192,9 @@ impl Pattern {
     }
 
     /// The length of one pass.
-    pub(crate) fn length(&self) -> Ticks {
-        Ticks(u32::from(self.bars.get()) * self.time_signature.bar_ticks())
+    #[must_use]
+    pub fn length(&self) -> Ticks {
+        Ticks(u32::from(self.bars.get()) * self.time_signature.bar().0)
     }
 
     /// Where the Hit of `pad` at `tick` is in `hits`, or where it would go.

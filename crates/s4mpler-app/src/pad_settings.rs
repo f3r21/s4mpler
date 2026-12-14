@@ -11,11 +11,8 @@ use s4mpler_ui::{
     Choice, Fader, KeyCap, Kit, LedToggle, PadTone, Segmented, Unit, active_kit, tokens,
 };
 
+use crate::VOLUME_FLOOR;
 use crate::pad_area::{key_label, pad_name, pad_position};
-
-/// The lowest volume above silence on the volume Fader, in dB; the Fader's leftmost
-/// position is −∞ dB.
-const VOLUME_FLOOR: f32 = -60.0;
 
 /// How the user handled the panel's controls this frame.
 #[derive(Clone, Copy, Debug, Default)]
@@ -264,7 +261,6 @@ fn header(
 fn section(ui: &mut egui::Ui, label: &str, kit: &Kit) {
     let tokens = tokens();
     let tight = tokens.space.s1 - ui.spacing().item_spacing.y;
-    ui.add_space(tokens.space.s1);
     ui.label(tokens.text.label.job(label, kit.colors.text_4));
     ui.add_space(tight);
     divider(ui, kit);

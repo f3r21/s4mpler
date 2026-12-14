@@ -49,6 +49,7 @@ impl App {
     /// no Source is shown after it, the first Source of the Project is shown, if any.
     pub(crate) fn undo_or_redo(&mut self, redo: bool) {
         self.draft = None;
+        self.transport_draft = None;
         let changed = if redo {
             self.project.redo()
         } else {

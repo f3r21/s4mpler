@@ -174,6 +174,12 @@ impl ProjectTempo {
         }
     }
 
+    /// How many ticks of a Pattern pass in a second at this tempo.
+    #[must_use]
+    pub fn ticks_per_second(self) -> f64 {
+        f64::from(TICKS_PER_QUARTER) * f64::from(self.tenths) / 600.0
+    }
+
     /// What one frame lasts, in the units of [`PatternPosition`].
     fn frame_units(self) -> i64 {
         i64::from(TICKS_PER_QUARTER) * i64::from(self.tenths)
