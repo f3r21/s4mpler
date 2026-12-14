@@ -9,3 +9,5 @@ Tests are written only at these seams, each through its public interface (the fi
 5. **Widgets in isolation**: every story in `s4mpler-gallery` (ADR-0012) is rendered by egui_kittest and compared with its approved image snapshot.
 
 Fewer seams keep tests stable across refactors and let every test name an acceptance criterion. A test at any other seam needs the maintainer's approval first.
+
+**Note on seam 1 (2026-12-13).** Where the offline render has no event for a case, or does not return what the test checks (what the engine reports, or how long a buffer takes), a test may drive `Engine`'s public API directly, in the engine's seam 1 test files and under `assert_no_alloc`, without separate approval.
