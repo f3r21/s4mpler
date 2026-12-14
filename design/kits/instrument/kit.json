@@ -5,7 +5,7 @@
   "author": "s4mpler",
   "licence": "MIT OR Apache-2.0",
   "colors": {
-    "ground": "#0e0f10",
+    "ground": "#3e0f10",
     "panel": "#151719",
     "raised": "#1c1e21",
     "readout": "#090a0b",
