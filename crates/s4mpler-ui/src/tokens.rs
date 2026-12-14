@@ -116,6 +116,8 @@ pub struct ComponentSizes {
     pub transport_tempo_w: f32,
     /// Metronome volume in the Play View's transport bar.
     pub transport_volume_w: f32,
+    /// Pattern list on the left of the Play View.
+    pub pattern_list_w: f32,
     /// Sources list on the left of the Chop View.
     pub source_list_w: f32,
     /// Chop Strip entry: short, so the Zoom keeps `zoom_min_h` in the Chop View.
@@ -277,6 +279,7 @@ impl Tokens {
                 transport_position_w: component("transport-position-w"),
                 transport_tempo_w: component("transport-tempo-w"),
                 transport_volume_w: component("transport-volume-w"),
+                pattern_list_w: component("pattern-list-w"),
                 source_list_w: component("source-list-w"),
                 chop_strip_h: component("chop-strip-h"),
                 chop_strip_entry_max_w: component("chop-strip-entry-max-w"),

@@ -368,7 +368,7 @@ impl<'a> Pad<'a> {
 }
 
 /// `job` kept to one line of at most `width`, ending in "…" when it is longer.
-fn one_line(mut job: egui::text::LayoutJob, width: f32) -> egui::text::LayoutJob {
+pub(crate) fn one_line(mut job: egui::text::LayoutJob, width: f32) -> egui::text::LayoutJob {
     job.wrap.max_width = width;
     job.wrap.max_rows = 1;
     job.wrap.break_anywhere = true;
