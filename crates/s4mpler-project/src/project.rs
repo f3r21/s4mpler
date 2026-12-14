@@ -118,6 +118,8 @@ pub enum Edit {
     },
     /// Adds a Song Entry after the others.
     AddSongEntry(SongEntry),
+    /// Adds a Song Entry at `index` of [`Project::song`], before the one there.
+    InsertSongEntry { index: usize, entry: SongEntry },
     /// Removes the Song Entry at an index of [`Project::song`].
     RemoveSongEntry(usize),
     /// Moves the Song Entry at index `from` of [`Project::song`] to index `to`. `to` is
@@ -454,16 +456,8 @@ impl Project {
                 pattern.hits[index].length = *length;
                 Ok(())
             }),
-            Edit::AddSongEntry(entry) => {
-                self.pattern_index(entry.pattern)?;
-                if self.song.len() == MAX_SONG_ENTRIES {
-                    return Err(EditError::TooManySongEntries);
-                }
-                self.change_song(|song| {
-                    song.push(*entry);
-                    Ok(())
-                })
-            }
+            Edit::AddSongEntry(entry) => self.insert_song_entry(self.song.len(), *entry),
+            Edit::InsertSongEntry { index, entry } => self.insert_song_entry(*index, *entry),
             Edit::RemoveSongEntry(index) => self.change_song(|song| {
                 check_song_index(song, *index)?;
                 song.remove(*index);
@@ -546,6 +540,21 @@ impl Project {
         Ok(Undo::RestorePattern {
             pattern: std::mem::replace(&mut self.patterns[index], changed),
             hits_past_end,
+        })
+    }
+
+    /// Adds `entry` to the Song at `index`, which may be just past the last one.
+    fn insert_song_entry(&mut self, index: usize, entry: SongEntry) -> Result<Undo, EditError> {
+        self.pattern_index(entry.pattern)?;
+        if self.song.len() == MAX_SONG_ENTRIES {
+            return Err(EditError::TooManySongEntries);
+        }
+        self.change_song(|song| {
+            if index > song.len() {
+                return Err(EditError::NoSongEntry(index));
+            }
+            song.insert(index, entry);
+            Ok(())
         })
     }
 

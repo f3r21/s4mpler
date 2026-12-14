@@ -44,6 +44,23 @@ fn m2_ac_20_add_song_entry_adds_it_after_the_others_and_undoes() {
 }
 
 #[test]
+fn m2_ac_20_insert_song_entry_adds_it_before_the_one_at_its_index_and_undoes() {
+    for (index, repeats) in [(0, [9, 1, 2]), (1, [1, 9, 2]), (2, [1, 2, 9])] {
+        let (mut open, [first, _]) = song_of(&[(0, 1), (0, 2)]);
+        let insert = |index| Edit::InsertSongEntry {
+            index,
+            entry: entry(first, 9),
+        };
+
+        apply_undo_and_redo(&mut open, insert(index));
+
+        let expected = repeats.map(|repeats| entry(first, repeats));
+        assert_eq!(open.project().song(), expected, "at {index}");
+        assert_refused(&mut open, insert(4), EditError::NoSongEntry(4));
+    }
+}
+
+#[test]
 fn m2_ac_19_a_257th_song_entry_is_refused() {
     let (mut open, [first, _]) = song_of(&[(0, 1); 256]);
     assert_eq!(open.project().song().len(), 256);
@@ -51,6 +68,14 @@ fn m2_ac_19_a_257th_song_entry_is_refused() {
     assert_refused(
         &mut open,
         Edit::AddSongEntry(entry(first, 1)),
+        EditError::TooManySongEntries,
+    );
+    assert_refused(
+        &mut open,
+        Edit::InsertSongEntry {
+            index: 0,
+            entry: entry(first, 1),
+        },
         EditError::TooManySongEntries,
     );
 }
