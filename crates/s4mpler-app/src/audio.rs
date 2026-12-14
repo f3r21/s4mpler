@@ -258,7 +258,8 @@ pub struct AudioOutput {
     started: Arc<AtomicU64>,
     /// Which Song Entry plays, packed by [`Renderer::report_song`].
     song_report: Arc<AtomicU64>,
-    /// The output frame by which the Song ended, when the report says that it did.
+    /// The output frame by which the Song ended, when the report says that it did: the end of
+    /// the buffer it ended in.
     song_ended_at: Arc<AtomicU64>,
     /// The instant on the stream's clock, in nanoseconds, at which the engine's first
     /// output frame would have played: it places the monitor's frames on that clock.

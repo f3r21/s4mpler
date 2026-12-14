@@ -16,7 +16,11 @@ use crate::{App, SNAP_DISTANCE, Transport};
 impl App {
     /// Applies `edit` to the Project as one undoable edit.
     pub(crate) fn edit(&mut self, edit: Edit) -> Result<Applied, EditError> {
-        let song = self.project.project().song().to_vec();
+        // Only a deleted Pattern takes entries away that the edit doesn't name.
+        let song = match edit {
+            Edit::DeletePattern(_) => self.project.project().song().to_vec(),
+            _ => Vec::new(),
+        };
         let applied = self.project.apply(edit.clone())?;
         self.song.follow_edit(&edit, &song, self.project.project());
         // It may tell of an edit that ⌘Z does not undo next any more.

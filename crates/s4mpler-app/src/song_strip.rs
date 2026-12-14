@@ -144,7 +144,8 @@ impl SongStrip {
         }
     }
 
-    /// Follows `edit`, which was just applied to the Song `before` and made `project`.
+    /// Follows `edit`, which was just applied and made `project`. `before` is the Song before
+    /// it, which only [`Edit::DeletePattern`] needs.
     pub(crate) fn follow_edit(&mut self, edit: &Edit, before: &[SongEntry], project: &Project) {
         if !changes_entries(edit) {
             return;
