@@ -63,6 +63,9 @@ impl OpenProject {
     /// Records `press` into a Pattern as one edit, moved as `quantize` says, and returns
     /// the Hit it added. Returns `None`, and changes neither the Project nor the history,
     /// when the press was too early in the Count-in or its Pad already has a Hit there.
+    ///
+    /// Refuses a press whose place is past the Pattern's end, which happens in the pass the
+    /// Pattern was shortened in.
     pub fn record_hit(
         &mut self,
         pattern: PatternId,
