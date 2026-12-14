@@ -38,3 +38,11 @@ log = "0.4.35"
 # Tests run engine processing under the allocation guard (ADR-0005).
 s4mpler-engine = { workspace = true, features = ["alloc-guard"] }
 tempfile = "3.27.0"
+
+# `deny`, not the workspace's `forbid`: the files where CONTRIBUTING.md allows `unsafe`
+# switch `unsafe_code` off with an `allow`.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+undocumented_unsafe_blocks = "deny"
