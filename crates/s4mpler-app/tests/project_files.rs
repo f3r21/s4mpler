@@ -24,8 +24,8 @@ use s4mpler_project::{
     SourceFrames, SourceId, TriggerMode, VoiceMode, Volume,
 };
 use support::{
-    SimulatedDevice, start_app_with_dialogs, start_app_with_termination_requests, untitled_folder,
-    untitled_folders,
+    SimulatedDevice, show_pad_settings, start_app_with_dialogs,
+    start_app_with_termination_requests, untitled_folder, untitled_folders,
 };
 
 /// What the app's dialogs answer, in order, and what they were asked.
@@ -1280,6 +1280,7 @@ fn unsaved_changes_a_fader_drag_in_progress_counts_as_unsaved() {
         .borrow_mut()
         .save_changes
         .push_back(SaveChanges::Cancel);
+    show_pad_settings(&mut harness);
     let start = harness
         .get_by_role_and_label(Role::Slider, "VOLUME")
         .rect()
@@ -1334,6 +1335,7 @@ fn unsaved_changes_save_during_a_fader_drag_saves_the_dragged_value() {
         script.save_changes.push_back(SaveChanges::Save);
         script.save_locations.push_back(Some(target.clone()));
     }
+    show_pad_settings(&mut harness);
     let start = harness
         .get_by_role_and_label(Role::Slider, "VOLUME")
         .rect()

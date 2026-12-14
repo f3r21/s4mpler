@@ -64,7 +64,7 @@ impl PatternChoice {
     }
 
     /// The Pattern of the list whose pass sounds; `None` also when that one was deleted.
-    fn sounding_in_list(&self) -> Option<PatternId> {
+    pub(crate) fn sounding_in_list(&self) -> Option<PatternId> {
         let playing = self.playing.as_ref()?;
         playing.deleted.is_none().then_some(playing.sounding.id)
     }
@@ -188,7 +188,7 @@ fn details(pattern: &Pattern) -> String {
 }
 
 /// Pattern `index` of the list as messages name it, e.g. `Pattern 02`.
-fn numbered(index: usize) -> String {
+pub(crate) fn numbered(index: usize) -> String {
     format!("Pattern {:02}", index + 1)
 }
 
@@ -280,7 +280,7 @@ impl App {
             ));
             return;
         };
-        match self.project.apply(edit) {
+        match self.edit(edit) {
             Ok(_) => {
                 self.patterns.reveal = Some(id);
                 if !self.audio.pattern_plays() {
@@ -301,7 +301,7 @@ impl App {
         let before = self.current_pattern().clone();
         let song = self.project.project().song().iter();
         let entries = song.filter(|entry| entry.pattern == id).count();
-        match self.project.apply(Edit::DeletePattern(id)) {
+        match self.edit(Edit::DeletePattern(id)) {
             Ok(_) => {
                 self.follow_project_patterns(at, before);
                 let with = match entries {
@@ -321,8 +321,7 @@ impl App {
     fn rename_pattern(&mut self, id: PatternId, name: String) {
         let pattern = self.project.project().pattern(id);
         if pattern.is_some_and(|pattern| pattern.name != name) {
-            self.project
-                .apply(Edit::RenamePattern { pattern: id, name })
+            self.edit(Edit::RenamePattern { pattern: id, name })
                 .expect("the Pattern is in the list");
         }
     }

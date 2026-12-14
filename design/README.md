@@ -24,7 +24,7 @@ The maintainer also keeps two private design files on claude.ai: the design syst
 
 1. **The audio is the content.** Waveforms sit in recessed `readout` wells; everything around them stays dark and quiet (`ground`, `panel`, `raised`).
 2. **One live colour.** `signal` amber means *happening now*: the playhead, a sounding Pad's LED, the transport while it plays, an LED that is on. It is never decoration and never a brand accent.
-3. **Pad colours are identity.** Each of the 16 Pad positions owns one colour (`pad-01` … `pad-16`) in every Bank. It appears only on that Pad, its Chop and its Overview marker. Selected uses the bright tone, everything else the `-dim` tone.
+3. **Pad colours are identity.** Each of the 16 Pad positions owns one colour (`pad-01` … `pad-16`) in every Bank. It appears only on that Pad, its Chop, its Overview marker and its Hits in the Grid. Selected uses the bright tone, everything else the `-dim` tone; a Hit uses both, the bright one up to its velocity.
 4. **Hard edges, no effects, by default.** In the Instrument Kit every corner is `radius-1` (2 px), with no shadows, gradients, textures or glow. Lines are 1 px (`stroke`); selection and Chop boundaries are 2 px (`stroke-strong`). Other Kits may add materials, textures and glow within the rules under *Kits*.
 5. **Numbers are instruments.** Every value is set in B612 Mono (`value`, `value-lg`, `readout-xl`) inside a readout, with its unit.
 6. **Labels, not sentences.** Working panels carry capitalised labels (`label`) and values. Explanations live in tooltips, empty states and error messages, never as paragraphs inside a panel.

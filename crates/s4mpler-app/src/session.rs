@@ -70,6 +70,7 @@ impl App {
         self.engine_settings = settings_of(&project);
         self.draft = None;
         self.transport_draft = None;
+        self.swing_draft = None;
         let opened = AudioOutput::open(&self.host, &self.settings, |rate| {
             engine_pads_at(&project, &mut self.loaded, rate)
         });
@@ -274,6 +275,7 @@ impl App {
     fn has_unsaved_changes(&self) -> bool {
         self.draft.is_some()
             || self.transport_draft.is_some()
+            || self.swing_draft.is_some()
             || self.saved.as_ref() != Some(self.project.project())
     }
 
@@ -304,10 +306,7 @@ impl App {
     fn follow_save_changes(&mut self, answer: SaveChanges) -> bool {
         match answer {
             SaveChanges::Save => {
-                if let Some((pad, settings)) = self.draft.take() {
-                    self.edit_pad_settings(pad, settings);
-                }
-                self.end_transport_drag();
+                self.end_drags();
                 self.save_project()
             }
             SaveChanges::DontSave => true,
@@ -487,8 +486,7 @@ impl App {
             match import::import(path, self.project.project(), &self.project_folder, rate) {
                 Ok(imported) => {
                     let id = imported.source.id;
-                    self.project
-                        .apply(Edit::AddSource(imported.source))
+                    self.edit(Edit::AddSource(imported.source))
                         .expect("an imported Source has a free id");
                     let loaded =
                         LoadedSource::new(imported.audio, imported.playback, &self.egui_ctx);

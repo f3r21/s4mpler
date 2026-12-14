@@ -3,10 +3,11 @@
 
 use eframe::egui;
 use s4mpler_engine::{Metronome, TickCount};
-use s4mpler_project::{Edit, ProjectTempo, Quantize, Ticks, TimeSignature, Volume};
-use s4mpler_ui::{Button, Choice, Glyph, LedToggle, Readout, Segmented, Unit};
+use s4mpler_project::{Edit, ProjectTempo, Quantize, Volume};
+use s4mpler_ui::{Button, Choice, Glyph, GridTick, LedToggle, Readout, Segmented, Unit};
 
 use crate::engine_mapping::{engine_pattern, engine_tempo};
+use crate::right_panel::grid_steps;
 use crate::{App, PLAYHEAD_REFRESH, VOLUME_FLOOR};
 
 /// Position at the start of a Pattern, which it also shows while stopped.
@@ -38,8 +39,7 @@ impl App {
         let volume = (settings.metronome_volume != project.metronome_volume())
             .then_some(Edit::SetMetronomeVolume(settings.metronome_volume));
         for edit in tempo.into_iter().chain(volume) {
-            self.project
-                .apply(edit)
+            self.edit(edit)
                 .expect("every Project takes a Project Tempo and a Metronome volume");
         }
     }
@@ -79,18 +79,20 @@ impl App {
         }
     }
 
-    /// Where the playhead is in the Pattern that plays, as bar.beat.Step.
+    /// Where the playhead is in the pass that sounds; `None` while no Pattern plays.
+    pub(crate) fn playhead_tick(&self) -> Option<GridTick> {
+        let length = self.patterns.sounding()?.length();
+        let time = self.audio.pattern_position(TickCount(length.0))?;
+        // Whole ticks: bars, beats and Steps start on them.
+        Some(GridTick(time.0 as u32))
+    }
+
+    /// The playhead as bar.beat.Step of the Pattern whose pass sounds.
     fn position(&self) -> String {
-        let Some(pattern) = self.patterns.sounding() else {
-            return START.to_owned();
-        };
-        self.audio
-            .pattern_position(TickCount(pattern.length().0))
-            .map_or_else(
-                || START.to_owned(),
-                // Whole ticks: bars, beats and Steps start on them.
-                |time| format_position(Ticks(time.0 as u32), pattern.time_signature, self.quantize),
-            )
+        match (self.playhead_tick(), self.patterns.sounding()) {
+            (Some(tick), Some(sounding)) => grid_steps(sounding, self.quantize).position(tick),
+            _ => START.to_owned(),
+        }
     }
 
     /// Draws the transport bar and does what the user asks of it.
@@ -187,25 +189,4 @@ impl App {
             ui.add(Segmented::new("Quantize", &mut self.quantize, &choices));
         });
     }
-}
-
-/// `at`, from the start of a Pattern, as bar.beat.Step, each counted from 1: beats of the
-/// denominator of `time_signature`, and the Grid's Steps under `quantize`. The first Step of a
-/// beat is the one the beat starts in, also where Steps don't line up with beats, as 1/8T in
-/// 6/8: the number changes only where a beat or a column of the Grid starts.
-fn format_position(Ticks(at): Ticks, time_signature: TimeSignature, quantize: Quantize) -> String {
-    let (Ticks(bar), Ticks(beat)) = (time_signature.bar(), time_signature.beat());
-    // The Grid shows sixteenths while Quantize is off.
-    let Ticks(step) = quantize
-        .step()
-        .or(Quantize::Sixteenth.step())
-        .expect("1/16 has Steps");
-    let in_bar = at % bar;
-    let beat_start = at - in_bar % beat;
-    format!(
-        "{}.{}.{}",
-        at / bar + 1,
-        in_bar / beat + 1,
-        at / step - beat_start / step + 1
-    )
 }

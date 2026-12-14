@@ -15,6 +15,7 @@ mod pad_settings;
 mod panels;
 mod pattern_list;
 mod project_files;
+mod right_panel;
 mod session;
 mod settings;
 mod settings_window;
@@ -34,8 +35,8 @@ use eframe::egui;
 use s4mpler_engine::{SampleRate, StereoBuffer};
 use s4mpler_media::{PeakPyramid, PendingPeaks};
 use s4mpler_project::{
-    Chop, OpenProject, PadId, PadSettings, Project, Quantize, RecoverableProject, SourceFrames,
-    SourceId, UntitledProjects,
+    Chop, OpenProject, PadId, PadSettings, PatternId, Project, Quantize, RecoverableProject,
+    SourceFrames, SourceId, Swing, UntitledProjects,
 };
 
 use audio::{AudioOutput, OutputChoices};
@@ -53,6 +54,7 @@ pub use project_files::{
     MoveToTrash, ProjectDialogs, SaveChanges, SaveChangesAnswer, default_untitled_directory,
     move_to_trash,
 };
+use right_panel::RightPanel;
 use settings::Settings;
 pub use settings::default_path as default_settings_path;
 use status_bar::StatusMessage;
@@ -70,6 +72,13 @@ pub const APP_NAME: &str = "s4mpler";
 pub fn window_size() -> egui::Vec2 {
     let component = &s4mpler_ui::tokens().component;
     egui::vec2(component.window_w, component.window_h)
+}
+
+/// The smallest size the user can give the main window: the Play View's panels have no room
+/// in a narrower one.
+#[must_use]
+pub fn window_min_size() -> egui::Vec2 {
+    egui::vec2(s4mpler_ui::tokens().component.window_min_w, 0.0)
 }
 
 /// How often the app writes the recovery copy of an open Project, in seconds (M1-AC-24).
@@ -191,6 +200,11 @@ pub struct App {
     /// The Project Tempo and the Metronome volume while one of their Readouts is dragged:
     /// the engine plays them already, and they become one edit when the drag ends.
     transport_draft: Option<TransportSettings>,
+    /// The Swing of a Pattern while its Readout is dragged; it becomes one edit when the drag
+    /// ends.
+    swing_draft: Option<(PatternId, Swing)>,
+    /// What the right panel of the Play View shows.
+    right_panel: RightPanel,
     /// Whether the Metronome clicks during playback (M).
     metronome: bool,
     /// The resolution recorded Hits move to, and that of the Steps shown.
@@ -368,6 +382,8 @@ impl App {
             project: OpenProject::new(project),
             draft: None,
             transport_draft: None,
+            swing_draft: None,
+            right_panel: RightPanel::Grid,
             metronome: false,
             quantize: Quantize::Sixteenth,
             project_folder: untitled.new_folder(),

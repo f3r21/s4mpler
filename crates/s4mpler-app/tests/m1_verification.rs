@@ -299,6 +299,7 @@ fn build_and_save(files: &Path, untitled: &Path, saved: &Path) -> Project {
     // In the Play View: A1 and A2 into Choke Group 1; A3 to Gate, loop, reverse and a
     // 10 ms release.
     show_view(&mut harness, "PLAY");
+    support::show_pad_settings(&mut harness);
     for (label, key) in [("Pad A1, key 1,", Key::Num1), ("Pad A2, key 2,", Key::Num2)] {
         select_pad(&mut harness, &device, label, key);
         click(&mut harness, Role::RadioButton, "1");

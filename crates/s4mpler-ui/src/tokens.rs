@@ -118,6 +118,33 @@ pub struct ComponentSizes {
     pub transport_volume_w: f32,
     /// Pattern list on the left of the Play View.
     pub pattern_list_w: f32,
+    /// Pads of the Play View, between the Pattern list and the right panel, which takes the
+    /// rest.
+    pub pad_area_w: f32,
+    /// Right column of the Pad Settings: room for every Choke Group.
+    pub pad_settings_right_w: f32,
+    /// Swing above the Grid.
+    pub swing_w: f32,
+    /// Row label of the Grid.
+    pub grid_label_w: f32,
+    /// Row of the Grid.
+    pub grid_row_h: f32,
+    /// Between two rows of the Grid.
+    pub grid_row_gap: f32,
+    /// Least width of a Step of the Grid, which scrolls when its Steps don't fit.
+    pub grid_step_min_w: f32,
+    /// Between a Hit and the top and bottom of its Grid row.
+    pub grid_hit_inset: f32,
+    /// Dash, and gap between two, of the edge of a Hit off the Grid's Steps.
+    pub grid_hit_dash: f32,
+    /// How far every second beat of a Grid row is shaded from `raised` towards `panel`,
+    /// from 0 to 1.
+    pub grid_beat_shade: f32,
+    /// How far the Step lines of a Grid row are shaded from `raised` towards `panel`, from
+    /// 0 to 1.
+    pub grid_step_shade: f32,
+    /// Width and height of the marker on a Bank with Hits in the Pattern.
+    pub bank_marker: f32,
     /// Sources list on the left of the Chop View.
     pub source_list_w: f32,
     /// Chop Strip entry: short, so the Zoom keeps `zoom_min_h` in the Chop View.
@@ -148,6 +175,8 @@ pub struct ComponentSizes {
     pub selection_tint: f32,
     /// Width the main window opens at.
     pub window_w: f32,
+    /// Least width of the main window.
+    pub window_min_w: f32,
     /// Height the main window opens at: it fits a 1440 × 900 screen under the menu bar,
     /// and gives large Pads room for a Chop's length and four modes.
     pub window_h: f32,
@@ -280,6 +309,18 @@ impl Tokens {
                 transport_tempo_w: component("transport-tempo-w"),
                 transport_volume_w: component("transport-volume-w"),
                 pattern_list_w: component("pattern-list-w"),
+                pad_area_w: component("pad-area-w"),
+                pad_settings_right_w: component("pad-settings-right-w"),
+                swing_w: component("swing-w"),
+                grid_label_w: component("grid-label-w"),
+                grid_row_h: component("grid-row-h"),
+                grid_row_gap: component("grid-row-gap"),
+                grid_step_min_w: component("grid-step-min-w"),
+                grid_hit_inset: component("grid-hit-inset"),
+                grid_hit_dash: component("grid-hit-dash"),
+                grid_beat_shade: file.component.fraction("grid-beat-shade"),
+                grid_step_shade: file.component.fraction("grid-step-shade"),
+                bank_marker: component("bank-marker"),
                 source_list_w: component("source-list-w"),
                 chop_strip_h: component("chop-strip-h"),
                 chop_strip_entry_max_w: component("chop-strip-entry-max-w"),
@@ -294,6 +335,7 @@ impl Tokens {
                 zoom_tint: file.component.fraction("zoom-tint"),
                 selection_tint: file.component.fraction("selection-tint"),
                 window_w: component("window-w"),
+                window_min_w: component("window-min-w"),
                 window_h: component("window-h"),
             },
             text: TypeStyles {

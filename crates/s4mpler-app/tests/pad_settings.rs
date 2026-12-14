@@ -15,7 +15,8 @@ use s4mpler_project::{
     SourceId,
 };
 use support::{
-    BUFFER_FRAMES, SimulatedDevice, at_full_velocity, start_app_with_project, wav::read_golden,
+    BUFFER_FRAMES, SimulatedDevice, at_full_velocity, show_pad_settings, start_app_with_project,
+    wav::read_golden,
 };
 
 const SAMPLE_RATE: u32 = 48_000;
@@ -60,6 +61,17 @@ fn project_of(chops: Vec<Vec<[f32; 2]>>) -> (Project, SourceAudio) {
         );
     }
     (project.project().clone(), audio)
+}
+
+/// The app opened with `project` on `device`, showing the Pad Settings.
+fn start(
+    device: &SimulatedDevice,
+    project: Project,
+    sources: SourceAudio,
+) -> Harness<'static, App> {
+    let mut harness = start_app_with_project(device, project, sources);
+    show_pad_settings(&mut harness);
+    harness
 }
 
 /// `length` frames of a sine at `frequency` Hz and amplitude 0.5 on both channels: the
@@ -179,7 +191,7 @@ fn assert_edit_plays_golden(
         .collect();
     let device = SimulatedDevice::new();
     let (project, sources) = project_of(vec![chop]);
-    let mut harness = start_app_with_project(&device, project, sources);
+    let mut harness = start(&device, project, sources);
     assert_matches(&play_a1(&mut harness, &device, frames), &plain, 1e-6, name);
 
     edit(&mut harness);
@@ -312,7 +324,7 @@ fn m1_ac_14_high_pass_set_in_the_play_view_plays_the_golden_and_undoes() {
 fn m1_ac_14_gate_and_release_set_in_the_play_view_release_the_pad_and_undo() {
     let device = SimulatedDevice::new();
     let (project, sources) = project_of(vec![constant(0.5, 4800)]);
-    let mut harness = start_app_with_project(&device, project, sources);
+    let mut harness = start(&device, project, sources);
     click(&mut harness, Role::RadioButton, "GATE");
     set_fader(&mut harness, "RELEASE", 0.01);
 
@@ -354,7 +366,7 @@ fn m1_ac_14_gate_and_release_set_in_the_play_view_release_the_pad_and_undo() {
 fn m1_ac_14_poly_set_in_the_play_view_layers_voices_and_undoes() {
     let device = SimulatedDevice::new();
     let (project, sources) = project_of(vec![constant(0.25, 4800)]);
-    let mut harness = start_app_with_project(&device, project, sources);
+    let mut harness = start(&device, project, sources);
     click(&mut harness, Role::RadioButton, "POLY");
 
     let press_twice = |harness: &mut Harness<'_, App>| {
@@ -392,7 +404,7 @@ fn m1_ac_14_poly_set_in_the_play_view_layers_voices_and_undoes() {
 fn m1_ac_14_choke_group_set_in_the_play_view_chokes_and_undoes() {
     let device = SimulatedDevice::new();
     let (project, sources) = project_of(vec![constant(0.1, 4800), constant(0.2, 4800)]);
-    let mut harness = start_app_with_project(&device, project, sources);
+    let mut harness = start(&device, project, sources);
     let let_it_end = |harness: &mut Harness<'_, App>, key| {
         harness.key_press_modifiers(Modifiers::SHIFT, key);
         harness.run();
@@ -468,7 +480,7 @@ fn volume(harness: &Harness<'_, App>) -> f64 {
 fn m1_ac_21_a_dragged_fader_plays_at_once_and_is_one_undoable_edit() {
     let device = SimulatedDevice::new();
     let (project, sources) = project_of(vec![constant(0.5, 48_000)]);
-    let mut harness = start_app_with_project(&device, project, sources);
+    let mut harness = start(&device, project, sources);
     let start = harness
         .get_by_role_and_label(Role::Slider, "VOLUME")
         .rect()
@@ -522,7 +534,7 @@ fn m1_ac_21_a_dragged_fader_plays_at_once_and_is_one_undoable_edit() {
 fn m1_ac_21_option_click_resets_a_fader_to_its_default() {
     let device = SimulatedDevice::new();
     let (project, sources) = project_of(vec![constant(0.5, 4800)]);
-    let mut harness = start_app_with_project(&device, project, sources);
+    let mut harness = start(&device, project, sources);
     set_fader(&mut harness, "TUNE", 7.0);
 
     harness
@@ -545,7 +557,7 @@ fn m1_ac_21_option_click_resets_a_fader_to_its_default() {
 }
 
 /// The Play View with Pad A4 selected and Pad Settings like the approved mockup's
-/// (`design/screens/m1/play-view.png`): −3 dB, L10, −2 st, +15 ct, 5 ms attack, 180 ms
+/// (`design/screens/m1/play-view.png`), in two columns: −3 dB, L10, −2 st, +15 ct, 5 ms attack, 180 ms
 /// release, a low-pass at 3.5 kHz with 20 % resonance.
 #[test]
 fn m1_play_view_pad_settings_match_the_approved_snapshot() {
@@ -575,6 +587,7 @@ fn m1_play_view_pad_settings_match_the_approved_snapshot() {
     let device = SimulatedDevice::new();
     let mut harness =
         support::start_app_with_project_rendered(&device, project.project().clone(), sources);
+    show_pad_settings(&mut harness);
     harness.get_by_label("Pad A4, key 4, Chop 500 ms").click();
     harness.run();
 
@@ -587,7 +600,7 @@ fn m1_play_view_pad_settings_match_the_approved_snapshot() {
 fn the_whole_pad_settings_panel_fits_the_window_above_the_shortcut_bar() {
     let (project, sources) = project_of(vec![sine(220.0, 24_000)]);
     let device = SimulatedDevice::new();
-    let mut harness = start_app_with_project(&device, project, sources);
+    let mut harness = start(&device, project, sources);
     harness.get_by_label("Pad A1, key 1, Chop 500 ms").click();
     harness.run();
     let window = Rect::from_min_size(Pos2::ZERO, s4mpler_app::window_size());

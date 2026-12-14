@@ -7,10 +7,14 @@ use std::sync::Arc;
 use eframe::egui::{self, Key, Rect, vec2};
 use s4mpler_media::{PeakPyramid, SourceAudio};
 use s4mpler_project::{Bank, Chop, PadId, PadSettings, Project, TriggerMode, VoiceMode};
-use s4mpler_ui::{KeyCap, Pad, PadDrop, PadPosition, PadSize, PadState, active_kit, tokens};
+use s4mpler_ui::{
+    BankMarker, Choice, KeyCap, Pad, PadDrop, PadPosition, PadSize, PadState, Segmented,
+    active_kit, tokens,
+};
 
 use crate::audio::PadCommand;
 use crate::engine_mapping::engine_pad;
+use crate::panels::at_right;
 
 /// The Pad keys in Pad order, matched by physical position, with the US QWERTY label
 /// their KeyCaps show.
@@ -214,21 +218,10 @@ impl PadArea {
         commands
     }
 
-    /// Draws the Bank, the 4 × 4 grid of the shown Bank's Pads in `size` and the key
-    /// legend. A Pad pressed with the pointer is selected and plays until the button goes
-    /// up. A Pad holding a Chop can be dragged onto another Pad, which shows what the drop
-    /// will do while the pointer is over it (M1-AC-31). Returns what the user did.
-    pub(crate) fn show(
-        &mut self,
-        ui: &mut egui::Ui,
-        project: &Project,
-        size: PadSize,
-    ) -> PadAreaInput {
+    /// Draws the name of the shown Bank and the keys that switch it.
+    pub(crate) fn bank_name_row(&self, ui: &mut egui::Ui) {
         let kit = active_kit(ui.ctx());
         let tokens = tokens();
-        let mut commands = Vec::new();
-        let mut moved = None;
-
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = tokens.space.s2;
             ui.label(tokens.text.label.job("BANK", kit.colors.text_4));
@@ -238,6 +231,48 @@ impl PadArea {
             }
         });
         ui.add_space(tokens.space.s2);
+    }
+
+    /// Draws the buttons that show each Bank, with a marker on those of `marked`, which have
+    /// Hits in the current Pattern, and the keys that switch it.
+    pub(crate) fn bank_buttons(&mut self, ui: &mut egui::Ui, marked: &[Bank]) {
+        let kit = active_kit(ui.ctx());
+        let tokens = tokens();
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = tokens.space.s2;
+            ui.label(tokens.text.label.job("BANK", kit.colors.text_4));
+            let banks = Bank::ALL.map(|bank| {
+                let choice = Choice::new(bank, bank_name(bank));
+                if marked.contains(&bank) {
+                    choice.marked("Hits in Pattern")
+                } else {
+                    choice
+                }
+            });
+            ui.add(Segmented::new("Bank", &mut self.bank, &banks));
+            for (_, cap, _) in BANK_KEYS {
+                ui.add(KeyCap::new(cap));
+            }
+            at_right(ui, |ui| {
+                ui.add(BankMarker::new("HITS IN PATTERN"));
+            });
+        });
+        ui.add_space(tokens.space.s2);
+    }
+
+    /// Draws the 4 × 4 grid of the shown Bank's Pads in `size`. A Pad pressed with the pointer
+    /// is selected and plays until the button goes up. A Pad holding a Chop can be dragged
+    /// onto another Pad, which shows what the drop will do while the pointer is over it
+    /// (M1-AC-31). Returns what the user did.
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        project: &Project,
+        size: PadSize,
+    ) -> PadAreaInput {
+        let tokens = tokens();
+        let mut commands = Vec::new();
+        let mut moved = None;
 
         let gap = tokens.space.s2;
         let width = (ui.available_width() - gap * (GRID_COLUMNS - 1) as f32) / GRID_COLUMNS as f32;
@@ -267,10 +302,8 @@ impl PadArea {
                 _ => None,
             };
             let state = PadState {
-                chop: chop
-                    .length
-                    .as_deref()
-                    .map(|length| summary(length, &project.pad(id).settings)),
+                chop: chop.length.clone(),
+                modes: modes(&project.pad(id).settings),
                 waveform: Arc::clone(&chop.waveform),
                 source_missing: chop.source_missing,
                 selected: id == self.selected,
@@ -372,10 +405,9 @@ pub(crate) fn pad_position(id: PadId) -> PadPosition {
     position(usize::from(id.number() - 1))
 }
 
-/// The Chop's `length` and the modes that differ from the defaults, as a Pad shows
-/// them: `3.56 s Gate · Loop`, `420 ms Rev · Choke 1`.
-fn summary(length: &str, settings: &PadSettings) -> String {
-    let mut text = length.to_owned();
+/// The modes that differ from the defaults, as a Pad shows them after its Chop's length:
+/// `Gate · Loop`, `Rev · Choke 1`.
+fn modes(settings: &PadSettings) -> String {
     let choke = settings.choke_group.get();
     let modes: Vec<String> = [
         (settings.trigger_mode == TriggerMode::Gate).then(|| "Gate".to_owned()),
@@ -387,11 +419,7 @@ fn summary(length: &str, settings: &PadSettings) -> String {
     .into_iter()
     .flatten()
     .collect();
-    if !modes.is_empty() {
-        text.push(' ');
-        text.push_str(&modes.join(" · "));
-    }
-    text
+    modes.join(" · ")
 }
 
 /// The lowest and highest sample of each of up to [`WAVEFORM_COLUMNS`] equal stretches

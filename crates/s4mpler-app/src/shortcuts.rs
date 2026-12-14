@@ -34,13 +34,16 @@ pub(crate) enum PlayKey {
     Overdub,
     /// Turns the Metronome on or off.
     Metronome,
+    /// Switches the right panel between the Grid and the Pad Settings.
+    RightPanel,
 }
 
 /// The Play View's own keys, as [`CHOP_VIEW_KEYS`] lists those of the Chop View.
-pub(crate) const PLAY_VIEW_KEYS: [(Key, &str, &str, PlayKey); 3] = [
+pub(crate) const PLAY_VIEW_KEYS: [(Key, &str, &str, PlayKey); 4] = [
     (Key::Space, "Space", "PLAY/STOP", PlayKey::PlayPattern),
     (Key::Enter, "Return", "OVERDUB", PlayKey::Overdub),
     (Key::M, "M", "METRONOME", PlayKey::Metronome),
+    (Key::G, "G", "GRID/SETTINGS", PlayKey::RightPanel),
 ];
 
 /// Undo; with ⇧ as well, redo.
@@ -53,11 +56,14 @@ pub(crate) const VIEW_KEYS: [(Key, &str, View); 2] =
 
 /// The keys the shortcut bar names in `view`, each its cap and what it does.
 pub(crate) fn shortcuts(view: View) -> Vec<(String, &'static str)> {
-    let own = match view {
-        View::Chop => CHOP_VIEW_KEYS.map(|(_, cap, action, _)| (cap, action)),
-        View::Play => PLAY_VIEW_KEYS.map(|(_, cap, action, _)| (cap, action)),
+    let mut keys: Vec<(String, &str)> = match view {
+        View::Chop => CHOP_VIEW_KEYS
+            .map(|(_, cap, action, _)| (cap.to_owned(), action))
+            .into(),
+        View::Play => PLAY_VIEW_KEYS
+            .map(|(_, cap, action, _)| (cap.to_owned(), action))
+            .into(),
     };
-    let mut keys: Vec<_> = own.map(|(cap, action)| (cap.to_owned(), action)).into();
     let pads = if view == View::Chop { "PADS" } else { "PLAY" };
     keys.push((pad_keys_cap(), pads));
     // A Pad key with ⇧ stops its Pad (`PadArea::handle_keys`).
