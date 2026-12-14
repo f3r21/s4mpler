@@ -3,7 +3,7 @@
 //! cancels it.
 
 use egui::text::{CCursor, CCursorRange};
-use egui::{Align2, Color32, Context, FocusDirection, Id, Key, Rect, Response, TextEdit, Ui};
+use egui::{Align2, Color32, Context, FocusDirection, Id, Key, Rect, Response, TextEdit, Ui, vec2};
 
 use crate::tokens::TypeStyle;
 
@@ -111,7 +111,10 @@ pub(crate) fn show<T>(
         .text_color(field.color)
         .align(field.align)
         .desired_width(field.rect.width());
-    let edited = ui.put(field.rect, edit);
+    // A text field is at least as high as a control; in a lower rect it would grow downwards.
+    let height = field.rect.height().max(ui.spacing().interact_size.y);
+    let room = Rect::from_center_size(field.rect.center(), vec2(field.rect.width(), height));
+    let edited = ui.put(room, edit);
     ui.ctx()
         .accesskit_node_builder(field_id, |node| node.set_label(field.name));
     if edited.changed() {

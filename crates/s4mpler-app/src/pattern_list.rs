@@ -112,7 +112,11 @@ impl PatternChoice {
         let Some(index) = queued.map(|(number, _)| *number).position(|n| n == number) else {
             return;
         };
-        let (_, started) = playing.queued.drain(..=index).next_back().expect("index");
+        let (_, started) = playing
+            .queued
+            .drain(..=index)
+            .next_back()
+            .expect("the range ends with the Pattern found");
         let id = started.id;
         playing.sounding = started.clone();
         playing.deleted = None;
@@ -363,35 +367,34 @@ impl App {
         let buttons = 2.0 * tokens.size.control_h + space.s1 + space.s2;
         let mut room = ui.available_rect_before_wrap();
         room.max.y -= buttons;
-        let list = ui
-            .scope_builder(egui::UiBuilder::new().max_rect(room.expand(ring)), |ui| {
-                egui::ScrollArea::vertical()
-                    .id_salt("patterns")
-                    .content_margin(ring)
-                    .auto_shrink([false, true])
-                    .show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = space.s1;
-                        for (id, state) in &items {
-                            let item = PatternItem::new(item_id(*id), state).show(ui);
-                            if item.response.gained_focus() || reveal == Some(*id) {
-                                let at_once = egui::style::ScrollAnimation::none();
-                                item.response.scroll_to_me_animation(None, at_once);
-                            }
-                            if item.response.clicked() {
-                                chosen = Some(*id);
-                            }
-                            if let Some(name) = item.renamed {
-                                renamed = Some((*id, name));
-                            }
-                        }
-                    })
-                    .inner_rect
-            })
-            .inner;
+        // Not a scope: the rings' room is not part of the list's width.
+        let mut scrolling = ui.new_child(egui::UiBuilder::new().max_rect(room.expand(ring)));
+        let list = egui::ScrollArea::vertical()
+            .id_salt("patterns")
+            .content_margin(ring)
+            .auto_shrink([false, true])
+            .show(&mut scrolling, |ui| {
+                ui.spacing_mut().item_spacing.y = space.s1;
+                for (id, state) in &items {
+                    let item = PatternItem::new(item_id(*id), state).show(ui);
+                    if item.response.gained_focus() || reveal == Some(*id) {
+                        let at_once = egui::style::ScrollAnimation::none();
+                        item.response.scroll_to_me_animation(None, at_once);
+                    }
+                    if item.response.clicked() {
+                        chosen = Some(*id);
+                    }
+                    if let Some(name) = item.renamed {
+                        renamed = Some((*id, name));
+                    }
+                }
+            });
+        // `inner_rect` is as high as the room, also around a list that is shorter.
+        let list_bottom = list.inner_rect.top() + list.content_size.y.min(list.inner_rect.height());
 
         let width = (room.width() - space.s1) / 2.0;
         let buttons = egui::Rect::from_min_size(
-            egui::pos2(room.left(), list.bottom() - ring + space.s2),
+            egui::pos2(room.left(), list_bottom - ring + space.s2),
             egui::vec2(room.width(), buttons - space.s2),
         );
         let (mut new, mut duplicate, mut rename, mut delete) = (false, false, None, false);

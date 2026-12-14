@@ -240,6 +240,20 @@ fn m2_ac_01_a_project_with_99_patterns_takes_no_other_and_says_so() {
     }
 }
 
+/// As in `design/screens/m2/play-view.png`.
+#[test]
+fn the_buttons_sit_right_under_a_short_list() {
+    let device = SimulatedDevice::new();
+    let harness = start(&device, three_patterns());
+    let last = harness
+        .get_by_label("Pattern 03, Break, 2 BARS · 4/4")
+        .rect();
+    let new = harness.get_by_role_and_label(Role::Button, "NEW").rect();
+    assert_eq!((new.left(), new.top() - last.bottom()), (last.left(), 8.0));
+    let pad = harness.get_by_label_contains("Pad A1, ").rect();
+    assert_eq!(pad.left() - last.right(), 16.0, "the gap to the Pads");
+}
+
 /// The list scrolls: the buttons stay in the window, and a new Pattern comes into view.
 #[test]
 fn a_long_list_scrolls_to_a_new_pattern_and_keeps_its_buttons_in_the_window() {
@@ -311,6 +325,12 @@ fn m2_ac_20_rename_edits_the_name_in_place() {
     choose(&mut harness, "Chorus");
     click(&mut harness, "RENAME");
     assert!(field(&harness));
+    // It covers the name, whose line of 16 starts 8 below the top of the row.
+    let row = harness
+        .get_by_label("Pattern 02, Chorus, 1 BAR · 3/4")
+        .rect();
+    let typed = harness.get_by_label("Pattern name").rect();
+    assert_eq!(typed.center().y - row.top(), 16.0);
     // The whole name is selected, so typing replaces it; keys type and play nothing.
     press(&mut harness, Key::M);
     press(&mut harness, Key::Space);
