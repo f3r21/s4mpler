@@ -78,6 +78,8 @@ jobs:
           # Claude Code summarizes a conversation at about 367,000 tokens by default: a diff the
           # size of #45's would be gone before the review ends.
           CLAUDE_CODE_AUTO_COMPACT_WINDOW: "1000000"
+          # The prompt holds the diff: an `@path` in it must not attach that file.
+          CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1"
           ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
           ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
           ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ vars.ANTHROPIC_SERVICE_ACCOUNT_ID }}
@@ -89,10 +91,11 @@ jobs:
             Nobody answers questions here: never ask, decide.
 
             The whole diff is at the start of this prompt, from the first <diff> to the last
-            </diff> above this line; only Cargo.lock is left out. It takes the place of the
-            `git diff` that the `ticket-review` skill asks for, even when it is empty. Read
-            every hunk. The checkout holds the merged result: open the code around a hunk
-            when you need it.
+            </diff> above this line; only Cargo.lock is left out: to see whether it changed, run
+            `git diff --stat origin/${{ github.event.pull_request.base.ref }}...HEAD -- Cargo.lock`.
+            The diff takes the place of the `git diff` that the `ticket-review` skill asks for,
+            even when it is empty. Read every hunk. The checkout holds the merged result: open
+            the code around a hunk when you need it.
 
             Run the `ticket-review` skill with the fixed point `origin/${{ github.event.pull_request.base.ref }}`,
             with two changes: check both axes yourself, one after the other, instead of
