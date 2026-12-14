@@ -6,6 +6,8 @@
 
 mod support;
 
+use std::ops::Range;
+
 use s4mpler_engine::{
     Bank, Bars, FrameCount, Hit, Metronome, OutputFrame, PadEvent, PadId, Pads, Pattern,
     ProjectTempo, RenderSettings, Repeats, SampleRate, Song, SongEntry, StereoBuffer, Swing,
@@ -22,9 +24,10 @@ const FOUR_FOUR: u64 = 3_840;
 /// The frames of the Chops of the short Pads, A1 and A3.
 const SHORT: u64 = 50;
 /// The level of the Chop of each of Pads A1 to A4, so that a sum of them tells which sound.
-/// A1 and A3 are short One-shot Pads, A2 is a Gate Pad and A4 a looping One-shot Pad, both
-/// with Chops longer than the render.
+/// A1 and A3 are short One-shot Pads, A2 is a Gate Pad with a Chop longer than the render,
+/// and A4 a looping One-shot Pad with one of [`LOOP`] frames.
 const LEVELS: [f64; 4] = [0.5, 0.25, 0.125, 0.0625];
+const LOOP: usize = 60_000;
 
 fn pad(number: u8) -> PadId {
     PadId::new(Bank::A, number).expect("Pad numbers run from 1 to 16")
@@ -37,8 +40,11 @@ fn tempo(tenths: u16) -> ProjectTempo {
 fn pads(sample_rate: SampleRate, length: usize) -> Pads {
     let mut pads = Pads::new();
     for (number, level) in (1..).zip(LEVELS) {
-        let long = number == 2 || number == 4;
-        let frames = if long { length + 1 } else { SHORT as usize };
+        let frames = match number {
+            2 => length + 1,
+            4 => LOOP,
+            _ => SHORT as usize,
+        };
         pads[pad(number)].chop = Some(StereoBuffer::new(
             sample_rate,
             vec![[level as f32; 2]; frames],
@@ -73,9 +79,15 @@ fn swung(pattern: Pattern) -> Pattern {
     })
 }
 
-/// `numerator` / `denominator` rounded to the nearest whole number, halves up.
+/// `numerator` / `denominator` rounded to the nearest whole number, halves up: the whole part,
+/// and one more if at least half is left.
 fn round(numerator: u128, denominator: u128) -> u64 {
-    let rounded = (2 * numerator + denominator) / (2 * denominator);
+    let (whole, rest) = (numerator / denominator, numerator % denominator);
+    let rounded = if rest >= denominator - rest {
+        whole + 1
+    } else {
+        whole
+    };
     u64::try_from(rounded).expect("it is a frame")
 }
 
@@ -105,13 +117,12 @@ fn mix(voices: &[Voice], length: usize) -> Vec<f64> {
     mixed
 }
 
-/// Fails unless `output` is `expected` from frame `from` on.
+/// Fails unless `output` is `expected` in `frames`.
 #[track_caller]
-fn assert_sounds_as(output: &StereoBuffer, expected: &[f64], from: usize) {
+fn assert_sounds_as(output: &StereoBuffer, expected: &[f64], frames: Range<usize>) {
     assert_eq!(output.frames().len(), expected.len());
-    for (frame, (&[left, right], &expected)) in
-        output.frames().iter().zip(expected).enumerate().skip(from)
-    {
+    for frame in frames {
+        let ([left, right], expected) = (output.frames()[frame], expected[frame]);
         // Less than 0.01 dB (M2-AC-12) of the quietest Voice below.
         assert!(
             (f64::from(left) - expected).abs() <= 1e-5 && left == right,
@@ -160,7 +171,7 @@ fn assert_beats(clicks: &[(u64, f32)], expected: &[(u64, bool)]) {
 /// M2-AC-02, 03, 09, 10, 12, 17 and 18, and the notes on Gate Hits across entries, on the
 /// Song's own end and on the Metronome, together.
 #[test]
-fn m2_verification_a_song_of_a_swung_6_8_and_a_4_4_pattern_sounds_as_the_spec_says() {
+fn m2_verification_m2_ac_09_m2_ac_17_a_song_of_a_swung_6_8_and_a_4_4_pattern_sounds_as_specified() {
     let six_eight = swung(bar(
         TimeSignature::SixEight,
         vec![
@@ -271,7 +282,7 @@ fn m2_verification_a_song_of_a_swung_6_8_and_a_4_4_pattern_sounds_as_the_spec_sa
             };
 
             let output = render(false, 128);
-            assert_sounds_as(&output, &mix(&voices, length), 0);
+            assert_sounds_as(&output, &mix(&voices, length), 0..length);
             assert!(render(false, 441) == output, "at another buffer size");
             let with_metronome = render(true, 128);
             let clicks = with_metronome.frames().iter().zip(output.frames());
@@ -287,9 +298,13 @@ fn m2_verification_a_song_of_a_swung_6_8_and_a_4_4_pattern_sounds_as_the_spec_sa
 /// 6/8 Pattern edited during its Count-in, a 4/4 one queued in its second pass, a new tempo
 /// in that one while a Gate Pad sounds, then stop.
 #[test]
-fn m2_verification_a_pattern_counted_in_edited_replaced_slowed_and_stopped_keeps_its_time() {
+fn m2_verification_m2_ac_14_m2_ac_15_m2_ac_24_a_pattern_edited_replaced_slowed_and_stopped() {
     const RATE: SampleRate = SampleRate::from_hz(48_000);
     const SLOWER: u16 = 701;
+    // Worked out by hand: a tick is 32.017 075 8 frames, so a bar of 6/8 ends at 92 209.18 and
+    // tick 297.6 is at 9528.28.
+    assert_eq!(frame(28_800, TEMPO, RATE), 92_209);
+    assert_eq!(frame(2_976, TEMPO, RATE), 9_528);
     let hits = vec![hit(1, 0, 127, 240), hit(3, 720, 127, 240)];
     let counted_in = swung(bar(TimeSignature::SixEight, hits.clone()));
     let mut edited = hits;
@@ -377,7 +392,22 @@ fn m2_verification_a_pattern_counted_in_edited_replaced_slowed_and_stopped_keeps
         .audio;
 
     let count_in = before(SIX_EIGHT) as usize;
-    assert_sounds_as(&output, &mix(&voices, length), count_in);
+    let expected = mix(&voices, length);
+    // A4 loops once before the stop. Near the joint its 10 ms crossfade (M1) can only lift its
+    // level, up to √2 times; everywhere else the level is the Chop's.
+    let joint = before(four_four) as usize + LOOP;
+    let crossfade = joint - 480..joint + 480;
+    assert!(crossfade.end < stop_at as usize && stop_at as usize - joint < LOOP - 480);
+    assert_sounds_as(&output, &expected, count_in..crossfade.start);
+    for frame in crossfade.clone() {
+        let lift = f64::from(output.frames()[frame][0]) - expected[frame];
+        assert!(
+            (-1e-5..LEVELS[3] * 0.415).contains(&lift),
+            "frame {frame} of the crossfade: {lift} over {}",
+            expected[frame]
+        );
+    }
+    assert_sounds_as(&output, &expected, crossfade.end..length);
     let clicks = output.frames()[..count_in].iter().map(|&[left, _]| left);
     let beats: Vec<(u64, bool)> = (0..6).map(|beat| (before(beat * 480), beat == 0)).collect();
     assert_beats(&clicks_in(clicks), &beats);

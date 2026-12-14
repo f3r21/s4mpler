@@ -123,7 +123,12 @@ fn write_project(folder: &Path) {
 fn frame(tenth_ticks: u64, rate: u32) -> usize {
     let exact = u128::from(tenth_ticks) * 60 * u128::from(rate);
     let one_frame = 960 * 937;
-    let rounded = (2 * exact + one_frame) / (2 * one_frame);
+    let (whole, rest) = (exact / one_frame, exact % one_frame);
+    let rounded = if rest >= one_frame - rest {
+        whole + 1
+    } else {
+        whole
+    };
     usize::try_from(rounded).expect("it is a frame")
 }
 
@@ -294,6 +299,7 @@ impl Take {
         assert!(self.played.len() <= frame, "already past {frame}");
         while self.played.len() + BUFFER_FRAMES <= frame {
             let buffer = self.device.render_buffer();
+            assert!(buffer.iter().all(|[left, right]| left == right), "centred");
             self.played.extend(buffer.iter().map(|[left, _]| *left));
             self.harness.step();
         }
@@ -414,24 +420,32 @@ fn m2_verification_m2_ac_21_a_beat_overdubbed_chained_saved_and_reopened_plays_a
     assert_eq!(take.hits(FIRST), recorded);
     // Return stops recording, not playback. Space stops that while the Gate Pad's Hit sounds.
     take.tap(Key::Enter);
+    let not_recorded = buffer_at(second + 2_300);
+    take.play_pad(Key::Num3, not_recorded);
     let stop = buffer_at(third + 2_800);
     take.play_to(stop);
     assert!(take.plays());
     take.tap(Key::Space);
     assert!(!take.plays());
     take.play_to(stop + 10 * BUFFER_FRAMES);
+    assert_eq!(take.hits(FIRST), recorded, "nothing after Return");
 
-    // The Metronome, off, clicks on the six beats of the Count-in only.
-    let beats: Vec<usize> = (0..6).map(|beat| frame(beat * 4_800, RATE)).collect();
+    // The Metronome, off, clicks on the six beats of the Count-in only. A click starts after
+    // at least 10 ms of silence.
+    let count_in = &take.played[..early];
+    let starts = |&frame: &usize| {
+        let before = &count_in[frame.saturating_sub(480)..frame];
+        count_in[frame] != 0.0 && before.iter().all(|&sample| sample == 0.0)
+    };
+    let clicks: Vec<usize> = (0..early).filter(starts).collect();
+    // Worked out by hand: a tick is 32.017 075 8 frames and a beat 480 ticks, 15 368.196.
+    assert_eq!(clicks, [0, 15_368, 30_736, 46_105, 61_473, 76_841]);
     let peak = |beat: usize| {
-        let click = &take.played[beat..beat + 1_000];
+        let click = &count_in[beat..beat + 1_000];
         click.iter().fold(0.0_f32, |peak, &s| peak.max(s.abs()))
     };
-    for &beat in &beats {
-        assert_ne!(take.played[beat], 0.0, "a click at {beat}");
-        let before = &take.played[beat.saturating_sub(1_000)..beat];
-        assert!(before.iter().all(|&s| s == 0.0), "silence before {beat}");
-        assert!(beat == 0 || peak(beat) < peak(0), "beat 1 is louder");
+    for &beat in &clicks[1..] {
+        assert!(peak(beat) < peak(0), "beat 1 is louder");
     }
 
     // An odd Step of 1/16 plays (2 × 0.62 − 1) × 240 = 57.6 ticks late. What was recorded in
@@ -451,6 +465,7 @@ fn m2_verification_m2_ac_21_a_beat_overdubbed_chained_saved_and_reopened_plays_a
         short(1, kick),
         (2, held[0], held[1]),
         short(3, last_hat),
+        short(3, not_recorded),
     ];
     voices.extend(pass(second, &swung[..4], RATE));
     voices.extend(pass(third, &swung, RATE));
@@ -539,7 +554,7 @@ fn m2_verification_m2_ac_21_a_beat_overdubbed_chained_saved_and_reopened_plays_a
 /// entry still plays until the Song starts again, and the LED and the playhead follow what
 /// sounds.
 #[test]
-fn m2_verification_a_song_edited_while_it_plays_changes_as_the_spec_says() {
+fn m2_verification_m2_ac_11_m2_ac_17_a_song_edited_while_it_plays_changes_as_the_spec_says() {
     const RATE: u32 = 44_100;
     let device = SimulatedDevice::offering(RATE, 128..=128);
     let project = project_with_chops(RATE, "levels.wav", "levels".to_owned());
