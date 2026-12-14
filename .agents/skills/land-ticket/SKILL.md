@@ -24,6 +24,8 @@ One ticket per branch; the branch is done and committed. Run each `gh` and `git 
 
 `gh pr checks <PR> --watch --required --interval 60`
 
+If it ends with "no checks reported" or "no required checks reported", GitHub has not registered the run of your push yet: wait 15 seconds and run it again. If it still says so after five tries, stop and tell the maintainer. With any other ending, the exit code is the checks' result:
+
 - A failure in `ci` or `m0-scenario`: read the log (`gh run view <run-id> --log-failed`), fix on the branch, push, and wait again. Both jobs run the same tests. If a test fails in only one of them, or only goes over its time limit, and your branch changes neither the test nor the code it checks, rerun it once (`gh run rerun <run-id> --failed`) and name the test in your report; if it fails again, stop and tell the maintainer. Never loosen a limit to get green: that is the maintainer's decision.
 - `claude-review` with blocking findings: fix them, push, and wait again. If the fix is only in the pull request's title or body, edit it and rerun the review (`gh run rerun <run-id>`): an edit starts no run. The reviewer is not given pull request comments, so if you think a finding is wrong, stop and tell the maintainer why.
 - `claude-review` red without findings: the review did not run. Rerun it once (`gh run rerun <run-id> --failed`) and wait again; if it fails again, stop and tell the maintainer.
