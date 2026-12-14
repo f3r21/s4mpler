@@ -149,7 +149,6 @@ impl App {
                         return;
                     };
                     let mut sent = overdub.sent.iter();
-                    // One sent before playback started is not there.
                     if let Some(index) = sent.position(|sent| sent.pad == press.pad) {
                         let sent = overdub.sent[index];
                         // Reports come in the order of the presses: earlier ones have none.
