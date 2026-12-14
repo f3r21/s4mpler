@@ -4,7 +4,7 @@
 use egui::emath::GuiRounding as _;
 use egui::{
     Align2, CursorIcon, EventFilter, Id, Key, Modifiers, Rect, Role, Sense, Stroke, StrokeKind, Ui,
-    WidgetInfo, accesskit, pos2,
+    WidgetInfo, accesskit, pos2, vec2,
 };
 
 use crate::active_kit;
@@ -271,7 +271,8 @@ impl VelocityLane {
             let at = Align2::LEFT_BOTTOM.anchor_size(pos2(left, bar.top()), size);
             if labels.iter().all(|label| !label.intersects(at)) {
                 painter.galley(at.min, galley, kit.colors.text);
-                labels.push(at);
+                // Two numbers that touch read as one.
+                labels.push(at.expand2(vec2(tokens.space.s1, 0.0)));
             }
         }
     }

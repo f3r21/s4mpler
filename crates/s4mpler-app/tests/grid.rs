@@ -1232,7 +1232,9 @@ fn a_gate_hit_ends_at_the_pattern_end_where_that_cuts_a_step() {
     // Step has 100.
     let device = SimulatedDevice::new();
     for (tick, name, room) in [(1300, "Hit A2 1.2.2", 2540), (3740, "Hit A2 1.4.4", 100)] {
-        let mut harness = start(&device, project(vec![gate(2)], &[hit(a(2), tick)]));
+        let mut short = hit(a(2), tick);
+        short.length = Ticks(60);
+        let mut harness = start(&device, project(vec![gate(2)], &[short]));
         let from = right_edge(&harness, name);
         drag_and_drop(&mut harness, from, &[vec2(600.0, 0.0)]);
         assert_eq!(hits(&harness), [(a(2), tick, 127, room)]);
@@ -1281,6 +1283,8 @@ fn a_drag_that_changes_nothing_or_begins_on_an_empty_step_is_no_edit() {
     }
     button(&mut harness, at, false, Modifiers::NONE);
     assert_eq!(pattern(&harness), before, "held still");
+    drag_and_drop(&mut harness, edge, &[vec2(40.0, 0.0), vec2(-40.0, 0.0)]);
+    assert_eq!(pattern(&harness), before, "the edge back where it began");
     let body = harness.get_by_label("Hit A2 1.4.4").rect().left_center() + vec2(4.0, 0.0);
     drag_and_drop(&mut harness, body, &[vec2(0.0, 20.0), vec2(0.0, -20.0)]);
     assert_eq!(pattern(&harness), before, "back where it began");

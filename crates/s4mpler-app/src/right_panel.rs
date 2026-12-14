@@ -189,7 +189,10 @@ impl App {
             return;
         };
         let hit = with_value(stored, draft.value);
-        if hit == stored {
+        // Overdub may record a Hit longer than that: the Grid shows and drags it cut there.
+        let room = Ticks(before.length().0 - tick.0);
+        if hit == stored || hit.length == stored.length.min(room) && hit.velocity == stored.velocity
+        {
             return;
         }
         let edit = match draft.value {
@@ -204,7 +207,7 @@ impl App {
                 pad,
                 tick,
                 // The Pattern may have got shorter during the drag.
-                length: hit.length.min(Ticks(before.length().0 - tick.0)),
+                length: hit.length.min(room),
             },
         };
         self.edit(edit)

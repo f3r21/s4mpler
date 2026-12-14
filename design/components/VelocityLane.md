@@ -2,7 +2,7 @@
 
 The velocity of every Hit of the selected Pad, as bars under the [Grid](Grid.md).
 
-**Anatomy.** `velocity-lane-h` tall, `space-2` under the last row and as wide as the Steps, with which it scrolls: the Display's background, 1 px `line` border, `radius-1`. Beside it, under the row labels: `VELOCITY` in `label`, `text-4`, then the Pad's name in `value` 10 px in its bright Pad colour. One bar per Hit, from the Hit's tick and one Step wide whatever its length, in the bright Pad colour, as high as velocity / 127 of the lane less a line of text. Its velocity stands on it in `value` 10 px, `text`. Where Hits overlap, the one that starts last is on top. A velocity that would cover another is left out; that of the Hit dragged, under the pointer or focused always shows.
+**Anatomy.** `velocity-lane-h` tall, `space-2` under the last row and as wide as the Steps, with which it scrolls: the Display's background, 1 px `line` border, `radius-1`. Beside it, under the row labels: `VELOCITY` in `label`, `text-4`, then the Pad's name in `value` 10 px in its bright Pad colour. One bar per Hit, from the Hit's tick and one Step wide whatever its length, in the bright Pad colour, as high as velocity / 127 of the lane less a line of text. Its velocity stands on it in `value` 10 px, `text`. Where Hits overlap, the one that starts last is on top. A velocity that would cover another, or stand less than `space-1` beside it, is left out; that of the Hit dragged, under the pointer or focused always shows.
 
 **States.** With Hits (the lowest and the highest velocity among them); empty (the well alone); crowded (Steps narrower than three figures: some velocities left out); focused (a 2 px `focus` ring around the full height of one Hit's column).
 
