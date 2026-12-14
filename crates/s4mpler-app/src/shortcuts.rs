@@ -30,7 +30,7 @@ pub(crate) const CHOP_VIEW_KEYS: [(Key, &str, &str, ChopKey); 3] = [
 pub(crate) enum PlayKey {
     /// Plays or stops the current Pattern.
     PlayPattern,
-    /// Starts or stops recording. Nothing until #134.
+    /// Starts or stops recording, after a Count-in when no Pattern plays.
     Overdub,
     /// Turns the Metronome on or off.
     Metronome,

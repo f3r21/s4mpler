@@ -6,7 +6,9 @@ use eframe::egui;
 use s4mpler_project::{Edit, EditError, MAX_PATTERNS, Pattern, PatternId, Project};
 use s4mpler_ui::{Button, PatternItem, PatternItemState};
 
+use crate::audio::Started;
 use crate::engine_mapping::engine_pattern;
+use crate::overdub::Overdub;
 use crate::{App, PLAYHEAD_REFRESH};
 
 /// Which Patterns the Play View shows and the engine plays. Not saved in the Project.
@@ -36,6 +38,10 @@ struct PlayingPattern {
     /// [`crate::audio::AudioOutput::queue_pattern`]. The last one plays from the next pass on,
     /// unless an earlier one has started that was not heard yet.
     queued: Vec<(u32, Pattern)>,
+    /// Which Pattern the engine plays from which pass on, oldest first, also before it is
+    /// heard.
+    passes: Vec<(u32, PatternId)>,
+    overdub: Overdub,
 }
 
 /// A Pattern deleted while it sounds.
@@ -58,7 +64,8 @@ impl PatternChoice {
         }
     }
 
-    /// The Pattern whose pass sounds, as the engine plays it; `None` while none plays.
+    /// The Pattern whose pass sounds, or whose Count-in does, as the engine plays it; `None`
+    /// while none plays.
     pub(crate) fn sounding(&self) -> Option<&Pattern> {
         self.playing.as_ref().map(|playing| &playing.sounding)
     }
@@ -69,12 +76,55 @@ impl PatternChoice {
         playing.deleted.is_none().then_some(playing.sounding.id)
     }
 
+    /// Overdub into what plays; `None` while no Pattern plays.
+    pub(crate) fn overdub(&self) -> Option<&Overdub> {
+        self.playing.as_ref().map(|playing| &playing.overdub)
+    }
+
+    pub(crate) fn overdub_mut(&mut self) -> Option<&mut Overdub> {
+        self.playing.as_mut().map(|playing| &mut playing.overdub)
+    }
+
+    /// The Pattern due at the end of the pass or of the Count-in: the one that plays, unless
+    /// another was chosen.
+    pub(crate) fn due(&self) -> PatternId {
+        self.next.unwrap_or(self.current)
+    }
+
+    /// The Pattern that the engine plays in its pass `pass`, one it has started; `None` when it
+    /// was deleted meanwhile.
+    pub(crate) fn in_pass(&self, pass: u32) -> Option<PatternId> {
+        let playing = self.playing.as_ref()?;
+        let mut passes = playing.passes.iter().rev();
+        let &(_, id) = passes.find(|(first, _)| *first <= pass)?;
+        let deleted = playing.deleted.as_ref();
+        (deleted.is_none_or(|deleted| deleted.pattern.id != id)).then_some(id)
+    }
+
+    /// The engine has started what `started` says, if it is a queued Pattern, heard or not.
+    pub(crate) fn pass_started(&mut self, started: Started) {
+        let Some(playing) = &mut self.playing else {
+            return;
+        };
+        let mut queued = playing.queued.iter();
+        if let Some((_, pattern)) = queued.find(|(number, _)| *number == started.number)
+            && playing
+                .passes
+                .last()
+                .is_none_or(|(_, id)| *id != pattern.id)
+        {
+            playing.passes.push((started.pass, pattern.id));
+        }
+    }
+
     /// Plays `pattern`, the current one, from its start.
     pub(crate) fn start(&mut self, pattern: Pattern) {
         self.playing = Some(PlayingPattern {
+            passes: vec![(0, pattern.id)],
             sounding: pattern,
             deleted: None,
             queued: Vec::new(),
+            overdub: Overdub::default(),
         });
     }
 
@@ -235,32 +285,41 @@ impl App {
             return;
         }
         let project = self.project.project();
-        if let Some(number) = self.audio.started() {
-            self.patterns.start_queued(number, project);
+        if let Some(started) = self.audio.started() {
+            self.patterns.pass_started(started);
+            if started.heard {
+                self.patterns.start_queued(started.number, project);
+            }
         }
         if self.patterns.next.is_some() {
             // In the Chop View too, where nothing else may ask for a frame when it starts.
             self.egui_ctx.request_repaint_after(PLAYHEAD_REFRESH);
         }
-        let due = self.patterns.next.unwrap_or(self.patterns.current);
+        let due = self.patterns.due();
         let (Some(due), Some(playing)) = (project.pattern(due), &mut self.patterns.playing) else {
             return;
         };
+        if let Some(position) = self.audio.rendered() {
+            playing.overdub.pass_rendered(position.pass);
+        }
+        let due = playing.overdub.without_early_hits(due);
         let queued = playing.queued.last().map(|(_, pattern)| pattern);
-        if due != queued.unwrap_or(&playing.sounding)
-            && let Some(number) = self.audio.queue_pattern(engine_pattern(due))
+        if *due != *queued.unwrap_or(&playing.sounding)
+            && let Some(number) = self.audio.queue_pattern(engine_pattern(&due))
         {
-            playing.queued.push((number, due.clone()));
+            playing.queued.push((number, due.into_owned()));
         }
     }
 
-    /// What the status bar says while a Pattern waits for the end of the pass.
+    /// What the status bar says while a Pattern waits for the end of the pass or of the
+    /// Count-in.
     pub(crate) fn next_pattern_message(&self) -> Option<String> {
-        let index = self.pattern_index(self.patterns.next?)?;
-        Some(format!(
-            "{} starts at the end of this pass.",
-            numbered(index)
-        ))
+        let number = numbered(self.pattern_index(self.patterns.next?)?);
+        Some(if self.audio.count_in_time().is_some() {
+            format!("{number} starts after the Count-in.")
+        } else {
+            format!("{number} starts at the end of this pass.")
+        })
     }
 
     /// Makes the Pattern `id` current, or plays it from the end of the pass while another
@@ -341,7 +400,8 @@ impl App {
             });
         });
 
-        let sounding = self.patterns.sounding_in_list();
+        let counting_in = self.audio.count_in_time().is_some();
+        let sounding = self.patterns.sounding_in_list().filter(|_| !counting_in);
         let items: Vec<(PatternId, PatternItemState)> = self
             .project
             .project()

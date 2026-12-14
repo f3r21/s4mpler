@@ -285,6 +285,7 @@ impl App {
     /// Plays the Song from its entry at index `from`, in place of what plays. Without an entry
     /// there, what plays stops.
     fn play_song(&mut self, from: usize) {
+        self.record_held_presses();
         let project = self.project.project();
         if from >= project.song().len() {
             self.audio.stop_playback();
@@ -331,8 +332,8 @@ impl App {
         if let Some(SongEntryProgress::Playing(at)) = progress {
             playing.at = at;
         }
-        if let Some(number) = self.audio.started() {
-            playing.start_queued(number);
+        if let Some(started) = self.audio.started().filter(|started| started.heard) {
+            playing.start_queued(started.number);
         }
         if let Some(patterns) = playing.edited(self.project.project(), &self.song.entries.patterns)
             && let Some(number) = self.audio.queue_song(playing.engine_song(&patterns))

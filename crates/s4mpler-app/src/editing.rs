@@ -81,6 +81,10 @@ impl App {
         self.transport_draft = None;
         self.swing_draft = None;
         self.hit_draft = None;
+        if let Some(overdub) = self.patterns.overdub_mut() {
+            // Releasing a Gate Pad would record a Hit in place of what can be redone.
+            overdub.drop_held();
+        }
         let pattern_index = self.current_pattern_index();
         let pattern = self.current_pattern().clone();
         let edit = if redo {

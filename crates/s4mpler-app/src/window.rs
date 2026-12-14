@@ -55,6 +55,7 @@ impl eframe::App for App {
             // Nothing else runs while the question is open on the window.
             menu_commands.clear();
         }
+        self.follow_overdub();
         let dragging = self.drags_dropped_by_commands();
         for command in menu_commands {
             match command {
@@ -141,7 +142,7 @@ impl eframe::App for App {
                 if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key)) {
                     match action {
                         PlayKey::PlayPattern => self.toggle_playback(),
-                        PlayKey::Overdub => {}
+                        PlayKey::Overdub => self.toggle_overdub(),
                         PlayKey::Metronome => self.metronome = !self.metronome,
                         PlayKey::RightPanel => self.right_panel = self.right_panel.other(),
                     }

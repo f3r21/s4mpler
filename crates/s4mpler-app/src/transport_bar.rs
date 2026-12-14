@@ -1,5 +1,6 @@
 //! The Play View's transport bar (`design/screens/m2/play-view.png`): Play of the current
-//! Pattern, Stop of what plays, Position, Project Tempo, the Metronome with its volume, and Quantize.
+//! Pattern, Stop of what plays, Overdub, Position, Project Tempo, the Metronome with its volume,
+//! and Quantize.
 
 use eframe::egui;
 use s4mpler_engine::{Metronome, TickCount};
@@ -66,16 +67,26 @@ impl App {
     /// Song included.
     pub(crate) fn toggle_playback(&mut self) {
         if self.audio.plays() {
+            self.record_held_presses();
             self.audio.stop_playback();
             self.play_patterns();
             self.follow_song();
             return;
         }
+        self.start_pattern(false);
+    }
+
+    /// Plays the current Pattern in a loop, after a Count-in when `count_in`.
+    pub(crate) fn start_pattern(&mut self, count_in: bool) {
         // Before the Pattern, so the Metronome is right from its first beat.
         self.play_transport_settings();
         let pattern = self.current_pattern().clone();
         let tempo = engine_tempo(self.transport_settings().tempo);
-        self.audio.play_pattern(engine_pattern(&pattern), tempo);
+        if count_in {
+            self.audio.count_in_pattern(engine_pattern(&pattern), tempo);
+        } else {
+            self.audio.play_pattern(engine_pattern(&pattern), tempo);
+        }
         if self.audio.pattern_plays() {
             self.patterns.start(pattern);
         }
@@ -94,8 +105,16 @@ impl App {
         Some(GridTick(time.0 as u32))
     }
 
-    /// The playhead as bar.beat.Step of the Pattern whose pass sounds, alone or in the Song.
+    /// The playhead as bar.beat.Step of the Pattern whose pass sounds, alone or in the Song, or
+    /// the beats left of the Count-in, the one that sounds included.
     fn position(&self) -> String {
+        if let Some(time) = self.audio.count_in_time()
+            && let Some(pattern) = self.patterns.sounding()
+        {
+            let (bar, beat) = (pattern.time_signature.bar(), pattern.time_signature.beat());
+            let left = (-time.0 / f64::from(beat.0)).ceil();
+            return format!("COUNT-IN {}", left.clamp(1.0, f64::from(bar.0 / beat.0)));
+        }
         let sounding = self.patterns.sounding().or_else(|| self.song.sounding());
         sounding
             .and_then(|pattern| {
@@ -134,17 +153,15 @@ impl App {
                 self.toggle_playback();
             }
             ui.add_space(tokens.space.s1 - tokens.space.s2);
-            // Overdub arrives with #134.
-            let mut overdub = false;
-            ui.add(
-                LedToggle::new(&mut overdub, "OVERDUB")
-                    .shortcut("Return")
-                    .enabled(false),
-            );
+            let mut overdub = self.overdub_on();
+            let toggle = LedToggle::new(&mut overdub, "OVERDUB").shortcut("Return");
+            if ui.add(toggle).clicked() {
+                self.toggle_overdub();
+            }
 
             ui.add_space(between_groups);
             label(ui, "POSITION");
-            // Asked again: Play or Stop may just have been clicked.
+            // Asked again: Play, Stop or Overdub may just have been clicked.
             let playing = self.audio.plays();
             let position = Readout::new("Position", self.position()).live(playing);
             readout(ui, component.transport_position_w, position);
