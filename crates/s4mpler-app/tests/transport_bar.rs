@@ -248,26 +248,71 @@ fn dragging_the_tempo_plays_at_once_and_is_one_edit() {
 }
 
 #[test]
+fn undo_during_a_drag_of_the_tempo_ends_the_drag() {
+    let device = SimulatedDevice::new();
+    let mut harness = start_app(&device);
+    type_value(&mut harness, "Tempo", "100");
+    let tempo = harness.get_by_label("Tempo").rect().center();
+    harness.event(egui::Event::PointerMoved(tempo));
+    harness.run();
+    button(&mut harness, tempo, true, Modifiers::NONE);
+    harness.event(egui::Event::PointerMoved(tempo - vec2(0.0, 80.0)));
+    harness.run();
+    assert_eq!(readout(&harness, "Tempo"), "120.0 BPM");
+
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    harness.run();
+    harness.event(egui::Event::PointerMoved(tempo - vec2(0.0, 160.0)));
+    harness.run();
+    button(
+        &mut harness,
+        tempo - vec2(0.0, 160.0),
+        false,
+        Modifiers::NONE,
+    );
+    assert_eq!(harness.state().project().tempo().tenths(), 1200);
+    harness.key_press_modifiers(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+    harness.run();
+    assert_eq!(
+        harness.state().project().tempo().tenths(),
+        1000,
+        "the drag made no edit, so redo still has its own"
+    );
+}
+
+#[test]
 fn the_tempo_takes_the_gestures_of_a_readout() {
     let device = SimulatedDevice::new();
     let mut harness = start_app(&device);
     let tempo = harness.get_by_label("Tempo").rect().center();
-    let wheel = |harness: &mut Harness<'static, App>, notches: f32| {
-        harness.event(egui::Event::MouseWheel {
-            unit: egui::MouseWheelUnit::Line,
-            delta: vec2(0.0, notches),
-            phase: egui::TouchPhase::Move,
-            source: egui::MouseWheelSource::Unknown,
-            modifiers: Modifiers::NONE,
-        });
+    let scroll = |harness: &mut Harness<'static, App>, unit, delta, modifiers| {
+        harness.event_modifiers(
+            egui::Event::MouseWheel {
+                unit,
+                delta,
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers,
+            },
+            modifiers,
+        );
         harness.run();
     };
+    let line = egui::MouseWheelUnit::Line;
 
     harness.event(egui::Event::PointerMoved(tempo));
     harness.run();
-    wheel(&mut harness, 1.0);
-    let scrolled = harness.state().project().tempo().tenths();
-    assert!(scrolled > 1200, "scrolling up raises the Tempo: {scrolled}");
+    scroll(&mut harness, line, vec2(0.0, 1.0), Modifiers::NONE);
+    assert_eq!(readout(&harness, "Tempo"), "121.0 BPM");
+    // macOS makes a ⇧-scroll of a wheel horizontal.
+    scroll(&mut harness, line, vec2(1.0, 0.0), Modifiers::SHIFT);
+    assert_eq!(readout(&harness, "Tempo"), "121.1 BPM");
+    // A trackpad sends many small moves: 40 of 3 points are three notches of 40 points.
+    for _ in 0..40 {
+        let point = egui::MouseWheelUnit::Point;
+        scroll(&mut harness, point, vec2(0.0, 3.0), Modifiers::NONE);
+    }
+    assert_eq!(readout(&harness, "Tempo"), "124.1 BPM");
 
     // ⌥-click resets.
     harness
@@ -540,7 +585,7 @@ fn the_keys_of_the_transport_stay_with_the_control_or_the_text_that_uses_them() 
 fn a_transport_key_held_down_acts_once() {
     let device = SimulatedDevice::new();
     let mut harness = start_app(&device);
-    for key in [Key::Space, Key::M] {
+    let hold = |harness: &mut Harness<'static, App>, key| {
         for repeat in [false, true, true, true] {
             harness.event(egui::Event::Key {
                 key,
@@ -553,9 +598,23 @@ fn a_transport_key_held_down_acts_once() {
         }
         harness.key_up(key);
         harness.run();
-    }
+    };
+    hold(&mut harness, Key::Space);
+    hold(&mut harness, Key::M);
     harness.get_by_label("STOP, Space");
     assert!(is_on(&harness, "METRONOME, M"));
+
+    // Also when the key presses the control that has focus.
+    harness.get_by_label("STOP, Space").focus();
+    harness.run();
+    hold(&mut harness, Key::Space);
+    harness.get_by_label("PLAY, Space");
+    hold(&mut harness, Key::Enter);
+    harness.get_by_label("STOP, Space");
+    harness.get_by_label("METRONOME, M").focus();
+    harness.run();
+    hold(&mut harness, Key::Space);
+    assert!(!is_on(&harness, "METRONOME, M"));
 }
 
 /// The transport bar while the current Pattern plays, with the Metronome on.

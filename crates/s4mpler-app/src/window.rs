@@ -55,6 +55,7 @@ impl eframe::App for App {
             // Nothing else runs while the question is open on the window.
             menu_commands.clear();
         }
+        let dragging_transport = self.transport_draft.is_some();
         for command in menu_commands {
             match command {
                 MenuCommand::OpenSettings => self.open_settings(),
@@ -82,6 +83,10 @@ impl eframe::App for App {
                     self.view = view;
                 }
             }
+        }
+        if dragging_transport && self.transport_draft.is_none() {
+            // The command dropped the dragged value; the rest of the drag would set it again.
+            ctx.stop_dragging();
         }
         if ctx.input(|input| input.viewport().close_requested()) && !self.quitting {
             if self.termination_question.is_none() && self.resolve_unsaved_changes() {
@@ -119,11 +124,19 @@ impl eframe::App for App {
         }
 
         if self.view == View::Play && !typing {
+            // A key held down acts once, also where it presses the focused control: its
+            // repeats must not switch playback on and off.
+            ui.input_mut(|input| {
+                input.events.retain(|event| {
+                    !matches!(event, egui::Event::Key { key, repeat: true, .. }
+                        if PLAY_VIEW_KEYS.iter().any(|(own, ..)| own == key))
+                });
+            });
             for (key, _, _, action) in PLAY_VIEW_KEYS {
                 if focus_uses_press_keys && matches!(key, egui::Key::Space | egui::Key::Enter) {
                     continue;
                 }
-                if ui.input_mut(|input| take_first_press(input, key)) {
+                if ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key)) {
                     match action {
                         PlayKey::PlayPattern => self.toggle_playback(),
                         PlayKey::Overdub => {}
@@ -270,18 +283,6 @@ impl eframe::App for App {
         self.play_transport_settings();
         self.show_settings(ui.ctx());
     }
-}
-
-/// Takes the presses of `key` without ⌘ or ⌃ out of `input`; returns whether one of them is
-/// no repeat of a key held down, which must not switch playback on and off.
-fn take_first_press(input: &mut egui::InputState, key: egui::Key) -> bool {
-    let first = input.events.iter().any(|event| {
-        matches!(
-            event,
-            egui::Event::Key { key: pressed, pressed: true, repeat: false, .. } if *pressed == key
-        )
-    });
-    input.consume_key(egui::Modifiers::NONE, key) && first
 }
 
 /// The menu commands whose shortcuts were pressed in the window this frame. The menu
