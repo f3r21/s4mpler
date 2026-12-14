@@ -1,6 +1,6 @@
 ---
 name: rust-guidelines
-description: Apply Microsoft's Pragmatic Rust Guidelines to Rust design and review decisions. Use when shaping an API, error type, panic policy, unsafe or FFI code, crate or module layout, documentation, logging or performance work, and when code-review checks Rust standards.
+description: Apply Microsoft's Pragmatic Rust Guidelines to Rust design and review decisions. Use when shaping an API, error type, panic policy, unsafe or FFI code, crate or module layout, documentation, logging or performance work, and when ticket-review checks Rust standards.
 ---
 
 # Rust guidelines
