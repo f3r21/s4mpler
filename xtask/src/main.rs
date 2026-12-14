@@ -39,7 +39,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         _ => {
-            eprintln!("xtask: unknown command `{}`\n\n{HELP}", args.join(" "));
+            eprintln!("xtask: unknown arguments `{}`\n\n{HELP}", args.join(" "));
             ExitCode::FAILURE
         }
     }
