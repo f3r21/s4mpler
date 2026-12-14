@@ -65,6 +65,13 @@ impl App {
         }
         self.end_transport_drag();
         self.end_swing_drag();
+        self.end_hit_drag();
+    }
+
+    /// Whether a drag goes on whose value an undo, a redo or another Project drops: that of a
+    /// Readout of the Play View or of a Hit in the Grid.
+    pub(crate) fn drags_dropped_by_commands(&self) -> bool {
+        self.transport_draft.is_some() || self.swing_draft.is_some() || self.hit_draft.is_some()
     }
 
     /// Undoes the last edit, or redoes the last edit undone, and plays the result. When
@@ -73,6 +80,7 @@ impl App {
         self.draft = None;
         self.transport_draft = None;
         self.swing_draft = None;
+        self.hit_draft = None;
         let pattern_index = self.current_pattern_index();
         let pattern = self.current_pattern().clone();
         let edit = if redo {

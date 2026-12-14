@@ -19,6 +19,7 @@ mod style;
 mod tokens;
 mod typing;
 mod unit;
+mod velocity_lane;
 mod waveform;
 mod widgets;
 
@@ -27,7 +28,10 @@ use std::sync::{Arc, LazyLock};
 pub use button::{Button, Glyph};
 pub use choice::{BankMarker, Choice, Segmented, Select};
 pub use fader::Fader;
-pub use grid::{Grid, GridEdit, GridHit, GridResponse, GridRow, GridState, GridSteps, GridTick};
+pub use grid::{
+    Grid, GridEdit, GridHit, GridResponse, GridRow, GridState, GridSteps, GridTick, HitChange,
+    HitValue,
+};
 pub use kit::{
     CapMaterial, CapProfile, Caps, Display, DisplayStyle, Glow, Kit, KitColors, KitError,
     LightShape, Lights, PadMaterial, PadOverride, PadPalette, PadPosition, PadSet, PadTone, Pulse,
@@ -42,11 +46,12 @@ pub use tokens::{
     ComponentSizes, Radius, Sizes, Spacing, Tokens, TypeStyle, TypeStyles, Typeface, tokens,
 };
 pub use unit::Unit;
+pub use velocity_lane::{LaneHit, VelocityLane};
 pub use waveform::{
     ChopEdge, ChopMark, ChopStrip, ChopStripEntry, EdgeDrag, Overview, OverviewState, ViewResponse,
     WaveFrame, Waveform, ZOOM_MIN_FRAMES, Zoom, ZoomState, focus_uses_press_keys, scrolled, zoomed,
 };
-pub use widgets::{KeyCap, KeyLegend, Pad, PadDrop, PadSize, PadState};
+pub use widgets::{GestureLegend, KeyCap, KeyLegend, Pad, PadDrop, PadSize, PadState};
 
 /// Where the active Kit lives in the egui context's memory.
 fn kit_id() -> egui::Id {

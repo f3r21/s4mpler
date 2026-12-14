@@ -55,7 +55,7 @@ pub use project_files::{
     MoveToTrash, ProjectDialogs, SaveChanges, SaveChangesAnswer, default_untitled_directory,
     move_to_trash,
 };
-use right_panel::RightPanel;
+use right_panel::{HitDraft, RightPanel};
 use settings::Settings;
 pub use settings::default_path as default_settings_path;
 use song_strip::SongStrip;
@@ -208,6 +208,9 @@ pub struct App {
     /// The Swing of a Pattern while its Readout is dragged; it becomes one edit when the drag
     /// ends.
     swing_draft: Option<(PatternId, Swing)>,
+    /// The velocity or the length of a Hit while it is dragged in the Grid; it becomes one
+    /// edit when the drag ends.
+    hit_draft: Option<HitDraft>,
     /// What the right panel of the Play View shows.
     right_panel: RightPanel,
     /// Whether the Metronome clicks during playback (M).
@@ -389,6 +392,7 @@ impl App {
             draft: None,
             transport_draft: None,
             swing_draft: None,
+            hit_draft: None,
             right_panel: RightPanel::Grid,
             metronome: false,
             quantize: Quantize::Sixteenth,

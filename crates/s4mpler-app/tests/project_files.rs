@@ -1364,6 +1364,63 @@ fn unsaved_changes_save_during_a_fader_drag_saves_the_dragged_value() {
 }
 
 #[test]
+fn unsaved_changes_a_hit_drag_in_progress_counts_as_unsaved_and_ends_with_the_project() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let target = temp.path().join("Kicks.s4mpler");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(&device, &temp.path().join("Untitled"), Vec::new(), &script);
+    let velocities = |harness: &Harness<'static, App>| {
+        let hits = harness.state().project().patterns()[0].hits.iter();
+        hits.map(|hit| hit.velocity.get()).collect::<Vec<_>>()
+    };
+    // A saved Project with one Hit, at velocity 100.
+    harness.get_by_label("Grid").focus();
+    harness.run();
+    press(&mut harness, egui::Modifiers::NONE, egui::Key::Space);
+    script
+        .borrow_mut()
+        .save_locations
+        .push_back(Some(target.clone()));
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::S);
+    assert_eq!(velocities(&harness), [100]);
+
+    let from = harness.get_by_label("Hit A1 1.1.1").rect().center();
+    let button = |harness: &mut Harness<'static, App>, pos, pressed| {
+        harness.event(egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        });
+        harness.run();
+    };
+    harness.event(egui::Event::PointerMoved(from));
+    harness.run();
+    button(&mut harness, from, true);
+    harness.event(egui::Event::PointerMoved(from + egui::vec2(0.0, 40.0)));
+    harness.run();
+    script
+        .borrow_mut()
+        .save_changes
+        .push_back(SaveChanges::DontSave);
+
+    // The Project that opens, the same one again, has a Hit in the same place.
+    open(&mut harness, &script, &target);
+
+    assert_eq!(script.borrow().save_changes_asked, ["Kicks"]);
+    let on = from + egui::vec2(0.0, 60.0);
+    harness.event(egui::Event::PointerMoved(on));
+    harness.run();
+    button(&mut harness, on, false);
+    assert_eq!(
+        velocities(&harness),
+        [100],
+        "the drag ended with the old one"
+    );
+}
+
+#[test]
 fn unsaved_changes_dont_save_then_a_cancelled_open_keeps_the_recovery_copy() {
     let temp = tempfile::tempdir().expect("a temporary folder");
     let folder = temp.path().join("Beat.s4mpler");

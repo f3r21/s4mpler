@@ -55,7 +55,7 @@ impl eframe::App for App {
             // Nothing else runs while the question is open on the window.
             menu_commands.clear();
         }
-        let dragging_readout = self.transport_draft.is_some() || self.swing_draft.is_some();
+        let dragging = self.drags_dropped_by_commands();
         for command in menu_commands {
             match command {
                 MenuCommand::OpenSettings => self.open_settings(),
@@ -84,7 +84,7 @@ impl eframe::App for App {
                 }
             }
         }
-        if dragging_readout && self.transport_draft.is_none() && self.swing_draft.is_none() {
+        if dragging && !self.drags_dropped_by_commands() {
             // The command dropped the dragged value; the rest of the drag would set it again.
             ctx.stop_dragging();
         }

@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use eframe::egui;
 use s4mpler_ui::{
-    BankMarker, Button, Choice, ChopMark, ChopStrip, ChopStripEntry, Fader, Glyph, Grid, GridHit,
-    GridRow, GridState, GridSteps, GridTick, KeyCap, KeyLegend, LedToggle, Overview, OverviewState,
-    Pad, PadDrop, PadPosition, PadSize, PadState, PadTone, PatternItem, PatternItemState, Readout,
-    Segmented, Select, SongEntryBlock, SongEntryState, SourceItem, SourceItemState, Unit,
-    WaveFrame, Waveform, Zoom, ZoomState, active_kit, tokens,
+    BankMarker, Button, Choice, ChopMark, ChopStrip, ChopStripEntry, Fader, GestureLegend, Glyph,
+    Grid, GridHit, GridRow, GridState, GridSteps, GridTick, KeyCap, KeyLegend, LaneHit, LedToggle,
+    Overview, OverviewState, Pad, PadDrop, PadPosition, PadSize, PadState, PadTone, PatternItem,
+    PatternItemState, Readout, Segmented, Select, SongEntryBlock, SongEntryState, SourceItem,
+    SourceItemState, Unit, VelocityLane, WaveFrame, Waveform, Zoom, ZoomState, active_kit, tokens,
 };
 
 /// Room a KeyLegend story is drawn in: the Chop View's keys, the most a view lists, in
@@ -35,6 +35,9 @@ const WAVE_STORY_WIDTH: f32 = 640.0;
 /// Room a Fader story is drawn in: about the width of the Play View's Pad Settings
 /// panel, one row high, plus padding. A gallery canvas, not a design value.
 pub const FADER_STORY_SIZE: egui::Vec2 = egui::vec2(560.0, 60.0);
+/// Room the GestureLegend story is drawn in: about the width of the Play View's right panel,
+/// two lines high, plus padding. A gallery canvas, not a design value.
+pub const GESTURE_LEGEND_STORY_SIZE: egui::Vec2 = egui::vec2(WAVE_STORY_WIDTH, 76.0);
 /// Room a Readout or LedToggle story is drawn in: one control, plus padding. A gallery
 /// canvas, not a design value.
 pub const CONTROL_STORY_SIZE: egui::Vec2 = egui::vec2(180.0, 60.0);
@@ -93,6 +96,8 @@ pub enum StoryInput {
     },
     /// The legend of the Bank markers.
     BankMarker(String),
+    /// A GestureLegend and its gestures: each a gesture and what it does.
+    GestureLegend(Vec<(String, String)>),
     /// A Grid, of one row in the stories of a Grid row.
     Grid {
         /// What it shows.
@@ -894,6 +899,23 @@ fn unfocused_stories() -> Vec<Story> {
         ])
         .chain(button_stories())
         .chain(grid_stories())
+        .chain(velocity_lane_stories())
+        .chain([Story {
+            name: "gesture_legend",
+            component: "GestureLegend",
+            focus: None,
+            input: StoryInput::GestureLegend(
+                [
+                    ("CLICK STEP", "ADD OR REMOVE HIT"),
+                    ("DRAG HIT ↕", "VELOCITY"),
+                    ("DRAG HIT'S RIGHT EDGE", "LENGTH (GATE)"),
+                    ("⇧", "FINE"),
+                    ("CLICK ROW", "SELECT PAD"),
+                ]
+                .map(|(gesture, effect)| (gesture.to_owned(), effect.to_owned()))
+                .into(),
+            ),
+        }])
         .chain([
             Story {
                 name: "overview",
@@ -985,7 +1007,38 @@ fn story_grid(bars: u32, rows: Vec<GridRow>, hits: Vec<GridHit>) -> GridState {
         rows,
         hits,
         playhead: None,
+        lane: None,
     }
+}
+
+/// The velocity lane of Pad A2 with Hits of `velocities`, every second one, in Steps of
+/// `step` ticks, under its row.
+fn lane_grid(step: u32, velocities: &[u8]) -> GridState {
+    let row = GridRow {
+        selected: true,
+        ..grid_rows(2).remove(1)
+    };
+    let position = row.position;
+    let ticks = (0..).map(|n| 2 * n * step);
+    let hits: Vec<LaneHit> = ticks
+        .zip(velocities)
+        .map(|(tick, &velocity)| LaneHit {
+            tick: GridTick(tick),
+            velocity,
+        })
+        .collect();
+    let in_row = hits
+        .iter()
+        .map(|hit| story_hit(0, hit.tick.0, hit.velocity));
+    let mut state = story_grid(1, vec![row], in_row.collect());
+    state.steps.step = GridTick(step);
+    state.lane = Some(VelocityLane {
+        pad: "A2".to_owned(),
+        position,
+        hits,
+        default: 100,
+    });
+    state
 }
 
 /// A Hit of the Pad in `row`, one Step long.
@@ -996,6 +1049,37 @@ fn story_hit(row: usize, tick: u32, velocity: u8) -> GridHit {
         length: None,
         velocity,
     }
+}
+
+/// One story per state of `design/components/VelocityLane.md`.
+fn velocity_lane_stories() -> Vec<Story> {
+    let story = |name, focus, state| Story {
+        name,
+        component: "VelocityLane",
+        focus,
+        input: StoryInput::Grid {
+            state,
+            interaction: Interaction::None,
+        },
+    };
+    let velocities = [127, 100, 64, 30, 1, 110];
+    // Every Step of 1/32 has a Hit, so its bars are narrower than three figures.
+    let mut crowded = lane_grid(STORY_STEP / 2, &[100; 16]);
+    if let Some(lane) = &mut crowded.lane {
+        let between = lane.hits.clone().into_iter().map(|hit| LaneHit {
+            tick: GridTick(hit.tick.0 + STORY_STEP / 2),
+            velocity: 96,
+        });
+        lane.hits.extend(between);
+        lane.hits.sort_by_key(|hit| hit.tick);
+    }
+    let lane = || lane_grid(STORY_STEP, &velocities);
+    vec![
+        story("velocity_lane", None, lane()),
+        story("velocity_lane_empty", None, lane_grid(STORY_STEP, &[])),
+        story("velocity_lane_crowded", None, crowded),
+        story("velocity_lane_focused", Some("Velocity lane"), lane()),
+    ]
 }
 
 /// One story per state of `design/components/Grid.md`, then of `GridRow.md`.
@@ -1052,6 +1136,12 @@ fn grid_stories() -> Vec<Story> {
         story("grid_row_empty", "GridRow", empty, none),
         story("grid_row_hits", "GridRow", row(false, hits.clone()), none),
         story("grid_row_gate", "GridRow", row(false, vec![gate]), none),
+        story(
+            "grid_row_gate_selected",
+            "GridRow",
+            row(true, vec![gate]),
+            none,
+        ),
         story(
             "grid_row_selected",
             "GridRow",
@@ -1366,10 +1456,15 @@ impl Story {
                 let rows = state.rows.len() as f32;
                 // The ruler, the scroll bar and the padding.
                 let around = 66.0;
-                let height = rows * (component.grid_row_h + component.grid_row_gap) + around;
+                let lane = match state.lane {
+                    Some(_) => component.velocity_lane_h + tokens().space.s2,
+                    None => 0.0,
+                };
+                let height = lane + rows * (component.grid_row_h + component.grid_row_gap) + around;
                 egui::vec2(WAVE_STORY_WIDTH, height)
             }
             StoryInput::KeyLegend(_) => KEY_LEGEND_STORY_SIZE,
+            StoryInput::GestureLegend(_) => GESTURE_LEGEND_STORY_SIZE,
         }
     }
 
@@ -1403,6 +1498,13 @@ impl Story {
                 }
                 StoryInput::BankMarker(label) => {
                     ui.add(BankMarker::new(label));
+                }
+                StoryInput::GestureLegend(gestures) => {
+                    let gestures: Vec<(&str, &str)> = gestures
+                        .iter()
+                        .map(|(gesture, effect)| (gesture.as_str(), effect.as_str()))
+                        .collect();
+                    ui.add(GestureLegend::new(&gestures));
                 }
                 StoryInput::Grid { state, .. } => {
                     Grid::new(state).show(ui);
@@ -1511,7 +1613,7 @@ impl Story {
                 ui.label("Key");
                 ui.text_edit_singleline(key);
             }
-            StoryInput::KeyLegend(keys) => {
+            StoryInput::KeyLegend(keys) | StoryInput::GestureLegend(keys) => {
                 for (cap, action) in keys {
                     ui.horizontal(|ui| {
                         ui.text_edit_singleline(cap);
@@ -1670,6 +1772,12 @@ fn edit_grid(ui: &mut egui::Ui, state: &mut GridState) {
         ui.horizontal(|ui| {
             ui.label(format!("Hit {}", state.rows[hit.row].pad));
             ui.add(egui::DragValue::new(&mut hit.tick.0).prefix("Tick "));
+            ui.add(egui::Slider::new(&mut hit.velocity, 1..=127).text("Velocity"));
+        });
+    }
+    for hit in state.lane.iter_mut().flat_map(|lane| &mut lane.hits) {
+        ui.horizontal(|ui| {
+            ui.add(egui::DragValue::new(&mut hit.tick.0).prefix("Lane tick "));
             ui.add(egui::Slider::new(&mut hit.velocity, 1..=127).text("Velocity"));
         });
     }
