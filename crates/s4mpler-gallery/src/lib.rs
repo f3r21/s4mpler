@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use eframe::egui;
 use s4mpler_ui::{
-    Button, Choice, ChopMark, ChopStrip, ChopStripEntry, Fader, Glyph, KeyCap, KeyLegend,
-    LedToggle, Overview, OverviewState, Pad, PadDrop, PadPosition, PadSize, PadState, PadTone,
-    Readout, Segmented, Select, SourceItem, SourceItemState, Unit, WaveFrame, Waveform, Zoom,
-    ZoomState, active_kit, tokens,
+    BankMarker, Button, Choice, ChopMark, ChopStrip, ChopStripEntry, Fader, Glyph, Grid, GridHit,
+    GridRow, GridState, GridSteps, GridTick, KeyCap, KeyLegend, LedToggle, Overview, OverviewState,
+    Pad, PadDrop, PadPosition, PadSize, PadState, PadTone, Readout, Segmented, Select, SourceItem,
+    SourceItemState, Unit, WaveFrame, Waveform, Zoom, ZoomState, active_kit, tokens,
 };
 
 /// Room a KeyLegend story is drawn in: the Chop View's keys, the most a view lists, in
@@ -74,6 +74,15 @@ pub enum StoryInput {
         /// The value of the option that is on.
         value: String,
         /// What the pointer or the keyboard does to the option that is on.
+        interaction: Interaction,
+    },
+    /// The legend of the Bank markers.
+    BankMarker(String),
+    /// A Grid, of one row in the stories of a Grid row.
+    Grid {
+        /// What it shows.
+        state: GridState,
+        /// What the pointer, at its middle, or the keyboard does to its Steps.
         interaction: Interaction,
     },
     /// A Select, its options, the chosen one, and whether its list is open.
@@ -535,12 +544,14 @@ fn unfocused_stories() -> Vec<Story> {
             PadState::empty("B5", "Q", position(5)),
         ),
         ("pad_filled", "pad_large_filled", filled("A5", "Q", 5)),
-        // Every mode at once: more text than the Pad is wide, which ends in "…".
+        // Every mode at once: more text than the Pad is wide. It ends in "…" on a compact Pad
+        // and goes on to the next line on a large one.
         (
             "pad_modes",
             "pad_large_modes",
             PadState {
-                chop: Some("500 ms Gate · Poly · Loop · Rev · Choke 1".to_owned()),
+                chop: Some("500 ms".to_owned()),
+                modes: "Gate · Poly · Loop · Rev · Choke 1".to_owned(),
                 ..filled("A8", "R", 8)
             },
         ),
@@ -681,6 +692,25 @@ fn unfocused_stories() -> Vec<Story> {
                 component: "Segmented",
                 focus: None,
             },
+            segmented(
+                "segmented_marked",
+                ["A", "B", "C", "D"]
+                    .map(|bank| {
+                        let choice = Choice::new(bank.to_owned(), bank);
+                        match bank {
+                            "A" | "C" => choice.marked("Hits in Pattern"),
+                            _ => choice,
+                        }
+                    })
+                    .to_vec(),
+                "A",
+            ),
+            Story {
+                name: "bank_marker",
+                component: "BankMarker",
+                focus: None,
+                input: StoryInput::BankMarker("HITS IN PATTERN".to_owned()),
+            },
             select("select", false),
             select("select_open", true),
             select_with("select_hover", false, true, Interaction::Hover),
@@ -721,6 +751,7 @@ fn unfocused_stories() -> Vec<Story> {
             ),
         ])
         .chain(button_stories())
+        .chain(grid_stories())
         .chain([
             Story {
                 name: "overview",
@@ -778,6 +809,132 @@ fn unfocused_stories() -> Vec<Story> {
             },
         ])
         .collect()
+}
+
+/// Ticks in a bar of 4/4 of the Grid stories, at 960 to a quarter note.
+const STORY_BAR: u32 = 3_840;
+/// Ticks in a Step of the Grid stories, 1/16.
+const STORY_STEP: u32 = 240;
+
+/// Rows of Pads A1 to A`rows`, A2 selected, the last four empty in a whole Bank.
+fn grid_rows(rows: u8) -> Vec<GridRow> {
+    let keys = "1234QWERASDFZXCV".chars();
+    (1..=rows)
+        .zip(keys)
+        .map(|(number, key)| GridRow {
+            pad: format!("A{number}"),
+            key: key.to_string(),
+            position: PadPosition::new(number).expect("story Pads are positions 1 to 16"),
+            filled: number <= 12,
+            selected: rows > 1 && number == 2,
+        })
+        .collect()
+}
+
+/// `bars` bars of 4/4 in Steps of 1/16, with `rows` and `hits`.
+fn story_grid(bars: u32, rows: Vec<GridRow>, hits: Vec<GridHit>) -> GridState {
+    GridState {
+        steps: GridSteps {
+            length: GridTick(bars * STORY_BAR),
+            bar: GridTick(STORY_BAR),
+            beat: GridTick(STORY_BAR / 4),
+            step: GridTick(STORY_STEP),
+        },
+        rows,
+        hits,
+        playhead: None,
+    }
+}
+
+/// A Hit of the Pad in `row`, one Step long.
+fn story_hit(row: usize, tick: u32, velocity: u8) -> GridHit {
+    GridHit {
+        row,
+        tick: GridTick(tick),
+        length: None,
+        velocity,
+    }
+}
+
+/// One story per state of `design/components/Grid.md`, then of `GridRow.md`.
+fn grid_stories() -> Vec<Story> {
+    let story = |name, component, state, interaction| Story {
+        name,
+        component,
+        focus: None,
+        input: StoryInput::Grid { state, interaction },
+    };
+    let pattern = |bars| {
+        let gate = GridHit {
+            length: Some(GridTick(4 * STORY_STEP)),
+            ..story_hit(1, 4 * STORY_STEP, 100)
+        };
+        let mut hits = vec![gate];
+        for bar in 0..bars {
+            let at = |step: u32| bar * STORY_BAR + step * STORY_STEP;
+            hits.extend([0, 6, 10].map(|step| story_hit(0, at(step), 110)));
+            hits.extend([4, 12].map(|step| story_hit(3, at(step), 90)));
+            hits.extend((0..8).map(|n| story_hit(8, at(2 * n), if n % 2 == 0 { 100 } else { 45 })));
+        }
+        hits.sort_by_key(|hit| hit.tick);
+        story_grid(bars, grid_rows(16), hits)
+    };
+    let playing = |bars, tick| GridState {
+        playhead: Some(GridTick(tick)),
+        ..pattern(bars)
+    };
+    let row = |selected, hits| {
+        let mut rows = grid_rows(1);
+        rows[0].selected = selected;
+        story_grid(1, rows, hits)
+    };
+    let mut empty = row(false, Vec::new());
+    empty.rows[0].filled = false;
+    let gate = GridHit {
+        length: Some(GridTick(3 * STORY_STEP)),
+        ..story_hit(0, 4 * STORY_STEP, 100)
+    };
+    let hits = vec![
+        story_hit(0, 0, 127),
+        story_hit(0, 2 * STORY_STEP, 100),
+        story_hit(0, 4 * STORY_STEP, 30),
+    ];
+    let off_grid = vec![story_hit(0, 0, 100), story_hit(0, 5 * STORY_STEP + 100, 80)];
+    let none = Interaction::None;
+    vec![
+        story("grid", "Grid", pattern(1), none),
+        story("grid_playing", "Grid", playing(1, 2_500), none),
+        // The playhead is on the second page.
+        story("grid_scrolling", "Grid", playing(4, 9_000), none),
+        story("grid_focused", "Grid", pattern(1), Interaction::Focus),
+        story("grid_row_empty", "GridRow", empty, none),
+        story("grid_row_hits", "GridRow", row(false, hits.clone()), none),
+        story("grid_row_gate", "GridRow", row(false, vec![gate]), none),
+        story(
+            "grid_row_selected",
+            "GridRow",
+            row(true, hits.clone()),
+            none,
+        ),
+        story(
+            "grid_row_hover",
+            "GridRow",
+            row(false, hits),
+            Interaction::Hover,
+        ),
+        story(
+            "grid_row_off_grid",
+            "GridRow",
+            row(false, off_grid.clone()),
+            none,
+        ),
+        story(
+            "grid_row_off_grid_selected",
+            "GridRow",
+            row(true, off_grid),
+            none,
+        ),
+    ]
 }
 
 fn fader(name: &'static str, setting: FaderSetting, value: f32, focused: bool) -> Story {
@@ -952,6 +1109,7 @@ impl Story {
             }
             StoryInput::Select { interaction, .. } => (*interaction, self.name.to_owned()),
             StoryInput::Tempo { interaction, .. } => (*interaction, "Tempo".to_owned()),
+            StoryInput::Grid { interaction, .. } => (*interaction, "Grid".to_owned()),
             _ => return None,
         };
         (interaction != Interaction::None).then_some((interaction, target))
@@ -960,7 +1118,7 @@ impl Story {
     /// The room the story is drawn in.
     #[must_use]
     pub fn size(&self) -> egui::Vec2 {
-        match self.input {
+        match &self.input {
             StoryInput::Pad(_, PadSize::Large) => LARGE_STORY_SIZE,
             StoryInput::Pad(_, PadSize::Compact) | StoryInput::KeyCap(_) => STORY_SIZE,
             StoryInput::Segmented { .. } | StoryInput::Select { .. } => CHOICE_STORY_SIZE,
@@ -977,7 +1135,16 @@ impl Story {
             StoryInput::Readout { .. }
             | StoryInput::Position { .. }
             | StoryInput::Tempo { .. }
-            | StoryInput::LedToggle { .. } => CONTROL_STORY_SIZE,
+            | StoryInput::LedToggle { .. }
+            | StoryInput::BankMarker(_) => CONTROL_STORY_SIZE,
+            StoryInput::Grid { state, .. } => {
+                let component = &tokens().component;
+                let rows = state.rows.len() as f32;
+                // The ruler, the scroll bar and the padding.
+                let around = 66.0;
+                let height = rows * (component.grid_row_h + component.grid_row_gap) + around;
+                egui::vec2(WAVE_STORY_WIDTH, height)
+            }
             StoryInput::KeyLegend(_) => KEY_LEGEND_STORY_SIZE,
         }
     }
@@ -1009,6 +1176,12 @@ impl Story {
                 StoryInput::Segmented { choices, value, .. } => {
                     let mut value = value.clone();
                     ui.add(Segmented::new(self.name, &mut value, choices));
+                }
+                StoryInput::BankMarker(label) => {
+                    ui.add(BankMarker::new(label));
+                }
+                StoryInput::Grid { state, .. } => {
+                    Grid::new(state).show(ui);
                 }
                 StoryInput::Select {
                     choices,
@@ -1104,6 +1277,11 @@ impl Story {
                 }
             }
             StoryInput::Segmented { choices, value, .. } => edit_choices(ui, choices, value),
+            StoryInput::BankMarker(label) => {
+                ui.label("Label");
+                ui.text_edit_singleline(label);
+            }
+            StoryInput::Grid { state, .. } => edit_grid(ui, state),
             StoryInput::Select {
                 choices,
                 value,
@@ -1214,6 +1392,29 @@ impl Story {
     }
 }
 
+fn edit_grid(ui: &mut egui::Ui, state: &mut GridState) {
+    ui.add(egui::Slider::new(&mut state.steps.step.0, 80..=960).text("Step (ticks)"));
+    let mut playing = state.playhead.is_some();
+    ui.checkbox(&mut playing, "Playing");
+    let mut tick = state.playhead.unwrap_or_default().0;
+    ui.add(egui::Slider::new(&mut tick, 0..=state.steps.length.0 - 1).text("Playhead"));
+    state.playhead = playing.then_some(GridTick(tick));
+    for row in &mut state.rows {
+        ui.horizontal(|ui| {
+            ui.label(&row.pad);
+            ui.checkbox(&mut row.selected, "Selected");
+            ui.checkbox(&mut row.filled, "Chop");
+        });
+    }
+    for hit in &mut state.hits {
+        ui.horizontal(|ui| {
+            ui.label(format!("Hit {}", state.rows[hit.row].pad));
+            ui.add(egui::DragValue::new(&mut hit.tick.0).prefix("Tick "));
+            ui.add(egui::Slider::new(&mut hit.velocity, 1..=127).text("Velocity"));
+        });
+    }
+}
+
 fn edit_chops(ui: &mut egui::Ui, chops: &mut [ChopMark]) {
     for chop in chops {
         let label = format!("{} selected", chop.pad);
@@ -1269,6 +1470,8 @@ fn edit_pad(ui: &mut egui::Ui, state: &mut PadState, size: &mut PadSize) {
     match (has_chop, &mut state.chop) {
         (true, Some(chop)) => {
             ui.text_edit_singleline(chop);
+            ui.label("Modes");
+            ui.text_edit_singleline(&mut state.modes);
         }
         (true, None) => {
             state.chop = Some(String::new());

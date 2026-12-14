@@ -23,6 +23,9 @@ pub struct Choice<T> {
     pub enabled: bool,
     /// The label is a number, set in B612 Mono.
     pub numeric: bool,
+    /// What the marker on the option says, added to its accessible name; `None` without a
+    /// marker.
+    pub marker: Option<String>,
 }
 
 impl<T> Choice<T> {
@@ -34,6 +37,7 @@ impl<T> Choice<T> {
             label: label.into(),
             enabled: true,
             numeric: false,
+            marker: None,
         }
     }
 
@@ -50,6 +54,23 @@ impl<T> Choice<T> {
     #[must_use]
     pub fn enabled(self, enabled: bool) -> Self {
         Self { enabled, ..self }
+    }
+
+    /// The same option with a marker at its top right that says `meaning`
+    /// (`design/components/BankMarker.md`). A [`Select`] shows none.
+    #[must_use]
+    pub fn marked(self, meaning: &str) -> Self {
+        Self {
+            marker: Some(meaning.to_owned()),
+            ..self
+        }
+    }
+
+    fn accessible_name(&self) -> String {
+        match &self.marker {
+            Some(meaning) => format!("{}, {meaning}", self.label),
+            None => self.label.clone(),
+        }
     }
 
     fn style(&self, tokens: &Tokens) -> TypeStyle {
@@ -134,6 +155,45 @@ pub(crate) fn paint_focus(ui: &Ui, rect: Rect, response: &Response, kit: &Kit, t
 pub(crate) fn keep_arrows(ui: &Ui, response: &Response, filter: EventFilter) {
     if response.has_focus() {
         ui.memory_mut(|memory| memory.set_focus_lock_filter(response.id, filter));
+    }
+}
+
+fn paint_marker(ui: &Ui, rect: Rect, color: Color32) {
+    ui.painter()
+        .rect_filled(rect, corner(tokens().radius.r0), color);
+}
+
+/// The legend of the markers that [`Choice::marked`] puts on options: the marker, then what
+/// it says in capitals (`design/components/BankMarker.md`).
+pub struct BankMarker<'a> {
+    label: &'a str,
+}
+
+impl<'a> BankMarker<'a> {
+    /// A legend saying `label`.
+    #[must_use]
+    pub fn new(label: &'a str) -> Self {
+        Self { label }
+    }
+}
+
+impl Widget for BankMarker<'_> {
+    fn ui(self, ui: &mut Ui) -> Response {
+        let colors = &active_kit(ui.ctx()).colors;
+        let tokens = tokens();
+        let marker = tokens.component.bank_marker;
+        let text = ui
+            .fonts_mut(|fonts| fonts.layout_job(tokens.text.label.job(self.label, colors.text_4)));
+        let size = vec2(marker + tokens.space.s2 + text.size().x, text.size().y);
+        let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
+        if ui.is_rect_visible(rect) {
+            let square = Align2::LEFT_CENTER.anchor_size(rect.left_center(), Vec2::splat(marker));
+            paint_marker(ui, square, colors.text_2);
+            let at = Align2::RIGHT_CENTER.anchor_size(rect.right_center(), text.size());
+            ui.painter().galley(at.min, text, colors.text_4);
+        }
+        response.widget_info(|| WidgetInfo::labeled(Role::Label, true, self.label));
+        response
     }
 }
 
@@ -249,10 +309,25 @@ impl<T: Clone + PartialEq> Widget for Segmented<'_, T> {
                         .anchor_size(rect.center(), galley.size())
                         .min;
                     ui.painter().galley(text, galley, look.legend);
+                    if choice.marker.is_some() {
+                        let corner = rect.right_top() + vec2(-tokens.space.s1, tokens.space.s1);
+                        let size = Vec2::splat(tokens.component.bank_marker);
+                        let color = if is_on {
+                            kit.caps.latched_legend
+                        } else {
+                            kit.colors.text_2
+                        };
+                        paint_marker(ui, Align2::RIGHT_TOP.anchor_size(corner, size), color);
+                    }
                     paint_focus(ui, rect, &response, &kit, tokens);
                 }
                 response.widget_info(|| {
-                    WidgetInfo::selected(Role::RadioButton, choice.enabled, is_on, &choice.label)
+                    WidgetInfo::selected(
+                        Role::RadioButton,
+                        choice.enabled,
+                        is_on,
+                        choice.accessible_name(),
+                    )
                 });
             }
             if let Some(index) = chosen

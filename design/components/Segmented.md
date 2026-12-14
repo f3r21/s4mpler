@@ -2,7 +2,7 @@
 
 A set of latching buttons of which exactly one is on: view tabs, Trigger Mode, Voice Mode, filter type, Bank, Choke Group, Quantize.
 
-**Anatomy.** Separate `Button`s 4 px apart, or, for the view tabs only, a joined strip inside one `edge` border with no gaps. The option that is on is latched (`text` fill, `ground` label).
+**Anatomy.** Separate `Button`s 4 px apart, or, for the view tabs only, a joined strip inside one `edge` border with no gaps. The option that is on is latched (`text` fill, `ground` label). A Bank with Hits in the current Pattern carries a [Bank marker](BankMarker.md).
 
 **States.** As `Button`. Exactly one option is on; clicking the one that is on does nothing.
 

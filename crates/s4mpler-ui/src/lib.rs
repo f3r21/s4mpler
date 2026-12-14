@@ -8,6 +8,7 @@ mod button;
 mod choice;
 mod fader;
 mod fonts;
+mod grid;
 mod kit;
 mod led_toggle;
 mod readout;
@@ -21,8 +22,9 @@ mod widgets;
 use std::sync::{Arc, LazyLock};
 
 pub use button::{Button, Glyph};
-pub use choice::{Choice, Segmented, Select};
+pub use choice::{BankMarker, Choice, Segmented, Select};
 pub use fader::Fader;
+pub use grid::{Grid, GridEdit, GridHit, GridResponse, GridRow, GridState, GridSteps, GridTick};
 pub use kit::{
     CapMaterial, CapProfile, Caps, Display, DisplayStyle, Glow, Kit, KitColors, KitError,
     LightShape, Lights, PadMaterial, PadOverride, PadPalette, PadPosition, PadSet, PadTone, Pulse,

@@ -133,8 +133,10 @@ pub struct PadState {
     pub key: String,
     /// The Pad's position in its Bank, which picks its colour.
     pub position: PadPosition,
-    /// The Chop's length and active modes, e.g. `3.17 s`; `None` when the Pad is empty.
+    /// The Chop's length, e.g. `3.17 s`; `None` when the Pad is empty.
     pub chop: Option<String>,
+    /// The Pad's active modes, e.g. `Gate · Loop`, shown after the Chop's length.
+    pub modes: String,
     /// The Chop's waveform, drawn by the large size: the lowest and highest sample of
     /// each column, from −1 to 1, left to right. Empty when there is none to draw.
     pub waveform: Arc<[[f32; 2]]>,
@@ -157,6 +159,7 @@ impl PadState {
             key: key.to_owned(),
             position,
             chop: None,
+            modes: String::new(),
             waveform: Arc::new([]),
             selected: false,
             sounding: false,
@@ -172,6 +175,10 @@ impl PadState {
         if let Some(chop) = &self.chop {
             name.push_str(", Chop ");
             name.push_str(chop);
+            if !self.modes.is_empty() {
+                name.push(' ');
+                name.push_str(&self.modes);
+            }
         }
         if self.source_missing {
             name.push_str(", Source missing");
@@ -321,11 +328,32 @@ impl<'a> Pad<'a> {
         let detail = match (state.drop, &state.chop) {
             (Some(PadDrop::Move), _) => text.body.job("Drop: move", colors.text_3),
             (Some(PadDrop::Swap), _) => text.body.job("Drop: swap", colors.text_3),
-            (None, Some(chop)) => text.value.job(chop, detail_color),
+            (None, Some(chop)) => {
+                let mut job = text.value.job(chop, detail_color);
+                if !state.modes.is_empty() {
+                    let format = match self.size {
+                        PadSize::Compact => text.value.format(detail_color),
+                        PadSize::Large if state.source_missing => {
+                            text.value_sm.format(detail_color)
+                        }
+                        PadSize::Large => text.value_sm.format(colors.text_3),
+                    };
+                    job.append(&format!(" {}", state.modes), 0.0, format);
+                }
+                job
+            }
             (None, None) => text.body.job("Empty", detail_color),
         };
-        let detail = ui.fonts_mut(|f| f.layout_job(one_line(detail, inner.width())));
+        let mut detail = one_line(detail, inner.width());
         let below_row = row.bottom() + tokens.space.s1;
+        let below_well = below_row + tokens.component.pad_waveform_h + tokens.space.s2;
+        if self.size == PadSize::Large && filled {
+            // As many lines as fit, so every active mode shows.
+            let lines = (inner.bottom() - below_well) / text.value.line_height;
+            detail.wrap.max_rows = (lines as usize).max(1);
+            detail.wrap.break_anywhere = false;
+        }
+        let detail = ui.fonts_mut(|f| f.layout_job(detail));
         let bar_at = |top: f32| {
             Rect::from_min_size(
                 pos2(inner.left(), top),
@@ -353,8 +381,7 @@ impl<'a> Pad<'a> {
                 );
                 painter.rect_filled(well, corner(tokens.radius.r0), kit.display.background);
                 paint_waveform(painter, well, &state.waveform, bar_color, size.stroke);
-                let detail_at = pos2(inner.left(), well.bottom() + tokens.space.s2);
-                painter.galley(detail_at, detail, colors.text);
+                painter.galley(pos2(inner.left(), below_well), detail, colors.text);
             }
             // Large and empty: the bar just above the detail at the bottom.
             (PadSize::Large, false) => {
