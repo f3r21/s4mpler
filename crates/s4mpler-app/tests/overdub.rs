@@ -106,8 +106,11 @@ impl Take {
         Self::of(project(50, edits))
     }
 
-    fn of((project, sources): (Project, SourceAudio)) -> Self {
-        let device = SimulatedDevice::new();
+    fn of(project: (Project, SourceAudio)) -> Self {
+        Self::on(SimulatedDevice::new(), project)
+    }
+
+    fn on(device: SimulatedDevice, (project, sources): (Project, SourceAudio)) -> Self {
         Self {
             harness: start_app_with_project(&device, project, sources),
             device,
@@ -220,6 +223,24 @@ impl Take {
 
     fn plays(&self) -> bool {
         self.harness.query_by_label("STOP, Space").is_some()
+    }
+
+    /// Clicks Step `step`, from 0, of the row of Pad A1 in the Grid, where the Pattern has `steps` Steps.
+    fn click_step(&mut self, step: usize, steps: usize) {
+        let grid = self.harness.get_by_label("Grid").rect();
+        let row = self.harness.get_by_label("Row A1").rect();
+        let x = grid.left() + grid.width() * (step as f32 + 0.5) / steps as f32;
+        let pos = pos2(x, row.center().y);
+        self.harness.event(Event::PointerMoved(pos));
+        for pressed in [true, false] {
+            self.harness.event(Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+        }
+        self.frames();
     }
 
     /// Chooses option `label` of the group named `group`.
@@ -429,19 +450,7 @@ fn a_press_in_the_last_half_step_of_a_pass_sounds_once_then_plays_at_step_0() {
 
     // An edit made after it, and before the next pass, plays in that one (M2-AC-11): a Hit of
     // Pad A1 on beat 3.
-    let grid = take.harness.get_by_label("Grid").rect();
-    let row = take.harness.get_by_label("Row A1").rect();
-    let beat_3 = pos2(grid.left() + grid.width() * 8.5 / 16.0, row.center().y);
-    take.harness.event(Event::PointerMoved(beat_3));
-    for pressed in [true, false] {
-        take.harness.event(Event::PointerButton {
-            pos: beat_3,
-            button: egui::PointerButton::Primary,
-            pressed,
-            modifiers: Modifiers::NONE,
-        });
-    }
-    take.frames();
+    take.click_step(8, 16);
     assert_eq!(take.hits().len(), 2);
 
     take.play_to(2 * BAR + 1_280);
@@ -716,6 +725,117 @@ fn overdub_goes_on_in_the_chop_view() {
     show_chop_view(&mut take.harness);
     take.play_pad(BAR + 12_032, Key::Num3);
     assert_eq!(take.hits(), [(a(3), 480, 240)]);
+}
+
+/// The engine reports a press only with the next buffer, which here comes after the key that
+/// stops what plays or records.
+#[test]
+fn m2_ac_05_a_press_right_before_space_or_return_is_recorded() {
+    for stop in [Key::Space, Key::Enter] {
+        let mut take = Take::new(Vec::new());
+        take.start(Key::Enter);
+        take.play_to(BAR + 12_032); // Tick 481.28.
+        take.tap(Key::Num3);
+        take.tap(stop);
+        take.play_to(BAR + 12_800);
+        assert!(!take.overdub_on());
+        assert_eq!(take.hits(), [(a(3), 480, 240)], "{stop:?}");
+    }
+    // Both keys in one frame.
+    let mut take = Take::new(Vec::new());
+    take.start(Key::Enter);
+    take.play_to(BAR + 12_032);
+    take.harness.key_press(Key::Num3);
+    take.tap(Key::Space);
+    assert_eq!(take.hits(), [(a(3), 480, 240)]);
+}
+
+#[test]
+fn a_press_right_before_overdub_is_turned_on_is_not_recorded() {
+    let mut take = Take::new(Vec::new());
+    take.start(Key::Space);
+    take.play_to(12_032);
+    take.tap(Key::Num3);
+    take.tap(Key::Enter);
+    take.play_to(12_800);
+    assert!(take.overdub_on());
+    assert_eq!(take.hits(), []);
+    take.play_pad(24_064, Key::Num4); // Tick 962.56.
+    assert_eq!(take.hits(), [(a(4), 960, 240)]);
+}
+
+#[test]
+fn a_gate_pad_held_when_audio_restarts_with_new_settings_is_recorded() {
+    let device = SimulatedDevice::named("Speakers", RATE..=RATE, 64..=512);
+    let mut take = Take::on(device, project(50, vec![gate(2), silent_metronome()]));
+    take.start(Key::Enter);
+    take.play_to(BAR + 6_016); // Tick 240.64.
+    take.down(Key::Num2);
+    take.play_to(BAR + 6_016 + 14_976); // 599.04 ticks, 2.496 Steps, later.
+    take.command(Modifiers::COMMAND, Key::Comma);
+    take.harness
+        .get_by_role_and_label(Role::RadioButton, "256")
+        .click();
+    take.frames();
+    assert_eq!(take.device.streams_built(), 2, "audio restarted");
+    assert_eq!(take.hits(), [(a(2), 240, 480)]);
+    take.up(Key::Num2);
+    assert_eq!(take.hits().len(), 1);
+}
+
+#[test]
+fn m2_ac_11_a_hit_drawn_where_an_early_one_was_undone_plays_in_the_next_pass() {
+    let mut take = Take::new(Vec::new());
+    take.start(Key::Space);
+    take.tap(Key::Enter);
+    let press = BAR - 2_944;
+    take.play_pad(press, Key::Num1);
+    assert_eq!(take.hits(), [(a(1), 0, 240)]);
+    take.undo();
+    assert_eq!(take.hits(), []);
+    take.click_step(0, 16);
+    assert_eq!(take.hits().len(), 1);
+    take.play_to(BAR + 1_280);
+    assert_eq!(take.onsets(), [press, BAR]);
+}
+
+/// A new Pattern can get the id of the one deleted.
+#[test]
+fn a_gate_pad_held_while_its_pattern_is_deleted_is_not_recorded_into_a_new_one() {
+    let mut take = Take::new(vec![gate(2), Edit::CreatePattern]);
+    take.choose_pattern("Pattern 02");
+    take.start(Key::Space);
+    take.tap(Key::Enter);
+    take.play_to(48_000);
+    take.down(Key::Num2);
+    take.play_to(51_200);
+    for button in ["DELETE", "NEW"] {
+        take.harness.get_by_label(button).click();
+        take.frames();
+    }
+    assert_eq!(take.hits_of(OTHER), [], "the id is taken again");
+    take.play_to(BAR + 12_800);
+    take.up(Key::Num2);
+    take.play_to(BAR + 14_080);
+    assert_eq!(take.hits_of(OTHER), []);
+    assert_eq!(take.hits(), []);
+}
+
+/// Held for the rest of a pass of one bar, 3584 ticks, and one of two bars, 7680 more: longer
+/// than the Pattern, so the Hit lasts all of it.
+#[test]
+fn m2_ac_08_a_gate_pad_held_while_its_pattern_is_made_longer_counts_the_passes_as_they_were() {
+    let mut take = Take::new(vec![gate(2)]);
+    take.start(Key::Space);
+    take.tap(Key::Enter);
+    take.play_to(6_400); // Tick 256.
+    take.down(Key::Num2);
+    take.play_to(12_800);
+    take.choose("Bars", "2");
+    take.play_to(3 * BAR + 1_280);
+    // The engine times a release itself; when playback stops, the app does.
+    take.tap(Key::Space);
+    assert_eq!(take.hits(), [(a(2), 240, 7_680)]);
 }
 
 /// The Play View rendered, with the Pattern of `m2_transport_bar_playing`.

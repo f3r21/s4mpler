@@ -5,12 +5,13 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::iter;
 
-use s4mpler_engine::{PressAction, PressReport};
+use s4mpler_engine::{PressAction, PressReport, TickCount};
 use s4mpler_project::{
-    PadId, PadPress, Pattern, PatternId, PatternTime, Quantize, Ticks, TriggerMode,
+    PadId, PadPress, Pattern, PatternId, PatternTime, Project, Quantize, Ticks, TriggerMode,
 };
 
-use crate::engine_mapping::project_pad;
+use crate::audio::PadCommand;
+use crate::engine_mapping::{engine_pad, project_pad};
 use crate::{App, PLAYHEAD_REFRESH};
 
 /// Overdub while a Pattern plays, from its start or its Count-in until it stops.
@@ -18,17 +19,32 @@ use crate::{App, PLAYHEAD_REFRESH};
 pub(crate) struct Overdub {
     /// Whether the presses from now on are recorded.
     recording: bool,
+    /// The presses sent to the engine that it has not reported yet, oldest first.
+    sent: Vec<SentPress>,
     /// The Gate Pads pressed while it recorded and not released yet.
     held: BTreeMap<PadId, RecordedPress>,
     /// The Hits the engine doesn't have yet.
     early: Vec<EarlyHit>,
 }
 
-/// A press to record, with the Quantize setting it was made with.
+/// A press as the app sent it: what counts is how things were then, not when the engine
+/// reports it.
+#[derive(Clone, Copy, Debug)]
+struct SentPress {
+    pad: s4mpler_engine::PadId,
+    /// Whether it is to be recorded.
+    recording: bool,
+    quantize: Quantize,
+    trigger_mode: TriggerMode,
+}
+
+/// A press to record, once its Pad is released if it is a Gate Pad.
 #[derive(Clone, Copy, Debug)]
 struct RecordedPress {
     press: PressReport,
     quantize: Quantize,
+    /// The Pattern it sounded in.
+    pattern: PatternId,
 }
 
 /// A Hit at Step 0 whose press came just before the pass that starts there. The engine gets it
@@ -42,14 +58,28 @@ struct EarlyHit {
 }
 
 impl Overdub {
-    /// Forgets the Pads that are held: releasing them records nothing.
-    pub(crate) fn drop_held(&mut self) {
-        self.held.clear();
+    /// Whether a press waits to become a Hit.
+    pub(crate) fn has_unrecorded(&self) -> bool {
+        !self.held.is_empty() || self.sent.iter().any(|sent| sent.recording)
     }
 
-    /// Follows the engine into `pass`: it gets the Hits that waited for that one.
-    pub(crate) fn pass_rendered(&mut self, pass: u32) {
-        self.early.retain(|early| pass < early.pass);
+    /// Forgets the presses in Patterns that `project` has no more: a new one can get the id.
+    pub(crate) fn keep_to(&mut self, project: &Project) {
+        self.held
+            .retain(|_, held| project.pattern(held.pattern).is_some());
+    }
+
+    /// Follows the engine into `pass`: it gets the Hits that waited for that one. Those that
+    /// `project` has no more don't wait.
+    pub(crate) fn pass_rendered(&mut self, pass: u32, project: &Project) {
+        self.early.retain(|early| {
+            let pattern = project.pattern(early.pattern);
+            let exists = pattern.is_some_and(|pattern| {
+                let mut hits = pattern.hits.iter();
+                hits.any(|hit| (hit.tick, hit.pad) == (Ticks(0), early.pad))
+            });
+            pass < early.pass && exists
+        });
     }
 
     /// `pattern` as the engine should play it from the next pass on.
@@ -62,16 +92,6 @@ impl Overdub {
             }
         }
         pattern
-    }
-}
-
-impl RecordedPress {
-    /// `time` in the pass `pass`, from the start of the pass of this press.
-    fn time_since(&self, pass: u32, time: f64) -> PatternTime {
-        let length = f64::from(self.press.pass_length.0);
-        // The Count-in, pass 0, ends where the first pass starts.
-        let start_of = |pass: u32| f64::from(pass.max(1)) * length;
-        PatternTime(start_of(pass) - start_of(self.press.pass) + time)
     }
 }
 
@@ -96,8 +116,25 @@ impl App {
         }
     }
 
-    /// Records the Pads pressed and released since the last call. Called every frame, before
-    /// any command: an undo then undoes a Hit played before it.
+    /// Sends the engine a command of the Pads the user plays.
+    pub(crate) fn play_pad(&mut self, command: PadCommand) {
+        if !self.audio.send(command) {
+            return;
+        }
+        if let PadCommand::Press(pad) = command
+            && let Some(overdub) = self.patterns.overdub_mut()
+        {
+            let settings = self.project.project().pad(project_pad(pad)).settings;
+            overdub.sent.push(SentPress {
+                pad,
+                recording: overdub.recording,
+                quantize: self.quantize,
+                trigger_mode: settings.trigger_mode,
+            });
+        }
+    }
+
+    /// Records the Pads pressed and released since the last call. Called every frame.
     pub(crate) fn follow_overdub(&mut self) {
         let presses: Vec<PressReport> = iter::from_fn(|| self.audio.next_press()).collect();
         // After the presses, so it knows of every pass they were in.
@@ -105,10 +142,25 @@ impl App {
             self.patterns.pass_started(started);
         }
         for press in presses {
-            self.follow_press(press);
+            match press.action {
+                PressAction::Released => self.release_held(project_pad(press.pad), &press),
+                PressAction::Pressed => {
+                    let Some(overdub) = self.patterns.overdub_mut() else {
+                        return;
+                    };
+                    let mut sent = overdub.sent.iter();
+                    // One sent before playback started is not there.
+                    if let Some(index) = sent.position(|sent| sent.pad == press.pad) {
+                        let sent = overdub.sent[index];
+                        // Reports come in the order of the presses: earlier ones have none.
+                        overdub.sent.drain(..=index);
+                        self.follow_press(sent, press);
+                    }
+                }
+            }
         }
         let busy = |overdub: &Overdub| {
-            overdub.recording || !overdub.held.is_empty() || !overdub.early.is_empty()
+            overdub.recording || overdub.has_unrecorded() || !overdub.early.is_empty()
         };
         if self.patterns.overdub().is_some_and(busy) {
             // In the Chop View too, where nothing else may ask for a frame.
@@ -116,49 +168,14 @@ impl App {
         }
     }
 
-    fn follow_press(&mut self, press: PressReport) {
+    /// Records `press`, at once or when it is released.
+    fn follow_press(&mut self, sent: SentPress, press: PressReport) {
         let pad = project_pad(press.pad);
-        let Some(overdub) = self.patterns.overdub_mut() else {
-            return;
-        };
-        let recording = overdub.recording;
-        // Released, or pressed again, by a click while its key is down.
-        if let Some(held) = overdub.held.remove(&pad) {
-            self.record_press(held, Some(held.time_since(press.pass, press.time.0)));
-        }
-        if press.action == PressAction::Released || !recording {
+        // Pressed again while held, as by a click while its key is down.
+        self.release_held(pad, &press);
+        if !sent.recording {
             return;
         }
-        let pressed = RecordedPress {
-            press,
-            quantize: self.quantize,
-        };
-        match self.project.project().pad(pad).settings.trigger_mode {
-            TriggerMode::OneShot => self.record_press(pressed, None),
-            TriggerMode::Gate => {
-                if let Some(overdub) = self.patterns.overdub_mut() {
-                    overdub.held.insert(pad, pressed);
-                }
-            }
-        }
-    }
-
-    /// Records the Gate Pads held right now as if they were released: what plays is about to
-    /// stop, after which the engine doesn't say when they are.
-    pub(crate) fn record_held_presses(&mut self) {
-        let (Some(position), Some(overdub)) = (self.audio.rendered(), self.patterns.overdub_mut())
-        else {
-            return;
-        };
-        for held in std::mem::take(&mut overdub.held).into_values() {
-            let released = held.time_since(position.pass, position.time.0);
-            self.record_press(held, Some(released));
-        }
-    }
-
-    /// Records a press as one undoable edit, with when a Gate Pad was released.
-    fn record_press(&mut self, recorded: RecordedPress, released: Option<PatternTime>) {
-        let RecordedPress { press, quantize } = recorded;
         let counting_in = self
             .audio
             .rendered()
@@ -169,6 +186,92 @@ impl App {
             self.patterns.in_pass(press.pass.max(1))
         };
         let Some(pattern) = pattern else { return };
+        let pressed = RecordedPress {
+            press,
+            quantize: sent.quantize,
+            pattern,
+        };
+        match sent.trigger_mode {
+            TriggerMode::OneShot => self.record_press(pressed, None),
+            TriggerMode::Gate => {
+                if let Some(overdub) = self.patterns.overdub_mut() {
+                    overdub.held.insert(pad, pressed);
+                }
+            }
+        }
+    }
+
+    /// Records the press of `pad` that is held, if any, as released when `at` says.
+    fn release_held(&mut self, pad: PadId, at: &PressReport) {
+        let overdub = self.patterns.overdub_mut();
+        let Some(held) = overdub.and_then(|overdub| overdub.held.remove(&pad)) else {
+            return;
+        };
+        let passes = self.patterns.ticks_between(held.press.pass, at.pass);
+        self.record_press(held, Some(PatternTime(f64::from(passes.0) + at.time.0)));
+    }
+
+    /// The report of a press or a release of `pad` right now; `None` before playback started.
+    fn report_now(&self, pad: s4mpler_engine::PadId, action: PressAction) -> Option<PressReport> {
+        let position = self.audio.rendered()?;
+        Some(PressReport {
+            commands: 0,
+            pad,
+            action,
+            time: position.time,
+            pass: position.pass,
+            pass_length: TickCount(self.patterns.pass_length(position.pass).0),
+        })
+    }
+
+    /// Records the presses that the engine has not reported yet as if it did now, at most a
+    /// buffer off: what comes next must not wait for it.
+    fn settle_presses(&mut self) {
+        self.follow_overdub();
+        let Some(overdub) = self.patterns.overdub_mut() else {
+            return;
+        };
+        let unreported = overdub.sent.clone();
+        for sent in &mut overdub.sent {
+            // Its report may still come.
+            sent.recording = false;
+        }
+        for sent in unreported.into_iter().filter(|sent| sent.recording) {
+            if let Some(press) = self.report_now(sent.pad, PressAction::Pressed) {
+                self.follow_press(sent, press);
+            }
+        }
+    }
+
+    /// Records every press made so far, the Gate Pads still held as if they were released:
+    /// after what plays stops, the engine doesn't say when they are.
+    pub(crate) fn record_held_presses(&mut self) {
+        self.settle_presses();
+        let held = self.patterns.overdub().map(|overdub| &overdub.held);
+        let held: Vec<_> = held.into_iter().flatten().map(|(&pad, _)| pad).collect();
+        for pad in held {
+            if let Some(now) = self.report_now(engine_pad(pad), PressAction::Released) {
+                self.release_held(pad, &now);
+            }
+        }
+    }
+
+    /// Forgets the Gate Pads that are held, before an undo or a redo: releasing them would
+    /// record a Hit in place of what can be redone. Pads already played are recorded first.
+    pub(crate) fn drop_held_presses(&mut self) {
+        self.settle_presses();
+        if let Some(overdub) = self.patterns.overdub_mut() {
+            overdub.held.clear();
+        }
+    }
+
+    /// Records a press as one undoable edit, with when a Gate Pad was released.
+    fn record_press(&mut self, recorded: RecordedPress, released: Option<PatternTime>) {
+        let RecordedPress {
+            press,
+            quantize,
+            pattern,
+        } = recorded;
         let (pad, pressed) = (project_pad(press.pad), press.time.0);
         let pad_press = PadPress {
             pad,

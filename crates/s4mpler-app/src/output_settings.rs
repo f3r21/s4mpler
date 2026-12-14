@@ -28,8 +28,9 @@ impl App {
         });
         match opened {
             Ok(audio) => {
+                self.record_held_presses();
                 self.audio = audio;
-                self.engine_settings = settings_of(project);
+                self.engine_settings = settings_of(self.project.project());
                 self.settings = settings;
                 self.settings_error = None;
                 if let Some(path) = &self.settings_path

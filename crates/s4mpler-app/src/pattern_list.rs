@@ -3,7 +3,7 @@
 //! Delete.
 
 use eframe::egui;
-use s4mpler_project::{Edit, EditError, MAX_PATTERNS, Pattern, PatternId, Project};
+use s4mpler_project::{Edit, EditError, MAX_PATTERNS, Pattern, PatternId, Project, Ticks};
 use s4mpler_ui::{Button, PatternItem, PatternItemState};
 
 use crate::audio::Started;
@@ -38,10 +38,17 @@ struct PlayingPattern {
     /// [`crate::audio::AudioOutput::queue_pattern`]. The last one plays from the next pass on,
     /// unless an earlier one has started that was not heard yet.
     queued: Vec<(u32, Pattern)>,
-    /// Which Pattern the engine plays from which pass on, oldest first, also before it is
-    /// heard.
-    passes: Vec<(u32, PatternId)>,
+    /// What the engine plays from which pass on, oldest first, also before it is heard.
+    passes: Vec<Pass>,
     overdub: Overdub,
+}
+
+/// What the passes of a Pattern are, from one on until those of the next [`Pass`].
+#[derive(Clone, Copy, Debug)]
+struct Pass {
+    first: u32,
+    pattern: PatternId,
+    length: Ticks,
 }
 
 /// A Pattern deleted while it sounds.
@@ -91,14 +98,30 @@ impl PatternChoice {
         self.next.unwrap_or(self.current)
     }
 
+    fn pass(&self, pass: u32) -> Option<Pass> {
+        let mut passes = self.playing.as_ref()?.passes.iter().rev();
+        passes.find(|started| started.first <= pass).copied()
+    }
+
     /// The Pattern that the engine plays in its pass `pass`, one it has started; `None` when it
     /// was deleted meanwhile.
     pub(crate) fn in_pass(&self, pass: u32) -> Option<PatternId> {
-        let playing = self.playing.as_ref()?;
-        let mut passes = playing.passes.iter().rev();
-        let &(_, id) = passes.find(|(first, _)| *first <= pass)?;
-        let deleted = playing.deleted.as_ref();
+        let id = self.pass(pass)?.pattern;
+        let deleted = self.playing.as_ref()?.deleted.as_ref();
         (deleted.is_none_or(|deleted| deleted.pattern.id != id)).then_some(id)
+    }
+
+    /// The length of the engine's pass `pass`, one it has started, also if its Pattern was
+    /// edited meanwhile.
+    pub(crate) fn pass_length(&self, pass: u32) -> Ticks {
+        self.pass(pass).map_or(Ticks(0), |pass| pass.length)
+    }
+
+    /// From the start of the engine's pass `from` to that of `to`. The Count-in, 0, counts
+    /// from its end, where pass 1 starts.
+    pub(crate) fn ticks_between(&self, from: u32, to: u32) -> Ticks {
+        let passes = from.max(1)..to.max(1);
+        Ticks(passes.map(|pass| self.pass_length(pass).0).sum())
     }
 
     /// The engine has started what `started` says, if it is a queued Pattern, heard or not.
@@ -111,16 +134,24 @@ impl PatternChoice {
             && playing
                 .passes
                 .last()
-                .is_none_or(|(_, id)| *id != pattern.id)
+                .is_none_or(|last| last.first != started.pass)
         {
-            playing.passes.push((started.pass, pattern.id));
+            playing.passes.push(Pass {
+                first: started.pass,
+                pattern: pattern.id,
+                length: pattern.length(),
+            });
         }
     }
 
     /// Plays `pattern`, the current one, from its start.
     pub(crate) fn start(&mut self, pattern: Pattern) {
         self.playing = Some(PlayingPattern {
-            passes: vec![(0, pattern.id)],
+            passes: vec![Pass {
+                first: 0,
+                pattern: pattern.id,
+                length: pattern.length(),
+            }],
             sounding: pattern,
             deleted: None,
             queued: Vec::new(),
@@ -194,6 +225,9 @@ impl PatternChoice {
     /// the current one, `before`, was in the list: the one due next takes its place if it is
     /// gone, or else the one now there, or the last.
     fn keep_to(&mut self, project: &Project, at: usize, before: Pattern) {
+        if let Some(overdub) = self.overdub_mut() {
+            overdub.keep_to(project);
+        }
         let exists = |id: PatternId| project.pattern(id).is_some();
         self.next = self.next.filter(|&next| exists(next));
         if !exists(self.current) {
@@ -300,7 +334,7 @@ impl App {
             return;
         };
         if let Some(position) = self.audio.rendered() {
-            playing.overdub.pass_rendered(position.pass);
+            playing.overdub.pass_rendered(position.pass, project);
         }
         let due = playing.overdub.without_early_hits(due);
         let queued = playing.queued.last().map(|(_, pattern)| pattern);

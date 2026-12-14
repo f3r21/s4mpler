@@ -110,6 +110,13 @@ impl eframe::App for App {
         self.follow_playback(&ctx);
         self.play_patterns();
         self.follow_song();
+        if !typing {
+            // Before the keys of the transport: a Pad played together with Space still plays in
+            // the pass that Space stops.
+            for command in ui.input(|input| self.pad_area.handle_keys(input, !control_focused)) {
+                self.play_pad(command);
+            }
+        }
         // After following playback, so a tap lands where the Source has played to.
         if self.view == View::Chop && !typing {
             for (key, _, _, action) in CHOP_VIEW_KEYS {
@@ -150,11 +157,7 @@ impl eframe::App for App {
             }
         }
 
-        let mut commands = if typing {
-            Vec::new()
-        } else {
-            ui.input(|input| self.pad_area.handle_keys(input, !control_focused))
-        };
+        let mut commands = Vec::new();
         let kit = s4mpler_ui::active_kit(ui.ctx());
         let tokens = s4mpler_ui::tokens();
         let panel = egui::Frame::new()
@@ -293,7 +296,7 @@ impl eframe::App for App {
                 }
             });
         for command in commands {
-            self.audio.send(command);
+            self.play_pad(command);
         }
         if let Some((from, to)) = moved {
             self.move_pad(from, to);

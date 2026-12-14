@@ -432,11 +432,13 @@ impl AudioOutput {
     }
 
     /// Sends `command` to the engine, which applies it before the next buffer it
-    /// renders.
-    pub fn send(&mut self, command: PadCommand) {
-        if self.commands.push(command).is_err() {
+    /// renders. Returns whether the queue had room for it.
+    pub fn send(&mut self, command: PadCommand) -> bool {
+        let sent = self.commands.push(command).is_ok();
+        if !sent {
             tracing::warn!("engine command queue full; {command:?} dropped");
         }
+        sent
     }
 
     /// Gives `pad` the Chop `chop`, at the engine rate, or takes its Chop away with

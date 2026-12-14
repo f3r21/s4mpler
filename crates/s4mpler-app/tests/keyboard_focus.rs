@@ -179,6 +179,7 @@ fn tab_reaches_every_control_of_the_play_view_in_both_directions() {
     let mut expected = vec![
         (Role::RadioButton, "PLAY".to_owned()),
         (Role::Button, "PLAY, Space".to_owned()),
+        (Role::Button, "OVERDUB, Return".to_owned()),
         (Role::TextInput, "Tempo".to_owned()),
         (Role::Button, "METRONOME, M".to_owned()),
         (Role::TextInput, "Metronome volume".to_owned()),

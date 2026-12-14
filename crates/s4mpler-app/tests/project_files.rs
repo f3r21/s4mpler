@@ -24,7 +24,7 @@ use s4mpler_project::{
     SourceFrames, SourceId, TriggerMode, VoiceMode, Volume,
 };
 use support::{
-    SimulatedDevice, show_pad_settings, start_app_with_dialogs,
+    SimulatedDevice, show_pad_settings, show_play_view, start_app_with_dialogs,
     start_app_with_termination_requests, untitled_folder, untitled_folders,
 };
 
@@ -749,6 +749,50 @@ fn unsaved_changes_cancelling_save_as_cancels_the_new_project() {
 
     assert_eq!(script.borrow().save_dialogs, 1);
     assert_eq!(harness.state().project(), &edited, "the Project is kept");
+}
+
+/// The Hit of a Gate Pad is recorded when it is released, so until then only the held key
+/// tells of it.
+#[test]
+fn unsaved_changes_include_a_gate_pad_held_during_overdub_and_save_records_it() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let beat = temp.path().join("Beat.s4mpler");
+    let saved = write_project(&beat, &[("break.wav", 4_410)]);
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let mut harness = start(&device, &temp.path().join("Untitled"), Vec::new(), &script);
+    open(&mut harness, &script, &beat);
+    show_play_view(&mut harness);
+    // Playback keeps `Harness::run` from ending.
+    let play = |harness: &mut Harness<'_, App>, buffers: usize| {
+        for _ in 0..buffers {
+            device.render_buffer();
+            harness.step();
+        }
+    };
+    harness.key_press(egui::Key::Space);
+    play(&mut harness, 10);
+    harness.key_press(egui::Key::Enter);
+    play(&mut harness, 10);
+    // Pad A1 is in Gate mode.
+    harness.key_down(egui::Key::Num1);
+    play(&mut harness, 10);
+    assert_eq!(harness.state().project(), &saved, "no edit yet");
+
+    script
+        .borrow_mut()
+        .save_changes
+        .push_back(SaveChanges::Save);
+    harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::N);
+    for _ in 0..4 {
+        harness.step();
+    }
+
+    assert_eq!(script.borrow().save_changes_asked, ["Beat"]);
+    assert_eq!(harness.state().project(), &Project::new(), "New goes on");
+    let stored = OpenProject::load(&beat).expect("the saved Project loads");
+    let hits = &stored.project().patterns()[0].hits;
+    assert_eq!(hits.len(), 1, "the Hit is saved");
 }
 
 #[test]
