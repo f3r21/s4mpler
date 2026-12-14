@@ -37,11 +37,9 @@ Your knowledge of crate APIs, feature flags and versions is older than this repo
 
 `cargo xtask --help` lists the build, bundle, sign and check commands. CI runs the same commands; see `.github/workflows/`.
 
-Where there is no GPU (Claude Code's sandbox blocks Metal, and cloud containers have none), the GPU-rendered snapshot tests fail without any code change. Skip them there and let CI render them:
+In Claude Code's sandbox the local check is `cargo xtask ci --sandbox`: what CI runs, without what the sandbox can't run or judge (the tests that render with the GPU, the time limits and the advisories database). CI runs those. Elsewhere on a Mac, it is `cargo xtask ci`.
 
-```
-cargo test --workspace --locked -- --skip approved_snapshot --skip m1_ac_33_main_window_uses --skip m1_ac_33_settings_window_uses --skip new_active_kit_from_the_next_frame --skip every_story_is_opaque --skip no_story_paints_an_instrument_colour --skip other_kit_part_variants
-```
+On Linux (a cloud container) `s4mpler-app` does not compile, because `objc2` supports only Apple platforms, and there is no GPU. The local check there is `cargo fmt --all --check`, then clippy and the tests of the crates you changed with `-p <crate>`; for `s4mpler-ui`, those of `s4mpler-gallery`. Skip the tests in `GPU_TESTS` (`xtask/src/main.rs`); CI checks the rest.
 
 ## Agent skills
 
