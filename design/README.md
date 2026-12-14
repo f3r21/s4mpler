@@ -56,6 +56,7 @@ Rules every Kit keeps, checked when a Kit is saved or imported (the app warns an
 - Section and control labels: capitals, short (`VOLUME`, `PAD A4 · SETTINGS`, `SNAP`). Names, messages, tooltips: sentence case.
 - Units: `dB`, `st` (semitones), `ct` (cents), `ms` under 1 s then `s`, `Hz` under 1 kHz then `kHz`, `%`, `BPM` (always one decimal), pan `L40` / `C` / `R25`. Negative numbers use the minus sign `−` (U+2212). Times read `m:ss.mmm`.
 - Errors name the thing and the reason: *"Street ambience.wav can't be imported: it has 6 channels; s4mpler takes mono or stereo."* No apologies, no exclamation marks.
+- Status bar: the result or the refusal of a command takes the place of the keys for 6 seconds, or until it is undone: *"Pattern 02 deleted with its 2 Song Entries. ⌘Z restores it."*
 - Tooltips: name, then range or effect, then the shortcut: *"Snap to zero crossing · moves edges to the nearest zero crossing within 5 ms"*.
 
 ## Visual foundations

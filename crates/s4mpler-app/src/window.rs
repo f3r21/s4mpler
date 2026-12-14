@@ -107,6 +107,7 @@ impl eframe::App for App {
         self.keep_recovery_copy(ui.ctx());
 
         self.follow_playback(&ctx);
+        self.play_patterns();
         // After following playback, so a tap lands where the Source has played to.
         if self.view == View::Chop && !typing {
             for (key, _, _, action) in CHOP_VIEW_KEYS {
@@ -175,7 +176,7 @@ impl eframe::App for App {
         egui::Panel::bottom("shortcuts")
             .resizable(false)
             .frame(bar)
-            .show(ui, |ui| self.shortcut_bar(ui));
+            .show(ui, |ui| self.status_bar(ui));
         if self.view == View::Chop {
             egui::Panel::left("sources")
                 .resizable(false)
@@ -191,11 +192,19 @@ impl eframe::App for App {
             .frame(frame)
             .show(ui, |ui| match self.view {
                 View::Play => {
-                    // The Pad area on the left half, the Pad Settings of the selected Pad
-                    // on the right.
-                    let width = (ui.available_width() - tokens.space.s6) / 2.0;
+                    // The Pattern list on the left; the rest is half Pad area, half the Pad
+                    // Settings of the selected Pad.
+                    let list = tokens.component.pattern_list_w;
+                    let after_list = list + tokens.space.s4;
+                    let width = (ui.available_width() - after_list - tokens.space.s6) / 2.0;
                     let column = egui::Layout::top_down(egui::Align::LEFT);
                     ui.horizontal_top(|ui| {
+                        let size = egui::vec2(list, ui.available_height());
+                        ui.allocate_ui_with_layout(size, column, |ui| {
+                            ui.set_width(list);
+                            self.pattern_list(ui);
+                        });
+                        ui.add_space(tokens.space.s4 - ui.spacing().item_spacing.x);
                         let size = egui::vec2(width, ui.available_height());
                         ui.allocate_ui_with_layout(size, column, |ui| {
                             ui.set_width(width);
@@ -281,6 +290,7 @@ impl eframe::App for App {
             self.end_transport_drag();
         }
         self.play_transport_settings();
+        self.play_patterns();
         self.show_settings(ui.ctx());
     }
 }

@@ -1,11 +1,10 @@
 //! The keys of each view: the window answers them, and the shortcut bar names them
 //! from the same tables, so the two can't disagree.
 
-use eframe::egui::{self, Key, KeyboardShortcut, ModifierNames, Modifiers};
-use s4mpler_ui::KeyLegend;
+use eframe::egui::{Key, KeyboardShortcut, ModifierNames, Modifiers};
 
+use crate::View;
 use crate::pad_area::{BANK_KEYS, pad_keys_cap};
-use crate::{App, View};
 
 /// What a key of the Chop View does.
 #[derive(Clone, Copy, Debug)]
@@ -53,7 +52,7 @@ pub(crate) const VIEW_KEYS: [(Key, &str, View); 2] =
     [(Key::Num1, "⌘1", View::Play), (Key::Num2, "⌘2", View::Chop)];
 
 /// The keys the shortcut bar names in `view`, each its cap and what it does.
-fn shortcuts(view: View) -> Vec<(String, &'static str)> {
+pub(crate) fn shortcuts(view: View) -> Vec<(String, &'static str)> {
     let own = match view {
         View::Chop => CHOP_VIEW_KEYS.map(|(_, cap, action, _)| (cap, action)),
         View::Play => PLAY_VIEW_KEYS.map(|(_, cap, action, _)| (cap, action)),
@@ -71,25 +70,4 @@ fn shortcuts(view: View) -> Vec<(String, &'static str)> {
     keys.push((UNDO.format(&ModifierNames::SYMBOLS, true), "UNDO"));
     keys.push((VIEW_KEYS.map(|(_, cap, _)| cap).join(" "), "VIEW"));
     keys
-}
-
-impl App {
-    /// The bar at the bottom of the window: the keys of the shown view on the left, the
-    /// output audio plays at on the right.
-    pub(crate) fn shortcut_bar(&self, ui: &mut egui::Ui) {
-        let kit = s4mpler_ui::active_kit(ui.ctx());
-        let tokens = s4mpler_ui::tokens();
-        let keys = shortcuts(self.view);
-        let keys: Vec<(&str, &str)> = keys
-            .iter()
-            .map(|(cap, action)| (cap.as_str(), *action))
-            .collect();
-        ui.horizontal(|ui| {
-            ui.add(KeyLegend::new(&keys));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let status = self.audio.status();
-                ui.label(tokens.text.value_sm.job(&status, kit.colors.text_3));
-            });
-        });
-    }
 }

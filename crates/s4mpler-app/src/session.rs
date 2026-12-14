@@ -15,6 +15,7 @@ use s4mpler_project::{
 use crate::audio::AudioOutput;
 use crate::engine_mapping::{chops_of, engine_pads_at, settings_of};
 use crate::pad_area::PadArea;
+use crate::pattern_list::PatternChoice;
 use crate::project_files::{self, MoveToTrash, SaveChanges};
 use crate::transport::first_source;
 use crate::{
@@ -93,6 +94,8 @@ impl App {
         self.chop_message = None;
         self.last_written = project.clone();
         self.saved = Some(project.clone());
+        self.patterns = PatternChoice::new(&project);
+        self.status_message = None;
         self.project = OpenProject::new(project);
         self.pad_area = PadArea::new();
         self.show_pad_chops(|_| true);

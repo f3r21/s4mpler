@@ -13,11 +13,13 @@ mod output_settings;
 mod pad_area;
 mod pad_settings;
 mod panels;
+mod pattern_list;
 mod project_files;
 mod session;
 mod settings;
 mod settings_window;
 mod shortcuts;
+mod status_bar;
 mod termination;
 mod transport;
 mod transport_bar;
@@ -45,6 +47,7 @@ pub use log_file::{
 use menu::MenuCommands;
 pub use menu::install_menu_bar;
 use pad_area::PadArea;
+use pattern_list::PatternChoice;
 use project_files::MissingSource;
 pub use project_files::{
     MoveToTrash, ProjectDialogs, SaveChanges, SaveChangesAnswer, default_untitled_directory,
@@ -52,6 +55,7 @@ pub use project_files::{
 };
 use settings::Settings;
 pub use settings::default_path as default_settings_path;
+use status_bar::StatusMessage;
 pub use termination::{TerminationReply, termination_requests};
 use transport_bar::TransportSettings;
 
@@ -177,6 +181,10 @@ pub struct App {
     audio: AudioOutput,
     pad_area: PadArea,
     project: OpenProject,
+    /// The current Pattern, the one that plays and the one due next.
+    patterns: PatternChoice,
+    /// What the status bar says in place of the keys, for a few seconds.
+    status_message: Option<StatusMessage>,
     /// The Pad Settings of a Pad while one of its Faders is dragged: the engine plays
     /// them already, and they become one edit when the drag ends.
     draft: Option<(PadId, PadSettings)>,
@@ -355,6 +363,8 @@ impl App {
             pad_area: PadArea::new(),
             last_written: project.clone(),
             saved: Some(project.clone()),
+            patterns: PatternChoice::new(&project),
+            status_message: None,
             project: OpenProject::new(project),
             draft: None,
             transport_draft: None,

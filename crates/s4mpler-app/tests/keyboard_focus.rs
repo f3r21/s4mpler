@@ -178,6 +178,14 @@ fn tab_reaches_every_control_of_the_play_view_in_both_directions() {
         (Role::Button, "METRONOME, M".to_owned()),
         (Role::TextInput, "Metronome volume".to_owned()),
         (Role::RadioButton, "1/16".to_owned()),
+        (
+            Role::ListItem,
+            "Pattern 01, Pattern 1, 1 BAR · 4/4".to_owned(),
+        ),
+        (Role::Button, "NEW".to_owned()),
+        (Role::Button, "DUPLICATE".to_owned()),
+        (Role::Button, "RENAME".to_owned()),
+        (Role::Button, "DELETE".to_owned()),
     ];
     let keys = [
         "1", "2", "3", "4", "Q", "W", "E", "R", "A", "S", "D", "F", "Z", "X", "C", "V",
