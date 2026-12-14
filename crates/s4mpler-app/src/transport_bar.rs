@@ -65,8 +65,7 @@ impl App {
         let volume = (settings.metronome_volume != project.metronome_volume())
             .then_some(Edit::SetMetronomeVolume(settings.metronome_volume));
         for edit in tempo.into_iter().chain(volume) {
-            self.project
-                .apply(edit)
+            self.edit(edit)
                 .expect("every Project takes a Project Tempo and a Metronome volume");
         }
     }

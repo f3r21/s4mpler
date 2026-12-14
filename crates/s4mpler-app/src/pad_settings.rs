@@ -25,7 +25,8 @@ pub(crate) fn show(ui: &mut egui::Ui, pad: PadId, settings: &mut PadSettings) ->
         dragging |= ui.add(fader.color(color)).dragged();
     };
     let right = tokens.component.pad_settings_right_w;
-    let left = ui.available_width() - tokens.space.s4 - right;
+    // Never negative, which egui refuses, on a screen narrower than `window-min-w`.
+    let left = (ui.available_width() - tokens.space.s4 - right).max(0.0);
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             ui.set_width(left);

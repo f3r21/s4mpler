@@ -111,11 +111,8 @@ impl App {
     /// the result.
     fn edit_pattern(&mut self, edit: Edit) {
         let applied = self
-            .project
-            .apply(edit)
+            .edit(edit)
             .expect("the Grid asks only for what the current Pattern takes");
-        // It may tell of an edit that ⌘Z does not undo next any more.
-        self.status_message = None;
         let number = self.current_pattern_number();
         match applied.hits_past_end {
             0 => {}

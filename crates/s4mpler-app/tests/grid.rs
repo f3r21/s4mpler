@@ -540,6 +540,49 @@ fn m2_ac_16_m2_ac_20_shortening_says_how_many_hits_went_and_undo_restores_them()
 }
 
 #[test]
+fn m2_ac_16_the_message_goes_with_the_next_edit_as_undo_no_longer_restores_the_hits() {
+    let device = SimulatedDevice::new();
+    let mut harness = start(&device, project(vec![set_bars(2)], &[hit(a(1), 7440)]));
+    choose(&mut harness, "Bars", "1");
+    harness.get_by_label_contains("past the new end");
+    harness
+        .get_by_role_and_label(Role::TextInput, "Tempo")
+        .set_text_value_accesskit("90");
+    harness.run();
+    assert!(
+        harness
+            .query_by_label_contains("past the new end")
+            .is_none()
+    );
+}
+
+#[test]
+fn both_right_panels_fit_the_narrowest_window_and_a_narrower_screen_does_not_crash() {
+    let device = SimulatedDevice::new();
+    let mut harness = start(&device, project(Vec::new(), &[]));
+    let least = s4mpler_app::window_min_size().x;
+    let height = s4mpler_app::window_size().y;
+    harness.set_size(vec2(least, height));
+    harness.run();
+    let fits = |harness: &Harness<'static, App>, group: &str| {
+        let group = harness.get_by_label(group);
+        let options = group.get_all_by_role(Role::RadioButton);
+        let right = options.map(|option| option.rect().right());
+        let right = right.fold(0.0, f32::max);
+        let edge = least - 2.0 * s4mpler_ui::tokens().space.s4;
+        assert!(0.0 < right && right <= edge, "{right} of {edge}");
+    };
+    fits(&harness, "Quantize");
+    fits(&harness, "Swing resolution");
+    press(&mut harness, Key::G);
+    fits(&harness, "Choke Group");
+
+    harness.set_size(vec2(900.0, height));
+    harness.run();
+    press(&mut harness, Key::G);
+}
+
+#[test]
 fn m2_ac_20_swing_is_a_whole_percent_and_each_change_is_one_undoable_edit() {
     let device = SimulatedDevice::new();
     let mut harness = start_app(&device);

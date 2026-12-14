@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use s4mpler_project::{Chop, Edit, PadId, PadSettings, SourceFrames, SourceId};
+use s4mpler_project::{Applied, Chop, Edit, EditError, PadId, PadSettings, SourceFrames, SourceId};
 use s4mpler_ui::{ChopEdge, EdgeDrag};
 
 use crate::audio::PadCommand;
@@ -14,6 +14,14 @@ use crate::transport::first_source;
 use crate::{App, SNAP_DISTANCE, Transport};
 
 impl App {
+    /// Applies `edit` to the Project as one undoable edit.
+    pub(crate) fn edit(&mut self, edit: Edit) -> Result<Applied, EditError> {
+        let applied = self.project.apply(edit)?;
+        // It may tell of an edit that ⌘Z does not undo next any more.
+        self.status_message = None;
+        Ok(applied)
+    }
+
     /// Makes the engine play `settings` on `pad` from its next buffer, without editing
     /// the Project.
     pub(crate) fn play_settings(&mut self, pad: PadId, settings: &PadSettings) {
@@ -39,8 +47,7 @@ impl App {
         if self.project.project().pad(pad).settings == settings {
             return;
         }
-        self.project
-            .apply(Edit::SetPadSettings { pad, settings })
+        self.edit(Edit::SetPadSettings { pad, settings })
             .expect("every Pad takes Pad Settings");
         self.play_project_settings();
     }
@@ -185,13 +192,12 @@ impl App {
         }
         self.dragged_chop = None;
         if moved != chop {
-            self.project
-                .apply(Edit::SetChopBoundaries {
-                    pad,
-                    start: moved.start,
-                    end: moved.end,
-                })
-                .expect("the moved edges lie inside the Source, start before end");
+            self.edit(Edit::SetChopBoundaries {
+                pad,
+                start: moved.start,
+                end: moved.end,
+            })
+            .expect("the moved edges lie inside the Source, start before end");
             self.play_project_chops();
         }
     }
@@ -226,7 +232,7 @@ impl App {
     pub(crate) fn create_chop(&mut self, chop: Chop) -> bool {
         let (selected, bank) = (self.pad_area.selected(), self.pad_area.bank());
         let pad = self.project.project().pad_for_new_chop(selected, bank);
-        match self.project.apply(Edit::CreateChop {
+        match self.edit(Edit::CreateChop {
             chop,
             selected,
             bank,
@@ -282,8 +288,7 @@ impl App {
         if from == to {
             return;
         }
-        self.project
-            .apply(Edit::MovePad { from, to })
+        self.edit(Edit::MovePad { from, to })
             .expect("any two Pads can swap");
         if self.pad_area.selected() == from {
             self.pad_area.select(to);
@@ -296,7 +301,7 @@ impl App {
     /// Delete Chop in the Selected Chop panel: removes the Chop of `pad` as one undoable
     /// edit; the Pad keeps its Pad Settings.
     pub(crate) fn delete_chop(&mut self, pad: PadId) {
-        if self.project.apply(Edit::DeleteChop { pad }).is_ok() {
+        if self.edit(Edit::DeleteChop { pad }).is_ok() {
             self.play_project_chops();
         }
     }

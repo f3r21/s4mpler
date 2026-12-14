@@ -484,8 +484,7 @@ impl App {
             match import::import(path, self.project.project(), &self.project_folder, rate) {
                 Ok(imported) => {
                     let id = imported.source.id;
-                    self.project
-                        .apply(Edit::AddSource(imported.source))
+                    self.edit(Edit::AddSource(imported.source))
                         .expect("an imported Source has a free id");
                     let loaded =
                         LoadedSource::new(imported.audio, imported.playback, &self.egui_ctx);

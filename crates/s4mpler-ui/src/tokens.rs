@@ -172,6 +172,8 @@ pub struct ComponentSizes {
     pub selection_tint: f32,
     /// Width the main window opens at.
     pub window_w: f32,
+    /// Least width of the main window.
+    pub window_min_w: f32,
     /// Height the main window opens at: it fits a 1440 × 900 screen under the menu bar,
     /// and gives large Pads room for a Chop's length and four modes.
     pub window_h: f32,
@@ -329,6 +331,7 @@ impl Tokens {
                 zoom_tint: file.component.fraction("zoom-tint"),
                 selection_tint: file.component.fraction("selection-tint"),
                 window_w: component("window-w"),
+                window_min_w: component("window-min-w"),
                 window_h: component("window-h"),
             },
             text: TypeStyles {

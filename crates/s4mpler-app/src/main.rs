@@ -3,7 +3,7 @@
 use s4mpler_app::{
     APP_NAME, App, IMPORT_EXTENSIONS, ProjectDialogs, SaveChanges, default_log_path,
     default_settings_path, default_untitled_directory, install_menu_bar, log_subscriber,
-    move_to_trash, show_in_finder, termination_requests, window_size,
+    move_to_trash, show_in_finder, termination_requests, window_min_size, window_size,
 };
 use s4mpler_project::{PROJECT_EXTENSION, UNTITLED};
 use tracing_subscriber::util::SubscriberInitExt as _;
@@ -43,7 +43,9 @@ fn main() -> eframe::Result {
         log_subscriber(path.clone()).init();
     }
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default().with_inner_size(window_size()),
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_inner_size(window_size())
+            .with_min_inner_size(window_min_size()),
         ..eframe::NativeOptions::default()
     };
     eframe::run_native(
