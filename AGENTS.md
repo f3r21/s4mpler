@@ -25,7 +25,7 @@ Your knowledge of crate APIs, feature flags and versions is older than this repo
 - **Language.** Code, comments, docs, issues, commits and PRs are in English.
 - **Human gates.** Two things need the maintainer: the acceptance criteria of every ticket (tickets start as `needs-triage` and become `ready-for-agent` when approved) and every new or changed UI snapshot (the PR needs the `snapshots-approved` label). Everything else, including merging a green integration PR, proceeds without a human. See ADR-0011.
 - **Review.** Before opening a pull request, review the branch for bugs and fix the findings, or answer them in the PR body (in Claude Code: `/code-review`, see `CLAUDE.md`). CI's `claude-review` then checks it against `CONTRIBUTING.md` and the ticket with the `ticket-review` skill. The `land-ticket` skill opens, watches and merges the PR; `after-merge` cleans up the clone.
-- **Merging.** A ruleset on `master` requires the `ci`, `m0-scenario`, `snapshot-gate` and `claude-review` checks. Land every change through a pull request whose required checks are green; if a required check blocks the merge, stop and tell the maintainer. Never merge with `gh pr merge --admin` and never push to `master` directly.
+- **Merging.** A ruleset on `master` requires the `ci`, `m0-scenario`, `snapshot-gate` and `claude-review` checks. Land every change through a pull request whose required checks are green; the `land-ticket` skill says what to do about a red one. If it tells you to stop, or GitHub refuses the merge, tell the maintainer. Never merge with `gh pr merge --admin` and never push to `master` directly.
 - **UI.** Every colour, size and font comes through `s4mpler-ui`: colours and part settings from the active Kit (ADR-0013), sizes and type from `design/tokens.json`; never write a literal one in a view. Every widget follows its guideline in `design/components/` and has a gallery story per state (ADR-0012); the `ui-widget` skill walks through it. The approved mockups linked from each milestone spec show layout. Where a spec, a guideline and a mockup disagree, the spec wins, then the guideline; flag the mismatch.
 
 ## Commands
@@ -46,7 +46,7 @@ Skills live in `.agents/skills/` (Claude Code reads them through the `.claude/sk
 
 Issues and specs live in GitHub Issues of `f3r21/s4mpler`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
 
-Claude Code's sandbox lets gh reach its login, and git push reach GitHub, only when the whole Bash call is that one command (see docs/agents/tooling.md): run each as a plain command, without &&, pipes, $(...), cd or redirects, and use --jq instead of piping gh to jq.
+Claude Code's sandbox lets gh reach its login, and git push, fetch and pull reach GitHub, only when the whole Bash call is that one command (see docs/agents/tooling.md): run each as a plain command, without &&, pipes, $(...), cd or redirects, and use --jq instead of piping gh to jq.
 
 ### Triage labels
 

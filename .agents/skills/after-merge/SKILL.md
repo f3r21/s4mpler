@@ -5,15 +5,19 @@ description: Bring the local clone back to a clean master after a pull request m
 
 # After a merge
 
-Run each command on its own, in order. `<branch>` is the branch that just merged.
+Run each command on its own, in order. Stop at the first one that fails and show its message to the maintainer; never get past it with `-D`, `--hard`, a stash or a discard. `<branch>` is the branch that just merged. If `git status --short` prints anything before you start, stop and say so.
 
-1. `git switch master`
-2. `git pull --ff-only`
-   If it refuses, local `master` has commits of its own: stop and show `git log origin/master..master --oneline` to the maintainer.
-3. `git fetch --prune`
-4. `git branch -d <branch>`
-   Lowercase `-d` refuses a branch that is not merged. If it refuses, stop and say so.
+1. `git fetch --prune`
+2. `git merge-base --is-ancestor <branch> origin/master`
+   It prints nothing; exit 1 means the branch is not merged.
+3. `git switch --detach`, then `git pull --ff-only origin master`
+   Moves this clone to the merged `master`. It has to be `git pull`: `git switch` runs in Claude Code's sandbox, which cannot change the skills, the hooks, `.claude/settings.json` or `.mcp.json` (`docs/agents/tooling.md`, Known limits).
+4. In the main clone: `git fetch . origin/master:master`, then `git switch master`.
+   If the fetch refuses, local `master` has commits of its own or another worktree holds it.
+   In a second worktree (`git rev-parse --git-dir` prints a path under `.git/worktrees/`): stay detached. Never switch it to `master`: only one worktree can hold a branch, and the main clone needs that one.
 5. `git worktree list`
-   If a worktree still holds the branch, Claude Code's sandbox cannot remove it; give the maintainer the command from `docs/agents/tooling.md`, Known limits.
+   If another worktree holds `<branch>`, Claude Code's sandbox cannot remove it: stop and give the maintainer the command from `docs/agents/tooling.md`, Known limits.
+6. `git branch -d <branch>`
+   In the sandbox it prints `could not lock config file .git/config` and still deletes the branch.
 
-Done when `git status` shows `master` up to date with `origin/master` and nothing to commit, and `git log -1 --oneline` is the merge commit of the pull request.
+Done when `git status` shows nothing to commit and `git rev-parse HEAD origin/master` prints the same commit twice. That commit need not be your pull request's: the other lane may have merged after you.
