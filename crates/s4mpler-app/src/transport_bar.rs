@@ -91,9 +91,15 @@ impl App {
         }
     }
 
-    /// Where the playhead is in the pass that sounds; `None` while no Pattern plays.
+    /// The Pattern whose pass sounds, alone or in the Song, as the engine plays it.
+    fn sounding(&self) -> Option<&Pattern> {
+        self.patterns.sounding().or_else(|| self.song.sounding())
+    }
+
+    /// Where the playhead is in the pass that sounds, alone or in the Song; `None` while
+    /// neither a Pattern nor the Song plays.
     pub(crate) fn playhead_tick(&self) -> Option<GridTick> {
-        self.playhead_in(self.patterns.sounding()?)
+        self.playhead_in(self.sounding()?)
     }
 
     /// Where the playhead is in the pass that sounds, one of `pattern`.
@@ -106,8 +112,7 @@ impl App {
 
     /// The playhead as bar.beat.Step of the Pattern whose pass sounds, alone or in the Song.
     fn position(&self) -> String {
-        let sounding = self.patterns.sounding().or_else(|| self.song.sounding());
-        sounding
+        self.sounding()
             .and_then(|pattern| {
                 let tick = self.playhead_in(pattern)?;
                 Some(grid_steps(pattern, self.quantize).position(tick))

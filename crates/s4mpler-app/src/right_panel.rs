@@ -347,7 +347,7 @@ impl App {
         // Pattern deleted since.
         let playhead = self
             .playhead_tick()
-            .filter(|_| self.patterns.sounding_in_list() == Some(pattern.id))
+            .filter(|_| self.sounding_in_list() == Some(pattern.id))
             .filter(|&tick| tick < steps.length);
         let state = GridState {
             steps,

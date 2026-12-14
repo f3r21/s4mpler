@@ -12,8 +12,8 @@ use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use s4mpler_app::{App, SourceAudio};
 use s4mpler_engine::{SampleRate, StereoBuffer};
 use s4mpler_project::{
-    Bank, Channels, Chop, ContentHash, Edit, Hit, OpenProject, PadId, PatternId, Project, Repeats,
-    SongEntry, Source, SourceFrames, SourceId, Ticks, TimeSignature, Velocity,
+    Bank, Bars, Channels, Chop, ContentHash, Edit, Hit, OpenProject, PadId, PatternId, Project,
+    Repeats, SongEntry, Source, SourceFrames, SourceId, Ticks, TimeSignature, Velocity,
 };
 use support::{
     SimulatedDevice, show_chop_view, show_pad_settings, show_play_view, start_app_with_project,
@@ -205,6 +205,43 @@ fn onsets(output: &[f32]) -> Vec<usize> {
 fn position(harness: &Harness<'static, App>) -> String {
     let position = harness.get_by_label("Position").accesskit_node().value();
     position.expect("a Readout has a value")
+}
+
+/// The names of the Patterns whose LED is lit in the Pattern list.
+fn lit(harness: &Harness<'static, App>) -> Vec<String> {
+    harness
+        .query_all_by_role(Role::ListItem)
+        .filter_map(|node| {
+            let label = node.accesskit_node().label()?;
+            // "Pattern 01, Verse, 1 BAR · 4/4, playing"
+            let label = label.strip_suffix(", playing")?;
+            Some(label.split(", ").nth(1)?.to_owned())
+        })
+        .collect()
+}
+
+/// Where the Grid's playhead is, as bar.beat.Step; `None` while there is none.
+fn playhead(harness: &Harness<'static, App>) -> Option<String> {
+    let playhead = harness.query_by_label("Grid playhead")?;
+    Some(playhead.accesskit_node().value().expect("it has a place"))
+}
+
+/// Checks that the LED of the Pattern called `name` is the only one lit, and that the Grid's
+/// playhead is at `place`.
+#[track_caller]
+fn assert_playing(harness: &Harness<'static, App>, name: &str, place: Option<&str>) {
+    assert_eq!(lit(harness), [name]);
+    assert_eq!(playhead(harness).as_deref(), place);
+    if let Some(place) = place {
+        assert_eq!(position(harness), place);
+    }
+}
+
+/// Checks that no LED is lit in the Pattern list and that the Grid has no playhead.
+#[track_caller]
+fn assert_none_playing(harness: &Harness<'static, App>) {
+    assert_eq!(lit(harness), [""; 0]);
+    assert_eq!(playhead(harness), None);
 }
 
 #[test]
@@ -722,6 +759,133 @@ fn a_long_song_scrolls_to_a_new_entry() {
     assert!(right < window.right());
 }
 
+#[test]
+fn issue_150_the_led_and_the_playhead_follow_the_pattern_that_is_heard_in_the_song() {
+    let device = SimulatedDevice::new();
+    // Ten buffers.
+    device.set_output_latency(1280);
+    let mut harness = start(&device, &[(VERSE, 2), (CHORUS, 1), (VERSE, 1)]);
+    assert_none_playing(&harness);
+    click(&mut harness, "PLAY SONG");
+    // Each pass of the Verse lasts 750 buffers and is heard ten later.
+    play(&mut harness, &device, 755);
+    assert_playing(&harness, "Verse", Some("1.4.4"));
+    play(&mut harness, &device, 10);
+    assert_playing(&harness, "Verse", Some("1.1.1"));
+    // The Chorus is rendered from buffer 1500 on.
+    play(&mut harness, &device, 740);
+    assert_eq!(marked(&harness), [1]);
+    assert_playing(&harness, "Verse", Some("1.4.4"));
+    play(&mut harness, &device, 10);
+    assert_eq!(marked(&harness), [2]);
+    assert_playing(&harness, "Chorus", None);
+    // The Verse again, from buffer 2062.5 on.
+    play(&mut harness, &device, 565);
+    assert_eq!(marked(&harness), [3]);
+    assert_playing(&harness, "Verse", Some("1.1.1"));
+    play(&mut harness, &device, 800);
+    assert!(!plays(&harness), "the Song ended");
+    assert_none_playing(&harness);
+
+    click(&mut harness, "PLAY SONG");
+    play(&mut harness, &device, 100);
+    assert_eq!(lit(&harness), ["Verse"]);
+    press(&mut harness, Key::Space);
+    assert!(!plays(&harness));
+    assert_none_playing(&harness);
+}
+
+#[test]
+fn issue_150_choosing_a_pattern_during_the_song_only_shows_or_hides_the_playhead() {
+    let device = SimulatedDevice::new();
+    let mut harness = start(&device, &[(VERSE, 1), (CHORUS, 1)]);
+    click(&mut harness, "PLAY SONG");
+    let mut played = play(&mut harness, &device, 200);
+    assert_playing(&harness, "Verse", Some("1.2.1"));
+    choose(&mut harness, "Chorus");
+    assert_playing(&harness, "Verse", None);
+    assert!(harness.query_by_label_contains(", next").is_none());
+    choose(&mut harness, "Verse");
+    assert_playing(&harness, "Verse", Some("1.2.1"));
+    choose(&mut harness, "Chorus");
+    played.extend(play(&mut harness, &device, 560));
+    assert_playing(&harness, "Chorus", Some("1.1.1"));
+    played.extend(play(&mut harness, &device, 1000));
+    assert_eq!(onsets(&played), [0, 96_000, 120_000], "the Song goes on");
+}
+
+#[test]
+fn issue_150_the_led_and_the_playhead_stay_when_the_playing_entry_is_moved_or_removed() {
+    let device = SimulatedDevice::new();
+    let mut harness = start(&device, &[(VERSE, 1), (CHORUS, 1)]);
+    click(&mut harness, "PLAY SONG");
+    play(&mut harness, &device, 200);
+    select(&mut harness, 1);
+    click(&mut harness, "Move right");
+    assert_eq!(marked(&harness), [2]);
+    assert_playing(&harness, "Verse", Some("1.2.1"));
+    click(&mut harness, "REMOVE");
+    assert_eq!(marked(&harness), [0_usize; 0]);
+    assert_playing(&harness, "Verse", Some("1.2.1"));
+}
+
+#[test]
+fn issue_150_no_led_and_no_playhead_show_for_a_deleted_pattern_until_undo() {
+    let device = SimulatedDevice::new();
+    let mut harness = start(&device, &[(BREAK, 1), (VERSE, 1)]);
+    choose(&mut harness, "Break");
+    click(&mut harness, "PLAY SONG");
+    play(&mut harness, &device, 200);
+    assert_playing(&harness, "Break", Some("1.2.1"));
+    click(&mut harness, "DELETE");
+    assert!(plays(&harness));
+    assert_none_playing(&harness);
+    // It gets the id of the deleted one.
+    click(&mut harness, "NEW");
+    let patterns = harness.state().project().patterns();
+    let new = patterns.last().expect("a Project has Patterns");
+    assert_eq!(new.id, BREAK);
+    let name = new.name.clone();
+    choose(&mut harness, &name);
+    assert_none_playing(&harness);
+
+    undo(&mut harness);
+    undo(&mut harness);
+    choose(&mut harness, "Break");
+    assert_playing(&harness, "Break", Some("1.2.1"));
+}
+
+#[test]
+fn issue_150_the_grid_turns_its_pages_with_the_playhead_in_the_song() {
+    let device = SimulatedDevice::new();
+    let (project, sources) = song_of(&[(VERSE, 2), (CHORUS, 1)]);
+    let mut open = OpenProject::new(project);
+    open.apply(Edit::SetPatternBars {
+        pattern: VERSE,
+        bars: Bars::new(4).expect("1 to 4 bars"),
+    })
+    .expect("the Pattern exists");
+    let mut harness = start_app_with_project(&device, open.project().clone(), sources);
+    harness
+        .get_by_role_and_label(Role::RadioButton, "1/32")
+        .click();
+    harness.step();
+    harness.step();
+    let left = |harness: &Harness<'static, App>| harness.get_by_label("Grid").rect().left();
+    let first_page = left(&harness);
+    click(&mut harness, "PLAY SONG");
+    // Into the fourth bar.
+    play(&mut harness, &device, 2300);
+    harness.step();
+    assert_playing(&harness, "Verse", Some("4.1.3"));
+    assert!(left(&harness) < first_page - 1000.0, "on the last page");
+    // Into the next repeat.
+    play(&mut harness, &device, 750);
+    harness.step();
+    assert_playing(&harness, "Verse", Some("1.1.3"));
+    assert_eq!(left(&harness), first_page);
+}
+
 /// The Song strip while it plays, with the selected entry, a long name and many repeats.
 #[test]
 fn m2_song_strip_playing_matches_the_approved_snapshot() {
@@ -739,4 +903,17 @@ fn m2_song_strip_playing_matches_the_approved_snapshot() {
     play(&mut harness, &device, 100);
 
     harness.snapshot("m2_song_strip_playing");
+}
+
+/// The Song plays the Chorus while the Grid shows the Verse: the LED of a Pattern that is not
+/// the current one, and no playhead.
+#[test]
+fn m2_song_playing_other_pattern_matches_the_approved_snapshot() {
+    let device = SimulatedDevice::new();
+    let (project, sources) = song_of(&[(CHORUS, 2), (VERSE, 4)]);
+    let mut harness = start_app_with_project_rendered(&device, project, sources);
+    click(&mut harness, "PLAY SONG");
+    play(&mut harness, &device, 100);
+
+    harness.snapshot("m2_song_playing_other_pattern");
 }

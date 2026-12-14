@@ -224,6 +224,14 @@ impl SongStrip {
         let playing = self.playing.as_ref()?;
         playing.sounding.get(&playing.entries[playing.at].1.pattern)
     }
+
+    /// The Pattern of the list whose pass sounds in the Song; `None` also when that one was
+    /// deleted, even if a new Pattern got its id.
+    pub(crate) fn sounding_in_list(&self) -> Option<PatternId> {
+        let playing = self.playing.as_ref()?;
+        let id = playing.entries[playing.at].1.pattern;
+        (self.entries.patterns.get(&id) == playing.patterns.get(&id)).then_some(id)
+    }
 }
 
 impl PlayingSong {
