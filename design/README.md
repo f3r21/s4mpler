@@ -6,7 +6,7 @@ The look and feel of s4mpler, direction **A · Instrument**, approved by the mai
 |---|---|
 | `tokens.json` | Every colour, type style, spacing, radius and size. The only place a value is defined. |
 | `components/<Name>.md` | Guidelines per component: anatomy, states, behaviour, how to build it in egui. |
-| `fonts/` | B612 and B612 Mono, SIL OFL 1.1, shipped unmodified inside the app. |
+| `fonts/` | B612 and B612 Mono, with Noto Sans Symbols 2 as the fallback for symbols they lack (⌘), SIL OFL 1.1, shipped unmodified inside the app. |
 | `kits/<id>/kit.json` | A Kit (ADR-0013). `instrument` is the default and the only one until M7; the format is in `docs/specs/m7-kits.md`. |
 | `screens/<milestone>/` | Images of each milestone's approved screens, with a README. The layout reference for UI tickets. |
 

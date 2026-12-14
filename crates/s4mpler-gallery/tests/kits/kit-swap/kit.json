@@ -1,0 +1,110 @@
+{
+  "format": 1,
+  "id": "kit-swap",
+  "name": "Kit swap",
+  "author": "s4mpler tests",
+  "licence": "MIT OR Apache-2.0",
+  "colors": {
+    "ground": "#ff0000",
+    "panel": "#00b234",
+    "raised": "#9500ff",
+    "readout": "#b29c00",
+    "line": "#00d4ff",
+    "edge": "#b20061",
+    "text": "#40ff00",
+    "text-2": "#0800b2",
+    "text-3": "#ff5500",
+    "text-4": "#00b270",
+    "signal": "#ea00ff",
+    "danger": "#8db200",
+    "wave-idle": "#007fff"
+  },
+  "padPalette": {
+    "bright": [
+      "#b20025",
+      "#00ff16",
+      "#4300b2",
+      "#ffab00",
+      "#00b2ab",
+      "#ff00bf",
+      "#51b200",
+      "#002aff",
+      "#b21700",
+      "#00ff6b",
+      "#7f00b2",
+      "#feff00",
+      "#007eb2",
+      "#ff0069",
+      "#16b200",
+      "#2b00ff"
+    ],
+    "dim": [
+      "#b25200",
+      "#00ffc0",
+      "#b200aa",
+      "#a9ff00",
+      "#0042b2",
+      "#ff0014",
+      "#00b226",
+      "#8100ff",
+      "#b28e00",
+      "#00e8ff",
+      "#b2006f",
+      "#54ff00",
+      "#0006b2",
+      "#ff4100",
+      "#00b262",
+      "#d600ff"
+    ]
+  },
+  "shell": {
+    "texture": null
+  },
+  "caps": {
+    "profile": "flat",
+    "material": "matte-rubber",
+    "base": "#9bb200",
+    "edge": "#0093ff",
+    "legend": "#b20033",
+    "latched": "#00ff02",
+    "latchedLegend": "#3500b2",
+    "accent": "#ff9600",
+    "accentLegend": "#00b29d",
+    "travel": {
+      "depth": 0,
+      "ms": 0
+    },
+    "texture": null
+  },
+  "pads": {
+    "material": "opaque-rubber",
+    "base": "#ff00d3",
+    "edge": "#5fb200",
+    "texture": null,
+    "overrides": {}
+  },
+  "lights": {
+    "shape": "square",
+    "on": "#003eff",
+    "off": "#b20900",
+    "playhead": "#00ff57",
+    "glow": {
+      "radius": 0,
+      "strength": 0
+    },
+    "pulse": {
+      "enabled": false,
+      "periodMs": 2000,
+      "depth": 0
+    },
+    "decayMs": 0
+  },
+  "display": {
+    "style": "instrument",
+    "background": "#7100b2",
+    "edge": "#ffec00",
+    "ink": "#008cb2",
+    "inkDim": "#ff007e",
+    "wave": "#24b200"
+  }
+}

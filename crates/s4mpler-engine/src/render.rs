@@ -1,18 +1,22 @@
 //! Offline render: the engine driven by timed events instead of a device.
 
-use crate::{Engine, EngineError, FrameCount, OutputFrame, SampleRate, StereoBuffer};
+use crate::{Engine, EngineError, FrameCount, OutputFrame, PadId, Pads, SampleRate, StereoBuffer};
 
-/// Something that happens to the Pad at a given output frame.
+/// Something that happens to a Pad at a given output frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PadEvent {
-    /// The Pad is pressed: a Voice starts at `at`.
-    Press { at: OutputFrame },
+    /// `pad` is pressed: a Voice of it starts at `at`.
+    Press { pad: PadId, at: OutputFrame },
+    /// `pad` is released at `at`: its Voices enter release if it is a Gate Pad.
+    Release { pad: PadId, at: OutputFrame },
+    /// `pad` is stopped at `at`: every Voice of it fades out within 2 ms.
+    Stop { pad: PadId, at: OutputFrame },
 }
 
 impl PadEvent {
     fn at(self) -> OutputFrame {
         match self {
-            Self::Press { at } => at,
+            Self::Press { at, .. } | Self::Release { at, .. } | Self::Stop { at, .. } => at,
         }
     }
 }
@@ -28,8 +32,8 @@ pub struct RenderSettings {
     pub length: FrameCount,
 }
 
-/// Renders `length` frames of the Pad holding the Chop `chop`, with `events` applied at their
-/// frames, through the same processing as the audio device.
+/// Renders `length` frames of `pads`, with `events` applied at their frames, through the
+/// same processing as the audio device.
 ///
 /// Events may come in any order.
 ///
@@ -38,12 +42,12 @@ pub struct RenderSettings {
 /// If `settings.buffer_size` is zero.
 pub fn render_offline(
     settings: RenderSettings,
-    chop: &StereoBuffer,
+    pads: &Pads,
     events: &[PadEvent],
 ) -> Result<StereoBuffer, EngineError> {
     let (FrameCount(buffer_size), FrameCount(length)) = (settings.buffer_size, settings.length);
     assert!(buffer_size > 0, "buffer size must not be zero");
-    let mut engine = Engine::new(settings.sample_rate, chop.clone())?;
+    let mut engine = Engine::new(settings.sample_rate, pads.clone())?;
     let mut events = events.to_vec();
     events.sort_by_key(|event| event.at());
     let mut events = events.into_iter().peekable();
@@ -58,7 +62,9 @@ pub fn render_offline(
             engine.process(&mut buffer[done..offset]);
             done = offset;
             match event {
-                PadEvent::Press { .. } => engine.press_pad(),
+                PadEvent::Press { pad, .. } => engine.press_pad(pad),
+                PadEvent::Release { pad, .. } => engine.release_pad(pad),
+                PadEvent::Stop { pad, .. } => engine.stop_pad(pad),
             }
         }
         engine.process(&mut buffer[done..]);
