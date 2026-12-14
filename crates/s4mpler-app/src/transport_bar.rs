@@ -1,9 +1,9 @@
-//! The Play View's transport bar (`design/screens/m2/play-view.png`): Play and Stop of the
-//! current Pattern, Position, Project Tempo, the Metronome with its volume, and Quantize.
+//! The Play View's transport bar (`design/screens/m2/play-view.png`): Play of the current
+//! Pattern, Stop of what plays, Position, Project Tempo, the Metronome with its volume, and Quantize.
 
 use eframe::egui;
 use s4mpler_engine::{Metronome, TickCount};
-use s4mpler_project::{Edit, ProjectTempo, Quantize, Volume};
+use s4mpler_project::{Edit, Pattern, ProjectTempo, Quantize, Volume};
 use s4mpler_ui::{Button, Choice, Glyph, GridTick, LedToggle, Readout, Segmented, Unit};
 
 use crate::engine_mapping::{engine_pattern, engine_tempo};
@@ -16,14 +16,14 @@ const START: &str = "1.1.1";
 /// What the transport bar sets in the Project.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TransportSettings {
-    tempo: ProjectTempo,
+    pub(crate) tempo: ProjectTempo,
     metronome_volume: Volume,
 }
 
 impl App {
     /// The transport's settings as they show and play: the Project's, or those of a Readout
     /// being dragged.
-    fn transport_settings(&self) -> TransportSettings {
+    pub(crate) fn transport_settings(&self) -> TransportSettings {
         let project = self.project.project();
         self.transport_draft.unwrap_or(TransportSettings {
             tempo: project.tempo(),
@@ -62,11 +62,13 @@ impl App {
         });
     }
 
-    /// Space in the Play View: plays the current Pattern in a loop, or stops it.
+    /// Space in the Play View: plays the current Pattern in a loop, or stops what plays, the
+    /// Song included.
     pub(crate) fn toggle_playback(&mut self) {
-        if self.audio.pattern_plays() {
+        if self.audio.plays() {
             self.audio.stop_playback();
             self.play_patterns();
+            self.follow_song();
             return;
         }
         // Before the Pattern, so the Metronome is right from its first beat.
@@ -81,18 +83,26 @@ impl App {
 
     /// Where the playhead is in the pass that sounds; `None` while no Pattern plays.
     pub(crate) fn playhead_tick(&self) -> Option<GridTick> {
-        let length = self.patterns.sounding()?.length();
+        self.playhead_in(self.patterns.sounding()?)
+    }
+
+    /// Where the playhead is in the pass that sounds, one of `pattern`.
+    fn playhead_in(&self, pattern: &Pattern) -> Option<GridTick> {
+        let length = pattern.length();
         let time = self.audio.pattern_position(TickCount(length.0))?;
         // Whole ticks: bars, beats and Steps start on them.
         Some(GridTick(time.0 as u32))
     }
 
-    /// The playhead as bar.beat.Step of the Pattern whose pass sounds.
+    /// The playhead as bar.beat.Step of the Pattern whose pass sounds, alone or in the Song.
     fn position(&self) -> String {
-        match (self.playhead_tick(), self.patterns.sounding()) {
-            (Some(tick), Some(sounding)) => grid_steps(sounding, self.quantize).position(tick),
-            _ => START.to_owned(),
-        }
+        let sounding = self.patterns.sounding().or_else(|| self.song.sounding());
+        sounding
+            .and_then(|pattern| {
+                let tick = self.playhead_in(pattern)?;
+                Some(grid_steps(pattern, self.quantize).position(tick))
+            })
+            .unwrap_or_else(|| START.to_owned())
     }
 
     /// Draws the transport bar and does what the user asks of it.
@@ -100,7 +110,7 @@ impl App {
         let kit = s4mpler_ui::active_kit(ui.ctx());
         let tokens = s4mpler_ui::tokens();
         let component = &tokens.component;
-        let playing = self.audio.pattern_plays();
+        let playing = self.audio.plays();
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = tokens.space.s2;
             let between_groups = tokens.space.s4 - tokens.space.s2;
@@ -135,7 +145,7 @@ impl App {
             ui.add_space(between_groups);
             label(ui, "POSITION");
             // Asked again: Play or Stop may just have been clicked.
-            let playing = self.audio.pattern_plays();
+            let playing = self.audio.plays();
             let position = Readout::new("Position", self.position()).live(playing);
             readout(ui, component.transport_position_w, position);
             if playing {

@@ -17,6 +17,7 @@ use crate::engine_mapping::{chops_of, engine_pads_at, settings_of};
 use crate::pad_area::PadArea;
 use crate::pattern_list::PatternChoice;
 use crate::project_files::{self, MoveToTrash, SaveChanges};
+use crate::song_strip::SongStrip;
 use crate::transport::first_source;
 use crate::{
     App, LoadedSource, RECOVERY_INTERVAL, SOURCES_MEMORY_WARNING, Transport, UntitledRestore, View,
@@ -78,7 +79,7 @@ impl App {
             Ok(audio) => self.audio = audio,
             Err(err) => {
                 tracing::error!("audio restart failed: {err:#}");
-                // The old output goes on: it may still play a Pattern of the old Project.
+                // The old output goes on: it may still play a Pattern or the Song of the old Project.
                 self.audio.stop_playback();
                 self.project_messages.push(format!(
                     "{} can't play the Project: {err:#}.",
@@ -96,6 +97,7 @@ impl App {
         self.last_written = project.clone();
         self.saved = Some(project.clone());
         self.patterns = PatternChoice::new(&project);
+        self.song = SongStrip::new(&project);
         self.status_message = None;
         self.project = OpenProject::new(project);
         self.pad_area = PadArea::new();
