@@ -318,7 +318,12 @@ impl Widget for Fader<'_> {
             ui.data_mut(|data| data.insert_temp(drag_id, position));
             let start = ui.data(|data| data.get_temp::<(f32, f32)>(start_id));
             *self.value = match start {
-                Some((start, value)) if (position - start).abs() < SAME_POSITION => value,
+                // A value below the track starts at its left end, which is silence.
+                Some((start, value))
+                    if (position - start).abs() < SAME_POSITION && value >= *self.range.start() =>
+                {
+                    value
+                }
                 _ => self.value_at(position),
             };
         }

@@ -711,3 +711,27 @@ fn undo_without_history_during_a_drag_of_a_fader_plays_the_projects_value_again(
         "the Project's volume",
     );
 }
+
+/// The left end of the VOLUME track is silence, also for a drag from a typed volume below the
+/// track's −60 dB, which the track shows at that same end.
+#[test]
+fn dragging_a_volume_below_the_track_to_its_left_end_silences_the_pad() {
+    let device = SimulatedDevice::new();
+    let (project, sources) = project_of(vec![constant(0.5, 48_000)]);
+    let mut harness = start(&device, project, sources);
+    type_value(&mut harness, "VOLUME", "-70");
+    assert_eq!(volume(&harness), -70.0);
+    let start = harness
+        .get_by_role_and_label(Role::Slider, "VOLUME")
+        .rect()
+        .center();
+
+    pointer_to(&mut harness, start);
+    pointer_button(&mut harness, start, true);
+    pointer_to(&mut harness, start + vec2(40.0, 0.0));
+    pointer_to(&mut harness, start - vec2(40.0, 0.0));
+    pointer_button(&mut harness, start - vec2(40.0, 0.0), false);
+
+    let settings = harness.state().project().pad(pad(1)).settings;
+    assert_eq!(settings.volume.decibels(), f32::NEG_INFINITY);
+}
