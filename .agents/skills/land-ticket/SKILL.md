@@ -10,7 +10,7 @@ One ticket per branch; the branch is done and committed. Run each `gh` and `git 
 ## 1. Check it is ready
 
 - The ticket is labelled `ready-for-agent`: `gh issue view <N> --json labels --jq '[.labels[].name]'`. If it is still `needs-triage`, stop and tell the maintainer.
-- `cargo xtask ci` passes (in Claude Code's sandbox, see AGENTS.md, Commands, for the GPU snapshot tests).
+- The local check passes (AGENTS.md, Commands).
 - The branch has had its bug review (AGENTS.md, Review; `/code-review` in Claude Code) and every finding is fixed, or answered in the PR body.
 
 ## 2. Open the pull request
@@ -27,6 +27,7 @@ One ticket per branch; the branch is done and committed. Run each `gh` and `git 
 - A failure in `ci` or `m0-scenario`: read the log (`gh run view <run-id> --log-failed`), fix on the branch, push, and wait again. Both jobs run the same tests. If a test fails in only one of them, or only goes over its time limit, and your branch changes neither the test nor the code it checks, rerun it once (`gh run rerun <run-id> --failed`) and name the test in your report; if it fails again, stop and tell the maintainer. Never loosen a limit to get green: that is the maintainer's decision.
 - `claude-review` with blocking findings: fix them, push, and wait again. If the fix is only in the pull request's title or body, edit it and rerun the review (`gh run rerun <run-id>`): an edit starts no run. The reviewer is not given pull request comments, so if you think a finding is wrong, stop and tell the maintainer why.
 - `claude-review` red without findings: the review did not run. Rerun it once (`gh run rerun <run-id> --failed`) and wait again; if it fails again, stop and tell the maintainer.
+- `ci` and `m0-scenario` red only because images you meant to change differ: take the new ones from that `ci` run (`ui-widget` skill, step 5), push, and wait again.
 - `snapshot-gate` failing because snapshot files changed: stop. Only the maintainer adds `snapshots-approved` (ADR-0011). Tell them which snapshots changed.
 - The same check failing three times in a row: stop and tell the maintainer what fails.
 

@@ -9,9 +9,16 @@ Usage: cargo xtask <command>
 
 Commands:
   ci      Run what CI runs, in order: format check, clippy with warnings
-          denied, all tests, cargo deny check. Stops at the first failure.
+          denied, all tests, cargo deny check. Stops at the first step that
+          fails. With --sandbox, leave out what a sandbox can't run or judge:
+          the tests that render with the GPU, the time limits and the
+          advisories database. CI runs those.
   bless   Run all tests and rewrite every golden WAV file and image snapshot
           from the current output. Review and commit the result, saying why.
+          If a test that reads a golden file fails, run it again: the first
+          run has written the file.
+          With --sandbox, leave out the tests that render with the GPU, and
+          their image snapshots with them.
   bundle  Build the release app, write an ad-hoc signed s4mpler.app to
           target/bundle/ with the licence of every bundled font, and verify
           its licences and signature.
@@ -19,17 +26,20 @@ Commands:
 ";
 
 fn main() -> ExitCode {
-    let command = std::env::args().nth(1);
-    match command.as_deref() {
-        Some("ci") => ci(),
-        Some("bless") => bless(),
-        Some("bundle") => bundle(),
-        None | Some("help" | "--help" | "-h") => {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    match args[..] {
+        ["ci"] => ci(false),
+        ["ci", "--sandbox"] => ci(true),
+        ["bless"] => bless(false),
+        ["bless", "--sandbox"] => bless(true),
+        ["bundle"] => bundle(),
+        [] | ["help" | "--help" | "-h"] => {
             print!("{HELP}");
             ExitCode::SUCCESS
         }
-        Some(other) => {
-            eprintln!("xtask: unknown command `{other}`\n\n{HELP}");
+        _ => {
+            eprintln!("xtask: unknown command `{}`\n\n{HELP}", args.join(" "));
             ExitCode::FAILURE
         }
     }
@@ -47,7 +57,9 @@ const CI_STEPS: &[&[&str]] = &[
         "-D",
         "warnings",
     ],
-    &["test", "--workspace", "--locked"],
+    // Every test binary runs even after one fails, so that one red CI run renders every
+    // image snapshot that changed.
+    &["test", "--workspace", "--locked", "--no-fail-fast"],
     // The benchmarks are the ignored tests; they need optimised code. `--show-output`
     // puts the times they print in the log when they pass, too.
     &[
@@ -63,24 +75,67 @@ const CI_STEPS: &[&[&str]] = &[
     &["deny", "--locked", "check"],
 ];
 
-fn ci() -> ExitCode {
+/// The names that `--skip` matches to leave out every test that renders with the GPU.
+const GPU_TESTS: &[&str] = &[
+    "approved_snapshot",
+    "m1_ac_33_main_window_uses",
+    "m1_ac_33_settings_window_uses",
+    "new_active_kit_from_the_next_frame",
+    "every_story_is_opaque",
+    "no_story_paints_an_instrument_colour",
+    "other_kit_part_variants",
+];
+
+/// Makes a `cargo test` without arguments for the test binaries leave out [`GPU_TESTS`].
+fn skip_gpu_tests(test: &mut Command) {
+    test.arg("--");
+    for name in GPU_TESTS {
+        test.args(["--skip", *name]);
+    }
+}
+
+fn ci(sandbox: bool) -> ExitCode {
     let cargo = cargo();
     for args in CI_STEPS {
-        if !run("ci", Command::new(&cargo).args(*args)) {
+        let mut step = Command::new(&cargo);
+        step.args(*args);
+        if sandbox {
+            match args[0] {
+                // The benchmarks: their time limits fail on a busy Mac.
+                "test" if args.contains(&"--ignored") => continue,
+                "test" => skip_gpu_tests(&mut step),
+                // Every check but the advisories, whose database needs the network.
+                "deny" => {
+                    step.args(["bans", "licenses", "sources"]);
+                }
+                _ => {}
+            }
+        }
+        if !run("ci", &mut step) {
             return ExitCode::FAILURE;
         }
     }
-    eprintln!("xtask ci: all checks passed");
+    if sandbox {
+        eprintln!("xtask ci: passed, without the GPU tests, the time limits and the advisories");
+    } else {
+        eprintln!("xtask ci: all checks passed");
+    }
     ExitCode::SUCCESS
 }
 
 /// Runs the tests with the variables that make them write their golden files:
 /// `S4MPLER_BLESS` for golden WAVs, `UPDATE_SNAPSHOTS` for egui_kittest image snapshots.
-fn bless() -> ExitCode {
+///
+/// Other tests read those files too, and may run before the one that writes them, so every
+/// test binary runs even after one fails: the first run then writes the files, the second passes.
+fn bless(sandbox: bool) -> ExitCode {
     let mut test = Command::new(cargo());
-    test.args(["test", "--workspace", "--locked"])
+    test.args(["test", "--workspace", "--locked", "--no-fail-fast"])
         .env("S4MPLER_BLESS", "1")
         .env("UPDATE_SNAPSHOTS", "1");
+    if sandbox {
+        skip_gpu_tests(&mut test);
+    }
     if !run("bless", &mut test) {
         return ExitCode::FAILURE;
     }
