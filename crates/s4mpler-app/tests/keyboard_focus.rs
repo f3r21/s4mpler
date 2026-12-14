@@ -171,7 +171,14 @@ fn tab_reaches_every_control_of_the_play_view_in_both_directions() {
     let forwards = stops(&mut harness, Modifiers::NONE);
     let mut backwards = stops(&mut harness, Modifiers::SHIFT);
 
-    let mut expected = vec![(Role::RadioButton, "PLAY".to_owned())];
+    let mut expected = vec![
+        (Role::RadioButton, "PLAY".to_owned()),
+        (Role::Button, "PLAY, Space".to_owned()),
+        (Role::TextInput, "Tempo".to_owned()),
+        (Role::Button, "METRONOME, M".to_owned()),
+        (Role::TextInput, "Metronome volume".to_owned()),
+        (Role::RadioButton, "1/16".to_owned()),
+    ];
     let keys = [
         "1", "2", "3", "4", "Q", "W", "E", "R", "A", "S", "D", "F", "Z", "X", "C", "V",
     ];

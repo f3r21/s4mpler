@@ -25,7 +25,8 @@ pub enum Quantize {
 
 impl Quantize {
     /// The length of a Step, or `None` when Quantize is off.
-    fn step(self) -> Option<Ticks> {
+    #[must_use]
+    pub fn step(self) -> Option<Ticks> {
         match self {
             Self::Off => None,
             Self::Quarter => Some(Ticks(TICKS_PER_QUARTER)),

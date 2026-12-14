@@ -4,8 +4,8 @@
 use std::ops::RangeInclusive;
 
 use egui::{
-    Align2, Color32, Event, EventFilter, Id, Key, Modifiers, Rect, Response, Role, Sense, Stroke,
-    Ui, Widget, WidgetInfo, accesskit, pos2, vec2,
+    Align2, Color32, Event, EventFilter, Id, Key, Modifiers, MouseWheelUnit, Rect, Response, Role,
+    Sense, Stroke, Ui, Widget, WidgetInfo, accesskit, pos2, vec2,
 };
 
 use crate::active_kit;
@@ -18,7 +18,7 @@ use crate::widgets::corner;
 /// Steps of the track a scroll notch or an arrow key moves on a logarithmic Fader.
 const LOG_STEPS: f32 = 100.0;
 /// How much slower ⇧ makes a drag, a scroll or an arrow key.
-const FINE: f32 = 0.1;
+pub(crate) const FINE: f32 = 0.1;
 
 /// How the track's positions map to values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,12 +200,19 @@ impl<'a> Fader<'a> {
 }
 
 /// Steps asked for this frame: arrow keys while focused, scroll notches while hovered,
-/// and Increment / Decrement actions; fractions of a step with ⇧.
-fn requested_steps(ui: &Ui, response: &Response) -> f32 {
+/// and Increment / Decrement actions; fractions of a step with ⇧. A trackpad's many small
+/// moves add up to notches.
+pub(crate) fn requested_steps(ui: &Ui, response: &Response) -> f32 {
     let id = response.id;
     let focused = response.has_focus();
     let hovered = response.hovered();
-    ui.input_mut(|input| {
+    let scroll_id = id.with("scroll");
+    // The points scrolled since the last whole notch.
+    let mut scrolled: f32 = ui.data(|data| data.get_temp(scroll_id)).unwrap_or(0.0);
+    let notch = ui
+        .ctx()
+        .options(|options| options.input_options.line_scroll_speed);
+    let steps = ui.input_mut(|input| {
         let mut steps = 0.0;
         if focused {
             for (key, sign) in [
@@ -223,17 +230,29 @@ fn requested_steps(ui: &Ui, response: &Response) -> f32 {
         if hovered {
             let scale = if input.modifiers.shift { FINE } else { 1.0 };
             for event in &input.events {
-                if let Event::MouseWheel { delta, .. } = event
-                    && delta.y != 0.0
-                {
-                    steps += delta.y.signum() * scale;
+                if let Event::MouseWheel { unit, delta, .. } = event {
+                    // macOS makes a ⇧-scroll of a wheel horizontal.
+                    let sideways = input.modifiers.shift && delta.y == 0.0;
+                    let delta = if sideways { delta.x } else { delta.y };
+                    if *unit == MouseWheelUnit::Point {
+                        scrolled += delta;
+                        let notches = (scrolled / notch).trunc();
+                        scrolled -= notches * notch;
+                        steps += notches * scale;
+                    } else if delta != 0.0 {
+                        steps += delta.signum() * scale;
+                    }
                 }
             }
+        } else {
+            scrolled = 0.0;
         }
         steps += input.num_accesskit_action_requests(id, accesskit::Action::Increment) as f32;
         steps -= input.num_accesskit_action_requests(id, accesskit::Action::Decrement) as f32;
         steps
-    })
+    });
+    ui.data_mut(|data| data.insert_temp(scroll_id, scrolled));
+    steps
 }
 
 /// The value assistive technologies set this frame, if any.

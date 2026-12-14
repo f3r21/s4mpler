@@ -54,7 +54,7 @@ Rules every Kit keeps, checked when a Kit is saved or imported (the app warns an
 
 - English only. Glossary terms keep their capitals: Source, Chop, Pad, Bank, Pad Settings, Chop View, Play View, Pattern, Song.
 - Section and control labels: capitals, short (`VOLUME`, `PAD A4 · SETTINGS`, `SNAP`). Names, messages, tooltips: sentence case.
-- Units: `dB`, `st` (semitones), `ct` (cents), `ms` under 1 s then `s`, `Hz` under 1 kHz then `kHz`, `%`, pan `L40` / `C` / `R25`. Negative numbers use the minus sign `−` (U+2212). Times read `m:ss.mmm`.
+- Units: `dB`, `st` (semitones), `ct` (cents), `ms` under 1 s then `s`, `Hz` under 1 kHz then `kHz`, `%`, `BPM` (always one decimal), pan `L40` / `C` / `R25`. Negative numbers use the minus sign `−` (U+2212). Times read `m:ss.mmm`.
 - Errors name the thing and the reason: *"Street ambience.wav can't be imported: it has 6 channels; s4mpler takes mono or stereo."* No apologies, no exclamation marks.
 - Tooltips: name, then range or effect, then the shortcut: *"Snap to zero crossing · moves edges to the nearest zero crossing within 5 ms"*.
 
@@ -82,7 +82,7 @@ These follow what producers already know from other audio software:
 
 | Gesture | Effect |
 |---|---|
-| Drag a fader | Change the value |
+| Drag a fader, or an adjustable readout up or down | Change the value |
 | ⇧-drag | Fine adjustment, one tenth of the speed |
 | Scroll over a control | Step the value |
 | Double-click or ⌥-click a control | Reset to its default |

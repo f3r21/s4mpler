@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use s4mpler_engine::{Pads, SampleRate, StereoBuffer};
-use s4mpler_project::{Bank, Chop, PadId, PadSettings, Project, SourceId};
+use s4mpler_project::{Bank, Chop, PadId, PadSettings, Pattern, Project, ProjectTempo, SourceId};
 
 use crate::LoadedSource;
 
@@ -106,6 +106,46 @@ pub(crate) fn engine_settings(settings: &PadSettings) -> s4mpler_engine::PadSett
         choke_group: s4mpler_engine::ChokeGroup::new(settings.choke_group.get()),
         release: duration(settings.release.get()),
     }
+}
+
+/// The Project Tempo as the engine plays it.
+pub(crate) fn engine_tempo(tempo: ProjectTempo) -> s4mpler_engine::ProjectTempo {
+    s4mpler_engine::ProjectTempo::from_tenths(tempo.tenths())
+        .expect("both tempos go from 40 to 250 BPM")
+}
+
+/// `pattern` as the engine plays it. Allocates: never on the audio thread.
+pub(crate) fn engine_pattern(pattern: &Pattern) -> s4mpler_engine::Pattern {
+    use s4mpler_engine::{Bars, Hit, Swing, SwingAmount, Tick, TickCount, Velocity};
+    use s4mpler_project::{SwingResolution, TimeSignature};
+    let time_signature = match pattern.time_signature {
+        TimeSignature::ThreeFour => s4mpler_engine::TimeSignature::ThreeFour,
+        TimeSignature::FourFour => s4mpler_engine::TimeSignature::FourFour,
+        TimeSignature::FiveFour => s4mpler_engine::TimeSignature::FiveFour,
+        TimeSignature::SixEight => s4mpler_engine::TimeSignature::SixEight,
+        TimeSignature::SevenEight => s4mpler_engine::TimeSignature::SevenEight,
+    };
+    let hits = pattern
+        .hits
+        .iter()
+        .map(|hit| Hit {
+            tick: Tick(hit.tick.0),
+            pad: engine_pad(hit.pad),
+            velocity: Velocity::new(hit.velocity.get()).expect("both velocities go from 1 to 127"),
+            length: TickCount(hit.length.0),
+        })
+        .collect();
+    let bars = Bars::new(pattern.bars.get()).expect("both Patterns have 1 to 4 bars");
+    let swing = Swing {
+        amount: SwingAmount::new(pattern.swing.amount.get()).expect("both Swings go from 50 to 75"),
+        resolution: match pattern.swing.resolution {
+            SwingResolution::Eighth => s4mpler_engine::SwingResolution::Eighth,
+            SwingResolution::Sixteenth => s4mpler_engine::SwingResolution::Sixteenth,
+        },
+    };
+    s4mpler_engine::Pattern::new(bars, time_signature, hits)
+        .expect("a Project's Hits are inside their Pattern, at most one per Pad and tick")
+        .with_swing(swing)
 }
 
 /// `seconds`, a time a Project keeps as `f32`, rounded to whole microseconds, so that

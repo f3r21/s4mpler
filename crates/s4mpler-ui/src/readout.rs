@@ -1,15 +1,17 @@
 //! The Readout (`design/components/Readout.md`): one value with its unit in a recessed
-//! box; double-click it to type a value.
+//! box; double-click it to type a value, drag an adjustable one to change it.
 
 use std::ops::RangeInclusive;
 
 use egui::text::{CCursor, CCursorRange};
 use egui::{
-    Align2, Color32, FocusDirection, Id, Key, Rect, Response, Role, Sense, Stroke, StrokeKind,
-    TextEdit, Ui, Widget, WidgetInfo, accesskit, vec2,
+    Align2, Color32, EventFilter, FocusDirection, Id, Key, Rect, Response, Role, Sense, Stroke,
+    StrokeKind, TextEdit, Ui, Widget, WidgetInfo, accesskit, vec2,
 };
 
 use crate::active_kit;
+use crate::choice::keep_arrows;
+use crate::fader::{FINE, requested_steps};
 use crate::kit::Kit;
 use crate::tokens::{Tokens, tokens};
 use crate::unit::Unit;
@@ -43,6 +45,71 @@ struct Editable<'a> {
     value: &'a mut f32,
     unit: Unit,
     range: RangeInclusive<f32>,
+    adjustable: Option<Adjustable>,
+}
+
+/// How a Readout takes the gestures of a Fader.
+#[derive(Clone, Copy, Debug)]
+struct Adjustable {
+    default: f32,
+    /// How far a scroll notch or an arrow key moves the value.
+    step: f32,
+    /// Below it the value is silence, −∞ dB, if it has one.
+    silent_below: Option<f32>,
+}
+
+impl Adjustable {
+    /// `value` on whole tenths of a step, the finest a gesture moves it.
+    fn rounded(&self, value: f32) -> f32 {
+        let per_unit = 1.0 / (self.step * FINE);
+        (value * per_unit).round() / per_unit
+    }
+
+    /// The lowest value a gesture sets above silence, in a Readout of `range`.
+    fn lowest(&self, range: &RangeInclusive<f32>) -> f32 {
+        self.silent_below.unwrap_or(*range.start())
+    }
+
+    /// The value `steps` steps (fractions with ⇧) away from `value`.
+    fn stepped(&self, value: f32, steps: f32, range: &RangeInclusive<f32>) -> f32 {
+        let lowest = self.lowest(range);
+        if value == f32::NEG_INFINITY {
+            return if steps > 0.0 { lowest } else { value };
+        }
+        let moved = self.rounded(value + steps * self.step);
+        if self.silent_below.is_some() && steps < 0.0 && moved < lowest {
+            return f32::NEG_INFINITY;
+        }
+        moved.clamp(lowest, *range.end())
+    }
+
+    /// The value while `response` is dragged, from where the drag started: kept in memory
+    /// unrounded, so a slow ⇧-drag moves it too.
+    fn dragged(
+        &self,
+        ui: &Ui,
+        response: &Response,
+        value: f32,
+        range: &RangeInclusive<f32>,
+        tokens: &Tokens,
+    ) -> f32 {
+        let lowest = self.lowest(range);
+        let id = response.id.with("drag");
+        if response.drag_started() {
+            ui.data_mut(|data| data.insert_temp(id, value.max(lowest)));
+        }
+        let fine = ui.input(|input| input.modifiers.shift);
+        let speed = if fine { FINE } else { 1.0 };
+        let steps = -response.drag_delta().y / tokens.component.readout_drag_step * speed;
+        let from = ui.data(|data| data.get_temp(id)).unwrap_or(value);
+        let at = (from + steps * self.step).clamp(lowest, *range.end());
+        ui.data_mut(|data| data.insert_temp(id, at));
+        if self.silent_below.is_some() && at <= lowest {
+            f32::NEG_INFINITY
+        } else {
+            self.rounded(at)
+        }
+    }
 }
 
 /// One value with its unit in B612 Mono, in a recessed box
@@ -52,6 +119,7 @@ pub struct Readout<'a> {
     text: String,
     align: ReadoutAlign,
     muted: bool,
+    live: bool,
     /// As wide as its text, rather than the width it is given.
     fit: bool,
     /// Text after the value in `text-4`, not part of it.
@@ -68,6 +136,7 @@ impl<'a> Readout<'a> {
             text: text.into(),
             align: ReadoutAlign::Left,
             muted: false,
+            live: false,
             fit: false,
             suffix: None,
             editable: None,
@@ -86,9 +155,51 @@ impl<'a> Readout<'a> {
     ) -> Self {
         Self {
             text: unit.format(*value),
-            editable: Some(Editable { value, unit, range }),
+            editable: Some(Editable {
+                value,
+                unit,
+                range,
+                adjustable: None,
+            }),
             ..Self::new(name, "")
         }
+    }
+
+    /// The editable Readout also taking the gestures of a Fader, for a value without one:
+    /// drag up or down, ⇧-drag for one tenth of the speed, scroll and the arrow keys (when
+    /// focused) by `step`, ⌥-click to reset to `default`. The value stays on whole tenths of
+    /// `step`, and shows in `text-3` at `default`. Does nothing to a Readout that only shows
+    /// a value.
+    #[must_use]
+    pub fn adjustable(mut self, default: f32, step: f32) -> Self {
+        if let Some(editable) = &mut self.editable {
+            editable.adjustable = Some(Adjustable {
+                default,
+                step,
+                silent_below: None,
+            });
+        }
+        self
+    }
+
+    /// The adjustable Readout whose gestures go from `lowest` straight to silence, −∞ dB.
+    #[must_use]
+    pub fn silent_below(mut self, lowest: f32) -> Self {
+        if let Some(adjustable) = self
+            .editable
+            .as_mut()
+            .and_then(|editable| editable.adjustable.as_mut())
+        {
+            adjustable.silent_below = Some(lowest);
+        }
+        self
+    }
+
+    /// The Readout with its value in `signal` while what it shows is happening now, as the
+    /// transport's Position while a Pattern plays.
+    #[must_use]
+    pub fn live(self, live: bool) -> Self {
+        Self { live, ..self }
     }
 
     /// The Readout with its text placed by `align`.
@@ -170,10 +281,13 @@ impl Widget for Readout<'_> {
         };
         let size = vec2(width, tokens.size.control_h);
         // One that only shows a value is no control, so keyboard focus passes it by.
-        let sense = if self.editable.is_some() {
-            Sense::click()
-        } else {
-            Sense::hover()
+        let sense = match &self.editable {
+            Some(Editable {
+                adjustable: Some(_),
+                ..
+            }) => Sense::click_and_drag(),
+            Some(_) => Sense::click(),
+            None => Sense::hover(),
         };
         let (id, rect) = ui.allocate_space(size);
         let sense = if ui.data(|data| data.get_temp::<Typing>(id)).is_some() {
@@ -188,11 +302,27 @@ impl Widget for Readout<'_> {
             text,
             align,
             muted,
+            live,
             suffix,
             editable,
             ..
         } = self;
-        let Some(Editable { value, unit, range }) = editable else {
+        let ink = |muted: bool| {
+            if live {
+                kit.colors.signal
+            } else if muted {
+                kit.display.ink_dim
+            } else {
+                kit.display.ink
+            }
+        };
+        let Some(Editable {
+            value,
+            unit,
+            range,
+            adjustable,
+        }) = editable
+        else {
             if ui.is_rect_visible(rect) {
                 paint_box(ui, rect, kit.display.edge, None, &kit, tokens);
                 paint_text(
@@ -201,7 +331,7 @@ impl Widget for Readout<'_> {
                     &text,
                     suffix.as_deref(),
                     align,
-                    muted,
+                    ink(muted),
                     &kit,
                     tokens,
                 );
@@ -214,6 +344,7 @@ impl Widget for Readout<'_> {
         };
 
         let set = |value: &mut f32, typed: f32| {
+            let typed = adjustable.map_or(typed, |adjustable| adjustable.rounded(typed));
             let typed = typed.clamp(*range.start(), *range.end());
             let changed = typed != *value;
             *value = typed;
@@ -236,8 +367,30 @@ impl Widget for Readout<'_> {
             }
         }
 
+        let alt = adjustable.is_some() && ui.input(|input| input.modifiers.alt);
+        if let Some(adjustable) = adjustable {
+            let before = *value;
+            if response.dragged() {
+                *value = adjustable.dragged(ui, &response, before, &range, tokens);
+            }
+            if response.clicked() && alt {
+                *value = adjustable.default;
+            }
+            let arrows = EventFilter {
+                horizontal_arrows: true,
+                vertical_arrows: true,
+                ..EventFilter::default()
+            };
+            keep_arrows(ui, &response, arrows);
+            let steps = requested_steps(ui, &response);
+            if steps != 0.0 {
+                *value = adjustable.stepped(*value, steps, &range);
+            }
+            changed |= *value != before;
+        }
+
         let field = Self::field_id(id);
-        if response.double_clicked() {
+        if response.double_clicked() && !alt {
             Self::begin_typing(ui.ctx(), id, &unit.bare(*value), false);
         }
         let typing = ui.data(|data| data.get_temp::<Typing>(id));
@@ -333,7 +486,7 @@ impl Widget for Readout<'_> {
                 &unit.format(*value),
                 suffix.as_deref(),
                 align,
-                muted,
+                ink(adjustable.map_or(muted, |adjustable| *value == adjustable.default)),
                 &kit,
                 tokens,
             );
@@ -349,6 +502,10 @@ impl Widget for Readout<'_> {
         });
         ui.ctx().accesskit_node_builder(id, |node| {
             node.add_action(accesskit::Action::SetValue);
+            if adjustable.is_some() {
+                node.add_action(accesskit::Action::Increment);
+                node.add_action(accesskit::Action::Decrement);
+            }
         });
         response
     }
@@ -389,15 +546,10 @@ fn paint_text(
     text: &str,
     suffix: Option<&str>,
     align: ReadoutAlign,
-    muted: bool,
+    color: Color32,
     kit: &Kit,
     tokens: &Tokens,
 ) {
-    let color = if muted {
-        kit.display.ink_dim
-    } else {
-        kit.display.ink
-    };
     let mut job = tokens.text.value.job(text, color);
     if let Some(suffix) = suffix {
         job.append(suffix, 0.0, tokens.text.value.format(kit.colors.text_4));

@@ -68,6 +68,7 @@ impl App {
         self.engine_chops = chops_of(&project);
         self.engine_settings = settings_of(&project);
         self.draft = None;
+        self.transport_draft = None;
         let opened = AudioOutput::open(&self.host, &self.settings, |rate| {
             engine_pads_at(&project, &mut self.loaded, rate)
         });
@@ -75,6 +76,8 @@ impl App {
             Ok(audio) => self.audio = audio,
             Err(err) => {
                 tracing::error!("audio restart failed: {err:#}");
+                // The old output goes on: it may still play a Pattern of the old Project.
+                self.audio.stop_playback();
                 self.project_messages.push(format!(
                     "{} can't play the Project: {err:#}.",
                     self.audio.config().device
@@ -263,10 +266,12 @@ impl App {
         }
     }
 
-    /// Whether the Project has edits since it was last saved or opened, a Fader dragged
-    /// right now included.
+    /// Whether the Project has edits since it was last saved or opened, a Fader or a
+    /// Readout dragged right now included.
     fn has_unsaved_changes(&self) -> bool {
-        self.draft.is_some() || self.saved.as_ref() != Some(self.project.project())
+        self.draft.is_some()
+            || self.transport_draft.is_some()
+            || self.saved.as_ref() != Some(self.project.project())
     }
 
     /// Asks whether to save unsaved changes before they are discarded, and saves them if
@@ -291,14 +296,15 @@ impl App {
     }
 
     /// Does what the user answered about unsaved changes, and returns whether to go on
-    /// and discard those left. Save makes a Fader dragged right now an edit first, so its
-    /// value is saved; the other answers leave the drag as it is.
+    /// and discard those left. Save makes a Fader or a Readout dragged right now an edit
+    /// first, so its value is saved; the other answers leave the drag as it is.
     fn follow_save_changes(&mut self, answer: SaveChanges) -> bool {
         match answer {
             SaveChanges::Save => {
                 if let Some((pad, settings)) = self.draft.take() {
                     self.edit_pad_settings(pad, settings);
                 }
+                self.end_transport_drag();
                 self.save_project()
             }
             SaveChanges::DontSave => true,

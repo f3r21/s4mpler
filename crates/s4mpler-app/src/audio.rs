@@ -7,8 +7,8 @@ use anyhow::Context as _;
 use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
 use cpal::{FromSample, SampleFormat, SizedSample, SupportedStreamConfigRange};
 use s4mpler_engine::{
-    Engine, FrameCount, MAX_VOICES, PAD_COUNT, PadId, PadSettings, Pads, SampleRate, StereoBuffer,
-    Velocity,
+    Engine, EngineMonitor, FrameCount, MAX_VOICES, Metronome, PAD_COUNT, PadId, PadSettings, Pads,
+    Pattern, PatternTime, ProjectTempo, SampleRate, StereoBuffer, TickCount, Velocity,
 };
 
 use crate::settings::{BufferSize, Settings};
@@ -71,6 +71,18 @@ enum SourceCommand {
     Play(Arc<StereoBuffer>, FrameCount),
     /// Stops the Source where it is.
     Stop,
+}
+
+/// What the UI asks of the engine's sequencer.
+enum PlaybackCommand {
+    /// Plays the Pattern in a loop from its start, at a tempo.
+    PlayPattern(Pattern, ProjectTempo),
+    /// Stops what plays.
+    Stop,
+    /// Goes on at another tempo.
+    SetTempo(ProjectTempo),
+    /// Turns the Metronome on or off and sets its volume.
+    SetMetronome(Metronome),
 }
 
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
@@ -186,6 +198,23 @@ pub struct AudioOutput {
     source_origin: Arc<AtomicU64>,
     /// Sources the engine let go of, to drop here rather than on the audio thread.
     released_sources: rtrb::Consumer<Arc<StereoBuffer>>,
+    playback_commands: rtrb::Producer<PlaybackCommand>,
+    /// Plays and stops sent, wrapping, as [`s4mpler_engine::PlaybackReport::commands`]
+    /// counts them.
+    playbacks_sent: u32,
+    /// Whether the last of them was a play: a Pattern loops until it is stopped.
+    pattern_plays: bool,
+    /// The tempo last sent, with a play or alone.
+    tempo: Option<ProjectTempo>,
+    /// The Metronome last sent.
+    metronome: Option<Metronome>,
+    /// Patterns the engine let go of, to drop here rather than on the audio thread.
+    released_patterns: rtrb::Consumer<Pattern>,
+    /// Where playback is, in frames of the engine's output.
+    monitor: EngineMonitor,
+    /// The instant on the stream's clock, in nanoseconds, at which the engine's first
+    /// output frame would have played: it places the monitor's frames on that clock.
+    output_origin: Arc<AtomicU64>,
     chop_swaps: rtrb::Producer<ChopSwap>,
     /// Chops the engine let go of, to drop here rather than on the audio thread.
     released_chops: rtrb::Consumer<StereoBuffer>,
@@ -220,6 +249,12 @@ impl AudioOutput {
         let (released_sources_in, released_sources) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
         let source_report = Arc::new(AtomicU64::new(0));
         let source_origin = Arc::new(AtomicU64::new(0));
+        let (playback_commands, playback_queue) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
+        // Each play releases at most one Pattern, so this never fills while the UI drains it.
+        let (released_patterns_in, released_patterns) =
+            rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
+        let monitor = engine.monitor();
+        let output_origin = Arc::new(AtomicU64::new(0));
         let (chop_swaps, chop_swap_queue) = rtrb::RingBuffer::new(CHOP_QUEUE_CAPACITY);
         let (released_chops_in, released_chops) =
             rtrb::RingBuffer::new(RELEASED_CHOP_QUEUE_CAPACITY);
@@ -233,6 +268,10 @@ impl AudioOutput {
             source_report: Arc::clone(&source_report),
             source_origin: Arc::clone(&source_origin),
             released_sources: released_sources_in,
+            playback_commands: playback_queue,
+            released_patterns: released_patterns_in,
+            frames_rendered: 0,
+            output_origin: Arc::clone(&output_origin),
             channels: usize::from(config.channels),
             sample_rate: u128::from(config.sample_rate),
         };
@@ -269,6 +308,14 @@ impl AudioOutput {
             source_report,
             source_origin,
             released_sources,
+            playback_commands,
+            playbacks_sent: 0,
+            pattern_plays: false,
+            tempo: None,
+            metronome: None,
+            released_patterns,
+            monitor,
+            output_origin,
             chop_swaps,
             released_chops,
             errors,
@@ -362,8 +409,91 @@ impl AudioOutput {
         SourcePlayback::Playing(FrameCount(frames as usize))
     }
 
-    /// Drops the Sources and Chops the engine let go of.
+    /// Plays `pattern` in a loop at `tempo`, from its start at the next buffer the engine
+    /// renders, in place of what plays.
+    pub fn play_pattern(&mut self, pattern: Pattern, tempo: ProjectTempo) {
+        if self.send_playback(PlaybackCommand::PlayPattern(pattern, tempo)) {
+            self.playbacks_sent = self.playbacks_sent.wrapping_add(1);
+            self.pattern_plays = true;
+            self.tempo = Some(tempo);
+        }
+    }
+
+    /// Stops the Pattern: every Voice a Hit started enters release (M2-AC-24).
+    pub fn stop_playback(&mut self) {
+        if self.send_playback(PlaybackCommand::Stop) {
+            self.playbacks_sent = self.playbacks_sent.wrapping_add(1);
+            self.pattern_plays = false;
+        }
+    }
+
+    /// Whether a Pattern plays, from [`AudioOutput::play_pattern`] until
+    /// [`AudioOutput::stop_playback`].
+    pub fn pattern_plays(&self) -> bool {
+        self.pattern_plays
+    }
+
+    /// Makes the engine play at `tempo` from its next buffer. Does nothing when it does
+    /// already, so the app calls it every frame.
+    pub fn set_tempo(&mut self, tempo: ProjectTempo) {
+        if self.tempo != Some(tempo) && self.send_playback(PlaybackCommand::SetTempo(tempo)) {
+            self.tempo = Some(tempo);
+        }
+    }
+
+    /// Makes the Metronome play as `metronome` from the next buffer. Does nothing when it
+    /// does already, so the app calls it every frame.
+    pub fn set_metronome(&mut self, metronome: Metronome) {
+        if self.metronome != Some(metronome)
+            && self.send_playback(PlaybackCommand::SetMetronome(metronome))
+        {
+            self.metronome = Some(metronome);
+        }
+    }
+
+    /// Sends `command` and returns whether the queue had room for it.
+    fn send_playback(&mut self, command: PlaybackCommand) -> bool {
+        self.drop_released();
+        let sent = self.playback_commands.push(command).is_ok();
+        if !sent {
+            tracing::warn!("engine playback queue full; command dropped");
+        }
+        sent
+    }
+
+    /// Where in the playing Pattern, `length` long, the device plays now by the stream's
+    /// clock: the last position the engine reported, moved by the time between its frame and
+    /// now. `None` while no Pattern plays, and until the engine has started it.
+    pub fn pattern_position(&self, TickCount(length): TickCount) -> Option<PatternTime> {
+        let report = self.monitor.playback();
+        if report.commands != self.playbacks_sent {
+            return None;
+        }
+        let position = report.position?;
+        let tempo = self.tempo?;
+        // Read after the report, which is published with Release: at least as new as it.
+        let origin = i128::from(self.output_origin.load(Ordering::Relaxed));
+        let elapsed = self.stream.now().as_nanos() as i128 - origin;
+        let rate = i128::from(self.config.sample_rate.hz());
+        let nanos = NANOS_PER_SECOND as i128;
+        let playing = (elapsed * rate + nanos / 2).div_euclid(nanos);
+        // Negative when the buffers rendered last have not reached the output yet.
+        let ahead = playing - i128::from(position.reached_at.0);
+        let time = position.time.0 + ahead as f64 / rate as f64 * tempo.ticks_per_second();
+        if position.pass == 1 && time < 0.0 {
+            // Rendered, but not heard yet.
+            return Some(PatternTime(0.0));
+        }
+        // Before this pass, the end of the one before it is heard.
+        let length = f64::from(length);
+        let time = time.rem_euclid(length);
+        // A time just short of zero rounds to the length itself.
+        Some(PatternTime(if time < length { time } else { 0.0 }))
+    }
+
+    /// Drops the Sources, Patterns and Chops the engine let go of.
     pub fn drop_released(&mut self) {
+        while self.released_patterns.pop().is_ok() {}
         while self.released_sources.pop().is_ok() {}
         while self.released_chops.pop().is_ok() {}
     }
@@ -411,6 +541,11 @@ struct Renderer {
     source_report: Arc<AtomicU64>,
     source_origin: Arc<AtomicU64>,
     released_sources: rtrb::Producer<Arc<StereoBuffer>>,
+    playback_commands: rtrb::Consumer<PlaybackCommand>,
+    released_patterns: rtrb::Producer<Pattern>,
+    /// Frames the engine rendered, as [`s4mpler_engine::OutputFrame`] counts them.
+    frames_rendered: u64,
+    output_origin: Arc<AtomicU64>,
     channels: usize,
     /// The device's rate, in Hz.
     sample_rate: u128,
@@ -432,6 +567,19 @@ impl Renderer {
             if let Some(old) = self.engine.set_chop(pad, chop) {
                 // The queue holds what can come back between two drains by the UI.
                 release(&mut self.released_chops, old);
+            }
+        }
+        while let Ok(command) = self.playback_commands.pop() {
+            match command {
+                PlaybackCommand::PlayPattern(pattern, tempo) => {
+                    if let Some(old) = self.engine.play_pattern(pattern, tempo) {
+                        // The queue holds more than the UI ever leaves in it.
+                        release(&mut self.released_patterns, old);
+                    }
+                }
+                PlaybackCommand::Stop => self.engine.stop_playback(),
+                PlaybackCommand::SetTempo(tempo) => self.engine.set_tempo(tempo),
+                PlaybackCommand::SetMetronome(metronome) => self.engine.set_metronome(metronome),
             }
         }
         while let Ok(command) = self.commands.pop() {
@@ -456,16 +604,23 @@ impl Renderer {
             }
             self.source_commands_applied = (self.source_commands_applied + 1) % COMMAND_COUNT_WRAP;
         }
+        // The buffer's first frame plays at the playback instant.
+        let playback = info.timestamp().playback.as_nanos();
+        let origin_of = |frame: u64| {
+            playback.saturating_sub(u128::from(frame) * NANOS_PER_SECOND / self.sample_rate) as u64
+        };
+        // Before the engine reports this buffer, so no report is newer than its origin.
+        self.output_origin
+            .store(origin_of(self.frames_rendered), Ordering::Relaxed);
         if let Some((true, FrameCount(position))) = self.engine.source_position() {
-            // The buffer's first frame plays at the playback instant.
-            let played = position as u128 * NANOS_PER_SECOND / self.sample_rate;
-            let origin = info.timestamp().playback.as_nanos().saturating_sub(played);
-            self.source_origin.store(origin as u64, Ordering::Relaxed);
+            self.source_origin
+                .store(origin_of(position as u64), Ordering::Relaxed);
         }
         let mut stereo = [[0.0_f32; 2]; RENDER_STEP_FRAMES];
         for out in data.chunks_mut(RENDER_STEP_FRAMES * self.channels) {
             let stereo = &mut stereo[..out.len() / self.channels];
             self.engine.process(stereo);
+            self.frames_rendered += stereo.len() as u64;
             while let Some(old) = self.engine.released_chop() {
                 // The queue holds what can come back between two drains by the UI.
                 release(&mut self.released_chops, old);
