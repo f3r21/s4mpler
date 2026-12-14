@@ -2,7 +2,8 @@
 //! engine rate through rubato, the content hash a Project keeps for each Source, and
 //! the peak pyramid every waveform view draws from.
 //!
-//! No UI and no Project types live here (see `docs/specs/v1-overview.md`).
+//! No UI lives here, and of the Project's types only [`SourceFrames`] is used, for every
+//! position and length inside a Source (see `docs/specs/v1-overview.md`).
 
 mod convert;
 mod peaks;
@@ -10,6 +11,7 @@ mod peaks;
 use std::time::Duration;
 
 use s4mpler_engine::{SampleRate, StereoBuffer};
+use s4mpler_project::SourceFrames;
 use sha2::{Digest as _, Sha256};
 
 use convert::{Conversion, Converter, Job};
@@ -30,10 +32,10 @@ pub const MAX_SOURCE_DURATION: Duration = Duration::from_secs(15 * 60);
 #[derive(Debug, thiserror::Error)]
 pub enum DecodeError {
     /// The file lasts longer than [`MAX_SOURCE_DURATION`].
-    #[error("it lasts {frames} frames at {sample_rate} Hz, longer than 15 minutes")]
+    #[error("it lasts {} frames at {sample_rate} Hz, longer than 15 minutes", .frames.0)]
     TooLong {
-        /// Its length in frames.
-        frames: u64,
+        /// Its length.
+        frames: SourceFrames,
         /// Its frames per second.
         sample_rate: u32,
     },
@@ -172,8 +174,8 @@ impl SourceAudio {
 
     /// Length in frames.
     #[must_use]
-    pub fn frames(&self) -> u64 {
-        (self.samples.len() / self.channels) as u64
+    pub fn frames(&self) -> SourceFrames {
+        SourceFrames((self.samples.len() / self.channels) as u64)
     }
 
     /// The audio as the engine plays it: stereo at `rate`, converted by rubato's FFT
@@ -182,13 +184,13 @@ impl SourceAudio {
     #[must_use]
     pub fn playback_copy(&self, rate: SampleRate) -> StereoBuffer {
         let conversion = Conversion::new(self.sample_rate, rate.hz());
-        let frames = self.frames() as usize;
+        let frames = self.frames().0 as usize;
         if frames == 0 {
             return StereoBuffer::new(rate, Vec::new());
         }
         if conversion.is_identity() {
             return self
-                .stereo_range(0, self.frames())
+                .stereo_range(SourceFrames(0), self.frames())
                 .expect("the whole Source is a range of it");
         }
         // Converting is most of an import's time (NFR-4): segments of every channel
@@ -211,13 +213,12 @@ impl SourceAudio {
     }
 
     /// The frames from `start` up to `end`, stereo at the Source's own rate, a mono
-    /// Source on both channels: the audio of a Chop. `None` unless `start <= end <=`
+    /// Source on both channels. `None` unless `start <= end <=`
     /// [`SourceAudio::frames`].
-    #[must_use]
-    pub fn stereo_range(&self, start: u64, end: u64) -> Option<StereoBuffer> {
+    fn stereo_range(&self, start: SourceFrames, end: SourceFrames) -> Option<StereoBuffer> {
         let channels = self.channels;
-        let first = usize::try_from(start).ok()?.checked_mul(channels)?;
-        let last = usize::try_from(end).ok()?.checked_mul(channels)?;
+        let first = usize::try_from(start.0).ok()?.checked_mul(channels)?;
+        let last = usize::try_from(end.0).ok()?.checked_mul(channels)?;
         let samples = self.samples.get(first..last)?;
         let frames = samples
             .chunks_exact(channels)
@@ -235,8 +236,8 @@ impl SourceAudio {
 
     /// Frame `frame` with its channels mixed to one, from −1 to 1; `None` past the end.
     #[must_use]
-    pub fn mixed(&self, frame: u64) -> Option<f32> {
-        let first = usize::try_from(frame).ok()?.checked_mul(self.channels)?;
+    pub fn mixed(&self, frame: SourceFrames) -> Option<f32> {
+        let first = usize::try_from(frame.0).ok()?.checked_mul(self.channels)?;
         let samples = self.samples.get(first..first + self.channels)?;
         Some(samples.iter().sum::<f32>() / self.channels as f32)
     }
@@ -248,18 +249,24 @@ impl SourceAudio {
     /// mixed to one change sign across it or are zero on either side. The Source's own
     /// start and end are not crossings.
     #[must_use]
-    pub fn nearest_zero_crossing(&self, frame: u64, within: u64) -> Option<u64> {
+    pub fn nearest_zero_crossing(
+        &self,
+        SourceFrames(frame): SourceFrames,
+        SourceFrames(within): SourceFrames,
+    ) -> Option<SourceFrames> {
+        let mixed = |frame: u64| self.mixed(SourceFrames(frame));
         let is_crossing = |boundary: u64| {
-            let before = boundary.checked_sub(1).and_then(|frame| self.mixed(frame));
-            match (before, self.mixed(boundary)) {
+            let before = boundary.checked_sub(1).and_then(mixed);
+            match (before, mixed(boundary)) {
                 (Some(before), Some(after)) => before * after <= 0.0,
                 _ => false,
             }
         };
-        (0..=within).find_map(|distance| {
+        let nearest = (0..=within).find_map(|distance| {
             let earlier = frame.checked_sub(distance).filter(|&b| is_crossing(b));
             earlier.or_else(|| Some(frame + distance).filter(|&b| is_crossing(b)))
-        })
+        });
+        nearest.map(SourceFrames)
     }
 }
 
@@ -409,7 +416,7 @@ fn check_channels(count: usize) -> Result<(), DecodeError> {
 fn check_length(frames: u64, sample_rate: u32) -> Result<(), DecodeError> {
     if frames > MAX_SOURCE_DURATION.as_secs() * u64::from(sample_rate) {
         Err(DecodeError::TooLong {
-            frames,
+            frames: SourceFrames(frames),
             sample_rate,
         })
     } else {

@@ -186,8 +186,8 @@ impl App {
         let within = SNAP_DISTANCE.as_secs_f64() * f64::from(loaded.audio.sample_rate());
         loaded
             .audio
-            .nearest_zero_crossing(frame.0, within.round() as u64)
-            .map_or(frame, SourceFrames)
+            .nearest_zero_crossing(frame, SourceFrames(within.round() as u64))
+            .unwrap_or(frame)
     }
 
     /// The frames the Zoom shows: as last zoomed or scrolled, or framed anew on the

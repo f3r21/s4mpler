@@ -92,9 +92,9 @@ impl App {
             };
             let length = format!(
                 " / {}",
-                import::format_time(source.length.0, source.sample_rate)
+                import::format_time(source.length, source.sample_rate)
             );
-            let time = import::format_time(self.playhead.0, source.sample_rate);
+            let time = import::format_time(self.playhead, source.sample_rate);
             at_right(ui, |ui| {
                 let playing = self.transport == Transport::Playing;
                 let button = if playing {

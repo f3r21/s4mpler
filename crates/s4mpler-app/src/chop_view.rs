@@ -31,15 +31,15 @@ pub(crate) struct SourceWaveform<'a> {
 
 impl Waveform for SourceWaveform<'_> {
     fn length(&self) -> WaveFrame {
-        WaveFrame(self.audio.frames())
+        wave(self.audio.frames())
     }
 
     fn peaks(&self, start: f64, end: f64, columns: &mut [[f32; 2]]) {
         self.peaks.peaks(self.audio, start, end, columns);
     }
 
-    fn sample(&self, WaveFrame(frame): WaveFrame) -> f32 {
-        self.audio.mixed(frame).unwrap_or(0.0)
+    fn sample(&self, frame: WaveFrame) -> f32 {
+        self.audio.mixed(source_frame(frame)).unwrap_or(0.0)
     }
 }
 
@@ -237,7 +237,11 @@ pub(crate) fn show(
                 tokens.text.body.format(kit.colors.text),
             );
             // Times read in B612 Mono, as everywhere else in the view.
-            let span = format!("{} — {}", format_time(0, rate), format_time(length.0, rate));
+            let span = format!(
+                "{} — {}",
+                format_time(SourceFrames(0), rate),
+                format_time(source.length, rate)
+            );
             heading(
                 ui,
                 label,
@@ -378,8 +382,8 @@ fn selected_chop(
         let rate = source.sample_rate;
         let length = chop.end.0 - chop.start.0;
         let fields = [
-            ("START", format_time(chop.start.0, rate), chop.start.0),
-            ("END", format_time(chop.end.0, rate), chop.end.0),
+            ("START", format_time(chop.start, rate), chop.start.0),
+            ("END", format_time(chop.end, rate), chop.end.0),
             (
                 "LENGTH",
                 format_seconds(length as f64 / f64::from(rate.max(1)), 0, 3),

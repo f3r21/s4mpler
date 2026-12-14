@@ -532,7 +532,7 @@ impl App {
         self.loaded
             .values()
             .map(|loaded| {
-                let decoded = loaded.audio.frames() * loaded.audio.channels() as u64;
+                let decoded = loaded.audio.frames().0 * loaded.audio.channels() as u64;
                 let playback = loaded.playback.frames().len() as u64 * 2;
                 (decoded + playback) * size_of::<f32>() as u64
             })
