@@ -209,6 +209,8 @@ fn tab_reaches_every_control_of_the_play_view_in_both_directions() {
         (Role::TextInput, "Swing"),
         (Role::RadioButton, "1/16"),
         (Role::Grid, "Grid"),
+        (Role::Button, "PLAY SONG"),
+        (Role::Button, "ADD P01"),
     ] {
         expected_grid.push((role, name.to_owned()));
     }
@@ -236,6 +238,8 @@ fn tab_reaches_every_control_of_the_play_view_in_both_directions() {
         (Role::Button, "LOOP"),
         (Role::Button, "REVERSE"),
         (Role::RadioButton, "NONE"),
+        (Role::Button, "PLAY SONG"),
+        (Role::Button, "ADD P01"),
     ] {
         expected.push((role, name.to_owned()));
     }

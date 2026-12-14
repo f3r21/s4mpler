@@ -9,8 +9,8 @@ use s4mpler_ui::{
     BankMarker, Button, Choice, ChopMark, ChopStrip, ChopStripEntry, Fader, Glyph, Grid, GridHit,
     GridRow, GridState, GridSteps, GridTick, KeyCap, KeyLegend, LedToggle, Overview, OverviewState,
     Pad, PadDrop, PadPosition, PadSize, PadState, PadTone, PatternItem, PatternItemState, Readout,
-    Segmented, Select, SourceItem, SourceItemState, Unit, WaveFrame, Waveform, Zoom, ZoomState,
-    active_kit, tokens,
+    Segmented, Select, SongEntryBlock, SongEntryState, SourceItem, SourceItemState, Unit,
+    WaveFrame, Waveform, Zoom, ZoomState, active_kit, tokens,
 };
 
 /// Room a KeyLegend story is drawn in: the Chop View's keys, the most a view lists, in
@@ -50,6 +50,13 @@ fn source_item_story_size() -> egui::Vec2 {
 fn pattern_item_story_size() -> egui::Vec2 {
     let padding = 2.0 * tokens().space.s4;
     egui::vec2(tokens().component.pattern_list_w + padding, 78.0)
+}
+
+/// Room a SongEntryBlock story is drawn in: one block, plus padding. A gallery canvas, not a
+/// design value.
+fn song_entry_story_size() -> egui::Vec2 {
+    let padding = 2.0 * tokens().space.s4;
+    egui::vec2(tokens().component.song_entry_w + padding, 74.0)
 }
 
 /// One widget in one state.
@@ -115,6 +122,13 @@ pub enum StoryInput {
         /// The name being typed into it, and whether Return refused it; `None` while it
         /// shows its name.
         renaming: Option<(String, bool)>,
+        /// What the pointer does to it.
+        interaction: Interaction,
+    },
+    /// A block of the Song strip.
+    SongEntry {
+        /// What it shows.
+        state: SongEntryState,
         /// What the pointer does to it.
         interaction: Interaction,
     },
@@ -446,6 +460,24 @@ fn button_stories() -> Vec<Story> {
                 label: "Zoom in".to_owned(),
                 glyph: Some(Glyph::Plus),
                 shortcut: None,
+                ..transport.clone()
+            },
+        ),
+        story(
+            "button_glyph_arrow_left",
+            ButtonStory {
+                label: "Move left".to_owned(),
+                glyph: Some(Glyph::ArrowLeft),
+                shortcut: None,
+                ..transport.clone()
+            },
+        ),
+        story(
+            "button_glyph_arrow_right",
+            ButtonStory {
+                label: "Move right".to_owned(),
+                glyph: Some(Glyph::ArrowRight),
+                shortcut: None,
                 ..transport
             },
         ),
@@ -532,6 +564,11 @@ pub fn stories() -> Vec<Story> {
             "pattern_item_focused",
             "pattern_item",
             "Pattern 03, Break, 1 BAR · 7/8",
+        ),
+        (
+            "song_entry_focused",
+            "song_entry",
+            "Song Entry 02, Chorus, P02, ×2",
         ),
         ("readout_focused", "readout_showing", "CUTOFF"),
         ("overview_focused", "overview", "Overview"),
@@ -733,6 +770,35 @@ fn unfocused_stories() -> Vec<Story> {
                     ..pattern(1, "Verse", "2 BARS · 4/4")
                 },
                 Some(("", true)),
+                Interaction::None,
+            ),
+            song_entry("song_entry", chorus_entry(), Interaction::None),
+            song_entry("song_entry_hover", chorus_entry(), Interaction::Hover),
+            song_entry("song_entry_pressed", chorus_entry(), Interaction::Press),
+            song_entry(
+                "song_entry_selected",
+                SongEntryState {
+                    selected: true,
+                    ..chorus_entry()
+                },
+                Interaction::None,
+            ),
+            song_entry(
+                "song_entry_playing",
+                SongEntryState {
+                    playing: true,
+                    ..chorus_entry()
+                },
+                Interaction::None,
+            ),
+            song_entry(
+                "song_entry_long_name",
+                SongEntryState {
+                    number: 256,
+                    name: "Chorus with a long name".to_owned(),
+                    repeats: 99,
+                    ..chorus_entry()
+                },
                 Interaction::None,
             ),
             segmented(
@@ -1154,6 +1220,27 @@ fn pattern_item_with(
     }
 }
 
+/// A Song Entry that is neither selected nor playing.
+fn chorus_entry() -> SongEntryState {
+    SongEntryState {
+        number: 2,
+        name: "Chorus".to_owned(),
+        pattern: 2,
+        repeats: 2,
+        selected: false,
+        playing: false,
+    }
+}
+
+fn song_entry(name: &'static str, state: SongEntryState, interaction: Interaction) -> Story {
+    Story {
+        name,
+        component: "SongEntryBlock",
+        focus: None,
+        input: StoryInput::SongEntry { state, interaction },
+    }
+}
+
 fn segmented(name: &'static str, choices: Vec<Choice<String>>, value: &str) -> Story {
     Story {
         name,
@@ -1234,6 +1321,17 @@ impl Story {
                 let target = format!("Pattern {number:02}, {name}, {details}");
                 (*interaction, target)
             }
+            StoryInput::SongEntry { state, interaction } => {
+                let SongEntryState {
+                    number,
+                    name,
+                    pattern,
+                    repeats,
+                    ..
+                } = state;
+                let target = format!("Song Entry {number:02}, {name}, P{pattern:02}, ×{repeats}");
+                (*interaction, target)
+            }
             _ => return None,
         };
         (interaction != Interaction::None).then_some((interaction, target))
@@ -1248,6 +1346,7 @@ impl Story {
             StoryInput::Segmented { .. } | StoryInput::Select { .. } => CHOICE_STORY_SIZE,
             StoryInput::SourceItem(_) => source_item_story_size(),
             StoryInput::PatternItem { .. } => pattern_item_story_size(),
+            StoryInput::SongEntry { .. } => song_entry_story_size(),
             StoryInput::Button(_) => BUTTON_STORY_SIZE,
             StoryInput::Overview(_) => {
                 egui::vec2(WAVE_STORY_WIDTH, tokens().component.overview_h + 32.0)
@@ -1339,6 +1438,10 @@ impl Story {
                         }
                         None => {}
                     }
+                }
+                StoryInput::SongEntry { state, .. } => {
+                    let id = ui.unique_id().with("song entry");
+                    ui.add(SongEntryBlock::new(id, state));
                 }
                 StoryInput::Button(story) => {
                     ui.add(story.button());
@@ -1454,6 +1557,15 @@ impl Story {
                 ui.checkbox(&mut state.next, "Next");
                 edit_typing(ui, renaming);
             }
+            StoryInput::SongEntry { state, .. } => {
+                ui.add(egui::DragValue::new(&mut state.number).prefix("Number "));
+                ui.label("Name");
+                ui.text_edit_singleline(&mut state.name);
+                ui.add(egui::DragValue::new(&mut state.pattern).prefix("Pattern "));
+                ui.add(egui::DragValue::new(&mut state.repeats).prefix("Repeats "));
+                ui.checkbox(&mut state.selected, "Selected");
+                ui.checkbox(&mut state.playing, "Playing");
+            }
             StoryInput::Button(story) => {
                 ui.label("Label");
                 ui.text_edit_singleline(&mut story.label);
@@ -1464,6 +1576,10 @@ impl Story {
                     ui.radio_value(&mut story.glyph, Some(Glyph::Stop), "Stop");
                     ui.radio_value(&mut story.glyph, Some(Glyph::Minus), "Minus");
                     ui.radio_value(&mut story.glyph, Some(Glyph::Plus), "Plus");
+                    let arrows = [(Glyph::ArrowLeft, "Left"), (Glyph::ArrowRight, "Right")];
+                    for (glyph, name) in arrows {
+                        ui.radio_value(&mut story.glyph, Some(glyph), name);
+                    }
                 });
                 ui.checkbox(&mut story.latched, "Latched");
                 ui.checkbox(&mut story.danger, "Danger");

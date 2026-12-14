@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use s4mpler_engine::{Pads, SampleRate, StereoBuffer};
-use s4mpler_project::{Bank, Chop, PadId, PadSettings, Pattern, Project, ProjectTempo, SourceId};
+use s4mpler_project::{
+    Bank, Chop, PadId, PadSettings, Pattern, Project, ProjectTempo, Repeats, SourceId,
+};
 
 use crate::LoadedSource;
 
@@ -112,6 +114,11 @@ pub(crate) fn engine_settings(settings: &PadSettings) -> s4mpler_engine::PadSett
 pub(crate) fn engine_tempo(tempo: ProjectTempo) -> s4mpler_engine::ProjectTempo {
     s4mpler_engine::ProjectTempo::from_tenths(tempo.tenths())
         .expect("both tempos go from 40 to 250 BPM")
+}
+
+/// The repeats of a Song Entry as the engine plays them.
+pub(crate) fn engine_repeats(repeats: Repeats) -> s4mpler_engine::Repeats {
+    s4mpler_engine::Repeats::new(repeats.get()).expect("both repeat 1 to 99 times")
 }
 
 /// `pattern` as the engine plays it. Allocates: never on the audio thread.

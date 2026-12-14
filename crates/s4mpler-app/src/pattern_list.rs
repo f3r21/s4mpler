@@ -212,7 +212,7 @@ impl App {
             .expect("the current Pattern is one of the Project after every edit")
     }
 
-    fn pattern_index(&self, id: PatternId) -> Option<usize> {
+    pub(crate) fn pattern_index(&self, id: PatternId) -> Option<usize> {
         let mut patterns = self.project.project().patterns().iter();
         patterns.position(|pattern| pattern.id == id)
     }
@@ -223,6 +223,7 @@ impl App {
     pub(crate) fn follow_project_patterns(&mut self, at: usize, before: Pattern) {
         self.patterns.keep_to(self.project.project(), at, before);
         self.play_patterns();
+        self.follow_song();
     }
 
     /// Keeps the engine and the list in step: the queued Pattern becomes the current one when
@@ -234,7 +235,7 @@ impl App {
             return;
         }
         let project = self.project.project();
-        if let Some(number) = self.audio.started_pattern() {
+        if let Some(number) = self.audio.started() {
             self.patterns.start_queued(number, project);
         }
         if self.patterns.next.is_some() {

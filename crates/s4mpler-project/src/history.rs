@@ -86,6 +86,18 @@ impl OpenProject {
         Ok(Some(hit))
     }
 
+    /// The edit [`OpenProject::undo`] undoes next, if any.
+    #[must_use]
+    pub fn next_undo(&self) -> Option<&Edit> {
+        self.undo.back().map(|(edit, _)| edit)
+    }
+
+    /// The edit [`OpenProject::redo`] redoes next, if any.
+    #[must_use]
+    pub fn next_redo(&self) -> Option<&Edit> {
+        self.redo.last()
+    }
+
     /// Undoes the most recent edit. Returns `false` when there is none.
     pub fn undo(&mut self) -> bool {
         let Some((edit, undo)) = self.undo.pop_back() else {

@@ -13,6 +13,7 @@ mod kit;
 mod led_toggle;
 mod pattern_item;
 mod readout;
+mod song_entry_block;
 mod source_item;
 mod style;
 mod tokens;
@@ -35,6 +36,7 @@ pub use kit::{
 pub use led_toggle::LedToggle;
 pub use pattern_item::{PatternItem, PatternItemResponse, PatternItemState};
 pub use readout::{Readout, ReadoutAlign};
+pub use song_entry_block::{SongEntryBlock, SongEntryState};
 pub use source_item::{SourceItem, SourceItemState};
 pub use tokens::{
     ComponentSizes, Radius, Sizes, Spacing, Tokens, TypeStyle, TypeStyles, Typeface, tokens,

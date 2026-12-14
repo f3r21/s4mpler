@@ -8,8 +8,8 @@ use cpal::traits::{DeviceTrait as _, HostTrait as _, StreamTrait as _};
 use cpal::{FromSample, SampleFormat, SizedSample, SupportedStreamConfigRange};
 use s4mpler_engine::{
     Engine, EngineMonitor, FrameCount, MAX_VOICES, Metronome, PAD_COUNT, PadId, PadSettings, Pads,
-    Pattern, PatternTime, PlaybackPosition, ProjectTempo, SampleRate, StereoBuffer, TickCount,
-    Velocity,
+    Pattern, PatternTime, PlaybackPosition, ProjectTempo, SampleRate, Song, SongProgress,
+    StereoBuffer, TickCount, Velocity,
 };
 
 use crate::settings::{BufferSize, Settings};
@@ -43,6 +43,8 @@ const RELEASED_CHOP_QUEUE_CAPACITY: usize = CHOP_QUEUE_CAPACITY + 2 * MAX_VOICES
 /// Patterns waiting to be dropped by the UI: one per command the UI sent since it last
 /// drained the queue, plus the two the engine holds, the playing and the queued one.
 const RELEASED_PATTERN_QUEUE_CAPACITY: usize = COMMAND_QUEUE_CAPACITY + 2;
+/// Songs waiting to be dropped by the UI, counted as [`RELEASED_PATTERN_QUEUE_CAPACITY`] is.
+const RELEASED_SONG_QUEUE_CAPACITY: usize = COMMAND_QUEUE_CAPACITY + 2;
 /// Stream errors waiting to be logged; a full queue drops new ones.
 const ERROR_QUEUE_CAPACITY: usize = 64;
 /// Frames the engine renders per step of the audio callback, into a buffer on the
@@ -83,6 +85,10 @@ enum PlaybackCommand {
     PlayPattern(Pattern, ProjectTempo),
     /// Plays the Pattern from the end of the current pass.
     QueuePattern(Pattern),
+    /// Plays the Song once from the Song Entry at an index, at a tempo.
+    PlaySong(Song, usize, ProjectTempo),
+    /// Plays the edited Patterns of the Song from the next pass.
+    QueueSong(Song),
     /// Stops what plays.
     Stop,
     /// Goes on at another tempo.
@@ -90,6 +96,21 @@ enum PlaybackCommand {
     /// Turns the Metronome on or off and sets its volume.
     SetMetronome(Metronome),
 }
+
+/// What plays, as the last command sent says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Playing {
+    Nothing,
+    Pattern,
+    Song,
+}
+
+/// The Song report when the engine says nothing of the Song.
+const SONG_SILENT: u32 = 0;
+/// The Song report when the Song ended by itself.
+const SONG_ENDED: u32 = 1;
+/// The Song report of the first Song Entry; those of the others follow.
+const SONG_ENTRY: u32 = 2;
 
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
 
@@ -111,6 +132,15 @@ pub enum SourcePlayback {
     Playing(FrameCount),
     /// The Source is stopped at this frame, at the engine rate.
     Stopped(FrameCount),
+}
+
+/// Where the Song is, as [`AudioOutput::song_progress`] reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SongEntryProgress {
+    /// The index of the Song Entry that plays, in the Song as it started.
+    Playing(usize),
+    /// The Song ended by itself.
+    Ended,
 }
 
 /// What an output stream plays at.
@@ -205,24 +235,32 @@ pub struct AudioOutput {
     /// Sources the engine let go of, to drop here rather than on the audio thread.
     released_sources: rtrb::Consumer<Arc<StereoBuffer>>,
     playback_commands: rtrb::Producer<PlaybackCommand>,
-    /// Plays, queued Patterns and stops sent, wrapping, as
+    /// Plays, queued Patterns and Songs, and stops sent, wrapping, as
     /// [`s4mpler_engine::PlaybackReport::commands`] counts them.
     playbacks_sent: u32,
     /// How many of them there were with the last play or stop.
     playback_changed: u32,
-    /// Whether that was a play: a Pattern loops until it is stopped.
-    pattern_plays: bool,
+    /// What that made play: a Pattern until it is stopped, the Song also until the app saw it
+    /// end ([`AudioOutput::song_progress`]).
+    playing: Playing,
     /// The tempo last sent, with a play or alone.
     tempo: Option<ProjectTempo>,
     /// The Metronome last sent.
     metronome: Option<Metronome>,
     /// Patterns the engine let go of, to drop here rather than on the audio thread.
     released_patterns: rtrb::Consumer<Pattern>,
+    /// Songs the engine let go of, to drop here rather than on the audio thread.
+    released_songs: rtrb::Consumer<Song>,
     /// Where playback is, in frames of the engine's output.
     monitor: EngineMonitor,
-    /// Which Pattern the engine plays and since which pass, packed by
-    /// [`Renderer::report_started_pattern`].
-    started_pattern: Arc<AtomicU64>,
+    /// Which Pattern or Song the engine plays and since which pass, packed by
+    /// [`Renderer::report_started`].
+    started: Arc<AtomicU64>,
+    /// Which Song Entry plays, packed by [`Renderer::report_song`].
+    song_report: Arc<AtomicU64>,
+    /// The output frame by which the Song ended, when the report says that it did: the end of
+    /// the buffer it ended in.
+    song_ended_at: Arc<AtomicU64>,
     /// The instant on the stream's clock, in nanoseconds, at which the engine's first
     /// output frame would have played: it places the monitor's frames on that clock.
     output_origin: Arc<AtomicU64>,
@@ -264,8 +302,12 @@ impl AudioOutput {
         // Every Pattern sent comes back once, so this never fills while the UI drains it.
         let (released_patterns_in, released_patterns) =
             rtrb::RingBuffer::new(RELEASED_PATTERN_QUEUE_CAPACITY);
+        let (released_songs_in, released_songs) =
+            rtrb::RingBuffer::new(RELEASED_SONG_QUEUE_CAPACITY);
         let monitor = engine.monitor();
-        let started_pattern = Arc::new(AtomicU64::new(0));
+        let started = Arc::new(AtomicU64::new(0));
+        let song_report = Arc::new(AtomicU64::new(0));
+        let song_ended_at = Arc::new(AtomicU64::new(0));
         let output_origin = Arc::new(AtomicU64::new(0));
         let (chop_swaps, chop_swap_queue) = rtrb::RingBuffer::new(CHOP_QUEUE_CAPACITY);
         let (released_chops_in, released_chops) =
@@ -283,8 +325,11 @@ impl AudioOutput {
             released_sources: released_sources_in,
             playback_commands: playback_queue,
             released_patterns: released_patterns_in,
+            released_songs: released_songs_in,
             monitor: engine_monitor,
-            started_pattern: Arc::clone(&started_pattern),
+            started: Arc::clone(&started),
+            song_report: Arc::clone(&song_report),
+            song_ended_at: Arc::clone(&song_ended_at),
             frames_rendered: 0,
             output_origin: Arc::clone(&output_origin),
             channels: usize::from(config.channels),
@@ -326,12 +371,15 @@ impl AudioOutput {
             playback_commands,
             playbacks_sent: 0,
             playback_changed: 0,
-            pattern_plays: false,
+            playing: Playing::Nothing,
             tempo: None,
             metronome: None,
             released_patterns,
+            released_songs,
             monitor,
-            started_pattern,
+            started,
+            song_report,
+            song_ended_at,
             output_origin,
             chop_swaps,
             released_chops,
@@ -430,29 +478,57 @@ impl AudioOutput {
     /// renders, in place of what plays.
     pub fn play_pattern(&mut self, pattern: Pattern, tempo: ProjectTempo) {
         if self.send_playback(PlaybackCommand::PlayPattern(pattern, tempo)) {
-            self.playbacks_sent = self.playbacks_sent.wrapping_add(1);
-            self.playback_changed = self.playbacks_sent;
-            self.pattern_plays = true;
+            self.count_change(Playing::Pattern);
             self.tempo = Some(tempo);
         }
     }
 
-    /// Plays `pattern` from the end of the pass that plays, in place of any that still waits
-    /// then (M2-AC-14). Returns the number [`AudioOutput::started_pattern`] knows it by, or
-    /// `None` when it can't be sent.
-    pub fn queue_pattern(&mut self, pattern: Pattern) -> Option<u32> {
-        self.send_playback(PlaybackCommand::QueuePattern(pattern))
-            .then(|| {
-                self.playbacks_sent = self.playbacks_sent.wrapping_add(1);
-                self.playbacks_sent
-            })
+    /// Plays `song` once at `tempo`, from its Song Entry at index `from`, at the next buffer
+    /// the engine renders, in place of what plays. `song` has an entry there: the engine never
+    /// reports the end of a Song with nothing to play. Returns whether it could be sent.
+    pub fn play_song(&mut self, song: Song, from: usize, tempo: ProjectTempo) -> bool {
+        let sent = self.send_playback(PlaybackCommand::PlaySong(song, from, tempo));
+        if sent {
+            self.count_change(Playing::Song);
+            self.tempo = Some(tempo);
+        }
+        sent
     }
 
-    /// The number of the last queued Pattern that the device has started to play, by the
-    /// stream's clock. One that was never queued, as from [`AudioOutput::play_pattern`], has
-    /// a number that no queued one has.
-    pub fn started_pattern(&self) -> Option<u32> {
-        let started = self.started_pattern.load(Ordering::Acquire);
+    /// Counts the play or the stop just sent, after which `playing` plays.
+    fn count_change(&mut self, playing: Playing) {
+        self.playbacks_sent = self.playbacks_sent.wrapping_add(1);
+        self.playback_changed = self.playbacks_sent;
+        self.playing = playing;
+    }
+
+    /// Plays `pattern` from the end of the pass that plays, in place of any that still waits
+    /// then (M2-AC-14). Returns the number [`AudioOutput::started`] knows it by, or `None`
+    /// when it can't be sent.
+    pub fn queue_pattern(&mut self, pattern: Pattern) -> Option<u32> {
+        self.send_queued(PlaybackCommand::QueuePattern(pattern))
+    }
+
+    /// Plays the edited Patterns of `song` from the next pass of the Song that plays. `song`
+    /// has the entries that Song started with, in the same order
+    /// ([`s4mpler_engine::Engine::queue_song`]). Returns what [`AudioOutput::queue_pattern`]
+    /// does.
+    pub fn queue_song(&mut self, song: Song) -> Option<u32> {
+        self.send_queued(PlaybackCommand::QueueSong(song))
+    }
+
+    fn send_queued(&mut self, command: PlaybackCommand) -> Option<u32> {
+        self.send_playback(command).then(|| {
+            self.playbacks_sent = self.playbacks_sent.wrapping_add(1);
+            self.playbacks_sent
+        })
+    }
+
+    /// The number of the last queued Pattern or Song that the device has started to play, by
+    /// the stream's clock. One that was never queued, as from [`AudioOutput::play_pattern`],
+    /// has a number that no queued one has.
+    pub fn started(&self) -> Option<u32> {
+        let started = self.started.load(Ordering::Acquire);
         let (number, pass) = ((started >> u32::BITS) as u32, started as u32);
         // Read after it, so at least as new.
         let report = self.monitor.playback();
@@ -462,6 +538,39 @@ impl AudioOutput {
             .then_some(number)
     }
 
+    /// Which Song Entry the device plays, by the stream's clock, or that the Song ended.
+    /// `None` when there is nothing new to say: the engine has not started the Song yet, or
+    /// what it reports is not heard yet. Once this says that the Song ended, nothing
+    /// plays any more.
+    pub fn song_progress(&mut self) -> Option<SongEntryProgress> {
+        if self.playing != Playing::Song {
+            return None;
+        }
+        let report = self.song_report.load(Ordering::Acquire);
+        // One of the Song before must not end this one.
+        if !self.is_of_this_playback((report >> u32::BITS) as u32) {
+            return None;
+        }
+        match report as u32 {
+            SONG_SILENT => None,
+            SONG_ENDED => {
+                // Read after the report's Acquire: the frame written with it.
+                let ended_at = self.song_ended_at.load(Ordering::Relaxed);
+                if self.frames_since(ended_at) < 0 {
+                    return None;
+                }
+                self.playing = Playing::Nothing;
+                Some(SongEntryProgress::Ended)
+            }
+            entry => {
+                // Read after it, so at least as new.
+                let position = self.monitor.playback().position?;
+                let heard = position.pass == 1 || self.time_now(&position)? >= 0.0;
+                heard.then_some(SongEntryProgress::Playing((entry - SONG_ENTRY) as usize))
+            }
+        }
+    }
+
     /// Whether the engine counted `commands` after it applied the last play or stop. A queued
     /// Pattern it has yet to apply changes nothing about where playback is.
     fn is_of_this_playback(&self, commands: u32) -> bool {
@@ -469,19 +578,28 @@ impl AudioOutput {
         pending <= self.playbacks_sent.wrapping_sub(self.playback_changed)
     }
 
-    /// Stops the Pattern: every Voice a Hit started enters release (M2-AC-24).
+    /// Stops the Pattern or the Song: every Voice a Hit started enters release (M2-AC-24).
     pub fn stop_playback(&mut self) {
         if self.send_playback(PlaybackCommand::Stop) {
-            self.playbacks_sent = self.playbacks_sent.wrapping_add(1);
-            self.playback_changed = self.playbacks_sent;
-            self.pattern_plays = false;
+            self.count_change(Playing::Nothing);
         }
     }
 
-    /// Whether a Pattern plays, from [`AudioOutput::play_pattern`] until
+    /// Whether a Pattern or the Song plays.
+    pub fn plays(&self) -> bool {
+        self.playing != Playing::Nothing
+    }
+
+    /// Whether a Pattern plays, from [`AudioOutput::play_pattern`] until another play or
     /// [`AudioOutput::stop_playback`].
     pub fn pattern_plays(&self) -> bool {
-        self.pattern_plays
+        self.playing == Playing::Pattern
+    }
+
+    /// Whether the Song plays, from [`AudioOutput::play_song`] until another play,
+    /// [`AudioOutput::stop_playback`], or [`AudioOutput::song_progress`] says it ended.
+    pub fn song_plays(&self) -> bool {
+        self.playing == Playing::Song
     }
 
     /// Makes the engine play at `tempo` from its next buffer. Does nothing when it does
@@ -514,13 +632,16 @@ impl AudioOutput {
 
     /// Where in the pass that sounds, `length` long, the device plays now by the stream's
     /// clock: the last position the engine reported, moved by the time between its frame and
-    /// now. `None` while no Pattern plays, and until the engine has started it.
+    /// now. `None` while neither a Pattern nor the Song plays, and until the engine has
+    /// started it.
     pub fn pattern_position(&self, TickCount(length): TickCount) -> Option<PatternTime> {
         let report = self.monitor.playback();
         if !self.is_of_this_playback(report.commands) {
             return None;
         }
-        let position = report.position?;
+        let Some(position) = report.position else {
+            return self.time_to_song_end(length);
+        };
         let time = self.time_now(&position)?;
         if position.pass == 1 && time < 0.0 {
             // Rendered, but not heard yet.
@@ -533,23 +654,43 @@ impl AudioOutput {
         Some(PatternTime(if time < length { time } else { 0.0 }))
     }
 
+    /// Where in the Song's last pass, `length` ticks long, the device plays now, once the
+    /// engine rendered its end; `None` when that end is heard too, and for anything else.
+    fn time_to_song_end(&self, length: u32) -> Option<PatternTime> {
+        let ended = self.song_report.load(Ordering::Acquire) as u32 == SONG_ENDED;
+        if !ended || self.playing != Playing::Song {
+            return None;
+        }
+        let ahead = self.frames_since(self.song_ended_at.load(Ordering::Relaxed));
+        let seconds = ahead as f64 / f64::from(self.config.sample_rate.hz());
+        let time = seconds * self.tempo?.ticks_per_second();
+        (time < 0.0).then(|| PatternTime((f64::from(length) + time).max(0.0)))
+    }
+
     /// The time the device plays now by the stream's clock, in ticks from the start of the
     /// pass of `position`: negative while that pass is rendered but not heard yet.
     fn time_now(&self, position: &PlaybackPosition) -> Option<f64> {
         let tempo = self.tempo?;
+        // Negative when the buffers rendered last have not reached the output yet.
+        let ahead = self.frames_since(position.reached_at.0);
+        let rate = f64::from(self.config.sample_rate.hz());
+        Some(position.time.0 + ahead as f64 / rate * tempo.ticks_per_second())
+    }
+
+    /// The frames from output frame `frame`, which a report told of, to the one the device
+    /// plays now by the stream's clock: negative while `frame` is not heard yet.
+    fn frames_since(&self, frame: u64) -> i128 {
         // Read after the report, which is published with Release: at least as new as it.
         let origin = i128::from(self.output_origin.load(Ordering::Relaxed));
         let elapsed = self.stream.now().as_nanos() as i128 - origin;
         let rate = i128::from(self.config.sample_rate.hz());
         let nanos = NANOS_PER_SECOND as i128;
-        let playing = (elapsed * rate + nanos / 2).div_euclid(nanos);
-        // Negative when the buffers rendered last have not reached the output yet.
-        let ahead = playing - i128::from(position.reached_at.0);
-        Some(position.time.0 + ahead as f64 / rate as f64 * tempo.ticks_per_second())
+        (elapsed * rate + nanos / 2).div_euclid(nanos) - i128::from(frame)
     }
 
-    /// Drops the Sources, Patterns and Chops the engine let go of.
+    /// Drops the Sources, Patterns, Songs and Chops the engine let go of.
     pub fn drop_released(&mut self) {
+        while self.released_songs.pop().is_ok() {}
         while self.released_patterns.pop().is_ok() {}
         while self.released_sources.pop().is_ok() {}
         while self.released_chops.pop().is_ok() {}
@@ -600,8 +741,11 @@ struct Renderer {
     released_sources: rtrb::Producer<Arc<StereoBuffer>>,
     playback_commands: rtrb::Consumer<PlaybackCommand>,
     released_patterns: rtrb::Producer<Pattern>,
+    released_songs: rtrb::Producer<Song>,
     monitor: EngineMonitor,
-    started_pattern: Arc<AtomicU64>,
+    started: Arc<AtomicU64>,
+    song_report: Arc<AtomicU64>,
+    song_ended_at: Arc<AtomicU64>,
     /// Frames the engine rendered, as [`s4mpler_engine::OutputFrame`] counts them.
     frames_rendered: u64,
     output_origin: Arc<AtomicU64>,
@@ -639,6 +783,16 @@ impl Renderer {
                 PlaybackCommand::QueuePattern(pattern) => {
                     if let Some(old) = self.engine.queue_pattern(pattern) {
                         release(&mut self.released_patterns, old);
+                    }
+                }
+                PlaybackCommand::PlaySong(song, from, tempo) => {
+                    if let Some(old) = self.engine.play_song(song, from, tempo) {
+                        release(&mut self.released_songs, old);
+                    }
+                }
+                PlaybackCommand::QueueSong(song) => {
+                    if let Some(old) = self.engine.queue_song(song) {
+                        release(&mut self.released_songs, old);
                     }
                 }
                 PlaybackCommand::Stop => self.engine.stop_playback(),
@@ -685,9 +839,13 @@ impl Renderer {
             let stereo = &mut stereo[..out.len() / self.channels];
             self.engine.process(stereo);
             self.frames_rendered += stereo.len() as u64;
-            self.report_started_pattern();
+            self.report_started();
+            self.report_song();
             while let Some(old) = self.engine.released_pattern() {
                 release(&mut self.released_patterns, old);
+            }
+            while let Some(old) = self.engine.released_song() {
+                release(&mut self.released_songs, old);
             }
             while let Some(old) = self.engine.released_chop() {
                 // The queue holds what can come back between two drains by the UI.
@@ -708,20 +866,39 @@ impl Renderer {
         self.report_source();
     }
 
-    /// Publishes which Pattern plays, for [`AudioOutput::started_pattern`]: the
+    /// Publishes which Pattern or Song plays, for [`AudioOutput::started`]: the
     /// number of the command that played or queued it, above the pass it started in. Called after
-    /// every step, so a Pattern queued later never hides that this one started.
-    fn report_started_pattern(&self) {
+    /// every step, so one queued later never hides that this one started.
+    fn report_started(&self) {
         let report = self.monitor.playback();
         let Some(position) = report.position.filter(|position| !position.queued) else {
             return;
         };
         // Nothing waits, so the last command applied is the one that plays.
         let number = u64::from(report.commands);
-        if self.started_pattern.load(Ordering::Relaxed) >> u32::BITS != number {
+        if self.started.load(Ordering::Relaxed) >> u32::BITS != number {
             let started = number << u32::BITS | u64::from(position.pass);
-            self.started_pattern.store(started, Ordering::Release);
+            self.started.store(started, Ordering::Release);
         }
+    }
+
+    /// Publishes where the Song is, for [`AudioOutput::song_progress`]: the count of applied
+    /// playback commands, above the Song Entry that plays or that the Song ended.
+    fn report_song(&self) {
+        let progress = match self.engine.song_progress() {
+            None => SONG_SILENT,
+            Some(SongProgress::Ended) => SONG_ENDED,
+            // A Song has far fewer entries.
+            Some(SongProgress::Playing { entry, .. }) => SONG_ENTRY + entry as u32,
+        };
+        let ended = self.song_report.load(Ordering::Relaxed) as u32 == SONG_ENDED;
+        if progress == SONG_ENDED && !ended {
+            self.song_ended_at
+                .store(self.frames_rendered, Ordering::Relaxed);
+        }
+        let commands = self.monitor.playback().commands;
+        let report = u64::from(commands) << u32::BITS | u64::from(progress);
+        self.song_report.store(report, Ordering::Release);
     }
 
     /// Publishes where the Source player is, for [`AudioOutput::source_playback`]: the

@@ -23,6 +23,10 @@ pub enum Glyph {
     Minus,
     /// A cross of two bars: zoom in.
     Plus,
+    /// An arrow pointing left.
+    ArrowLeft,
+    /// An arrow pointing right.
+    ArrowRight,
 }
 
 /// A rectangular, capitalised command button (`design/components/Button.md`). Click
@@ -163,6 +167,19 @@ fn paint_glyph(ui: &Ui, rect: Rect, glyph: Glyph, color: Color32, radius: f32) {
                 let up = Rect::from_center_size(rect.center(), vec2(bar, rect.height()));
                 ui.painter().rect_filled(up, corner(radius), color);
             }
+        }
+        Glyph::ArrowLeft | Glyph::ArrowRight => {
+            let stroke = Stroke::new(tokens().size.stroke_strong, color);
+            let (tail, tip, back) = if glyph == Glyph::ArrowRight {
+                (rect.left_center(), rect.right_center(), -1.0)
+            } else {
+                (rect.right_center(), rect.left_center(), 1.0)
+            };
+            ui.painter().line_segment([tail, tip], stroke);
+            let barb = rect.height() / 3.0;
+            let barbs = [-barb, barb].map(|y| tip + vec2(back * barb, y));
+            ui.painter()
+                .add(Shape::line(vec![barbs[0], tip, barbs[1]], stroke));
         }
     }
 }
