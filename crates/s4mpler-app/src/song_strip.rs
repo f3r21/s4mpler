@@ -1,7 +1,7 @@
 //! The Song strip at the bottom of the Play View (`design/screens/m2/play-view.png`): the
 //! Song Entries, the commands that arrange them, Play Song and Play from Entry.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use eframe::egui::{self, Stroke};
 use s4mpler_project::{
@@ -14,23 +14,24 @@ use crate::engine_mapping::{engine_pattern, engine_repeats, engine_tempo};
 use crate::panels::at_right;
 use crate::{App, PLAYHEAD_REFRESH};
 
-/// Tells a Song Entry from every other one, also from its equals, wherever it moves and when
-/// an undo brings it back. The Project knows an entry only by its place.
+/// Tells a Song Entry or a Pattern from every other one, also from its equals, wherever it
+/// moves and when an undo brings it back. The Project knows an entry only by its place, and
+/// gives the id of a deleted Pattern to a new one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct EntryKey(u64);
+struct Key(u64);
 
 /// What the Song strip knows besides the Project's Song. Not saved in the Project.
 #[derive(Debug)]
 pub(crate) struct SongStrip {
     entries: Entries,
-    /// Those before each edit that can be undone and that changed which entries there are or
-    /// their order ([`changes_entries`]), oldest first.
+    /// Those before each edit that can be undone and that changed them ([`changes_entries`]),
+    /// oldest first.
     undo: Vec<Entries>,
     /// Those before each undo of such an edit, the most recent last.
     redo: Vec<Entries>,
     next_key: u64,
     /// The Song Entry the strip scrolls to, once.
-    reveal: Option<EntryKey>,
+    reveal: Option<Key>,
     /// What the engine plays; `None` while the Song doesn't play.
     playing: Option<PlayingSong>,
 }
@@ -38,9 +39,11 @@ pub(crate) struct SongStrip {
 #[derive(Clone, Debug)]
 struct Entries {
     /// One per Song Entry of the Project, in the same order.
-    keys: Vec<EntryKey>,
+    keys: Vec<Key>,
     /// One of `keys`.
-    selected: Option<EntryKey>,
+    selected: Option<Key>,
+    /// One per Pattern of the Project.
+    patterns: BTreeMap<PatternId, Key>,
 }
 
 /// The Patterns of a Song, by their id.
@@ -51,7 +54,7 @@ type Patterns = BTreeMap<PatternId, Pattern>;
 struct PlayingSong {
     /// The entries it started with, those moved or removed since included: the engine takes
     /// edited Patterns only with all of them, in this order.
-    entries: Vec<(EntryKey, SongEntry)>,
+    entries: Vec<(Key, SongEntry)>,
     /// The index in `entries` of the one that sounds.
     at: usize,
     /// The Patterns that sound, as they were in the Project when the engine got them.
@@ -59,9 +62,8 @@ struct PlayingSong {
     /// The edited ones queued since, oldest first, each with its number from
     /// [`crate::audio::AudioOutput::queue_song`].
     queued: Vec<(u32, Patterns)>,
-    /// The Patterns deleted since. A new Pattern can get the id of one, so the id alone
-    /// doesn't tell.
-    deleted: BTreeSet<PatternId>,
+    /// Which Patterns it started with.
+    patterns: BTreeMap<PatternId, Key>,
 }
 
 /// What the user asks of the strip.
@@ -82,7 +84,12 @@ pub(crate) fn height() -> f32 {
     border + tokens.size.control_h + tokens.space.s2 + SongEntryBlock::height()
 }
 
-/// Whether `edit` changes which Song Entries there are, or their order.
+/// The id of the block of the Song Entry with `key`, the same wherever it moves.
+fn entry_id(Key(key): Key) -> egui::Id {
+    egui::Id::unique(("song entry", key))
+}
+
+/// Whether `edit` changes which Song Entries or Patterns there are, or the entries' order.
 fn changes_entries(edit: &Edit) -> bool {
     matches!(
         edit,
@@ -90,6 +97,8 @@ fn changes_entries(edit: &Edit) -> bool {
             | Edit::InsertSongEntry { .. }
             | Edit::RemoveSongEntry(_)
             | Edit::MoveSongEntry { .. }
+            | Edit::CreatePattern
+            | Edit::DuplicatePattern(_)
             | Edit::DeletePattern(_)
     )
 }
@@ -101,6 +110,7 @@ impl SongStrip {
             entries: Entries {
                 keys: Vec::new(),
                 selected: None,
+                patterns: BTreeMap::new(),
             },
             undo: Vec::new(),
             redo: Vec::new(),
@@ -112,17 +122,30 @@ impl SongStrip {
             let key = strip.new_key();
             strip.entries.keys.push(key);
         }
+        strip.follow_patterns(project);
         strip
     }
 
-    fn new_key(&mut self) -> EntryKey {
-        let key = EntryKey(self.next_key);
+    fn new_key(&mut self) -> Key {
+        let key = Key(self.next_key);
         self.next_key += 1;
         key
     }
 
-    /// Follows `edit`, which the Project just applied to the Song `before`.
-    pub(crate) fn follow_edit(&mut self, edit: &Edit, before: &[SongEntry]) {
+    /// Keeps a key for each Pattern of `project`, which created or deleted at most one since.
+    fn follow_patterns(&mut self, project: &Project) {
+        let exists = |id: PatternId| project.pattern(id).is_some();
+        self.entries.patterns.retain(|&id, _| exists(id));
+        for pattern in project.patterns() {
+            if !self.entries.patterns.contains_key(&pattern.id) {
+                let key = self.new_key();
+                self.entries.patterns.insert(pattern.id, key);
+            }
+        }
+    }
+
+    /// Follows `edit`, which was just applied to the Song `before` and made `project`.
+    pub(crate) fn follow_edit(&mut self, edit: &Edit, before: &[SongEntry], project: &Project) {
         if !changes_entries(edit) {
             return;
         }
@@ -131,8 +154,9 @@ impl SongStrip {
         }
         self.undo.push(self.entries.clone());
         self.redo.clear();
-        let selected = self.selected();
+        let mut selected = self.selected();
         let added = self.new_key();
+        self.follow_patterns(project);
         let keys = &mut self.entries.keys;
         match edit {
             Edit::AddSongEntry(_) => keys.push(added),
@@ -145,6 +169,9 @@ impl SongStrip {
                 keys.insert(*to, key);
             }
             Edit::DeletePattern(id) => {
+                let goes = |entry: &&SongEntry| entry.pattern == *id;
+                // The place among those that stay.
+                selected = selected.map(|at| at - before[..at].iter().filter(goes).count());
                 let mut entries = before.iter();
                 keys.retain(|_| entries.next().is_some_and(|entry| entry.pattern != *id));
             }
@@ -174,7 +201,7 @@ impl SongStrip {
         self.reveal = self.entries.selected;
     }
 
-    fn index_of(&self, key: EntryKey) -> Option<usize> {
+    fn index_of(&self, key: Key) -> Option<usize> {
         self.entries.keys.iter().position(|&other| other == key)
     }
 
@@ -208,7 +235,7 @@ impl PlayingSong {
 
     /// The Song with `patterns`, as the engine plays it.
     fn engine_song(&self, patterns: &Patterns) -> s4mpler_engine::Song {
-        let entry = |(_, entry): &(EntryKey, SongEntry)| s4mpler_engine::SongEntry {
+        let entry = |(_, entry): &(Key, SongEntry)| s4mpler_engine::SongEntry {
             pattern: engine_pattern(&patterns[&entry.pattern]),
             repeats: engine_repeats(entry.repeats),
         };
@@ -228,33 +255,27 @@ impl PlayingSong {
     }
 
     /// The Patterns to play from the next pass on, when some were edited in `project` since
-    /// the engine got them. One deleted since stays as it was.
-    fn edited(&mut self, project: &Project) -> Option<Patterns> {
-        let mut edited = Vec::new();
-        let mut deleted = std::mem::take(&mut self.deleted);
-        for (&id, last) in self.latest() {
-            let pattern = project.pattern(id);
-            if deleted.contains(&id) {
-                if pattern == Some(last) {
-                    // An undo brought it back.
-                    deleted.remove(&id);
-                }
-                continue;
-            }
-            match pattern {
-                Some(pattern) if pattern != last => edited.push((id, pattern.clone())),
-                Some(_) => {}
-                None => {
-                    deleted.insert(id);
-                }
-            }
-        }
-        self.deleted = deleted;
+    /// the engine got them. One that is not among `keys`, those of the Project, was deleted
+    /// and stays as it was.
+    fn edited(&self, project: &Project, keys: &BTreeMap<PatternId, Key>) -> Option<Patterns> {
+        let latest = self.latest();
+        let edited: Vec<&Pattern> = project
+            .patterns()
+            .iter()
+            .filter(|pattern| {
+                latest.get(&pattern.id).is_some_and(|last| last != *pattern)
+                    && keys.get(&pattern.id) == self.patterns.get(&pattern.id)
+            })
+            .collect();
         if edited.is_empty() {
             return None;
         }
-        let mut patterns = self.latest().clone();
-        patterns.extend(edited);
+        let mut patterns = latest.clone();
+        patterns.extend(
+            edited
+                .into_iter()
+                .map(|pattern| (pattern.id, pattern.clone())),
+        );
         Some(patterns)
     }
 }
@@ -278,7 +299,7 @@ impl App {
                     .map(|pattern| (pattern.id, pattern.clone()))
                     .collect(),
                 queued: Vec::new(),
-                deleted: BTreeSet::new(),
+                patterns: self.song.entries.patterns.clone(),
             };
             // Before the Song, so the Metronome is right from its first beat.
             self.play_transport_settings();
@@ -312,7 +333,7 @@ impl App {
         if let Some(number) = self.audio.started() {
             playing.start_queued(number);
         }
-        if let Some(patterns) = playing.edited(self.project.project())
+        if let Some(patterns) = playing.edited(self.project.project(), &self.song.entries.patterns)
             && let Some(number) = self.audio.queue_song(playing.engine_song(&patterns))
         {
             playing.queued.push((number, patterns));
@@ -388,10 +409,16 @@ impl App {
         let song = self.project.project().song();
         let selected = self.song.selected();
         let mut asked = None;
+        // Whether the button with the keyboard focus lost it because it is disabled now.
+        let mut lost_focus = false;
         let mut button = |ui: &mut egui::Ui, button: Button<'_>, command: Option<Asked>| {
-            if ui.add(button.enabled(command.is_some())).clicked() {
+            let focused = ui.memory(egui::Memory::focused);
+            let response = ui.add(button.enabled(command.is_some()));
+            lost_focus |= command.is_none() && focused == Some(response.id);
+            if response.clicked() {
                 asked = command;
             }
+            response.id
         };
 
         ui.label(tokens.text.label.job("SONG", kit.colors.text_4));
@@ -408,9 +435,10 @@ impl App {
         let play_from = selected.map(|from| Asked::Play { from });
         button(ui, Button::new(&from), play_from);
 
+        let mut add_id = None;
         at_right(ui, |ui| {
             let add = format!("ADD P{:02}", self.current_pattern_index() + 1);
-            button(ui, Button::new(&add), Some(Asked::Add));
+            add_id = Some(button(ui, Button::new(&add), Some(Asked::Add)));
             let moved = |to: Option<usize>| {
                 let (from, to) = (selected?, to.filter(|&to| to < song.len())?);
                 Some(Asked::Move { from, to })
@@ -439,6 +467,11 @@ impl App {
                 selected.map(Asked::Remove),
             );
         });
+        let entry = self.song.entries.selected.map(entry_id);
+        if lost_focus && let Some(next) = entry.or(add_id) {
+            // Else the next Space would play or stop.
+            ui.memory_mut(|memory| memory.request_focus(next));
+        }
         asked
     }
 
@@ -480,8 +513,7 @@ impl App {
                             selected: selected == Some(index),
                             playing: playing == Some(index),
                         };
-                        let id = egui::Id::unique(("song entry", key.0));
-                        let response = ui.add(SongEntryBlock::new(id, &state));
+                        let response = ui.add(SongEntryBlock::new(entry_id(*key), &state));
                         if response.gained_focus() || reveal == Some(*key) {
                             let at_once = egui::style::ScrollAnimation::none();
                             response.scroll_to_me_animation(None, at_once);

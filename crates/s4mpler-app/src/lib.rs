@@ -77,10 +77,11 @@ pub fn window_size() -> egui::Vec2 {
 }
 
 /// The smallest size the user can give the main window: the Play View's panels have no room
-/// in a narrower one.
+/// in a narrower or lower one.
 #[must_use]
 pub fn window_min_size() -> egui::Vec2 {
-    egui::vec2(s4mpler_ui::tokens().component.window_min_w, 0.0)
+    let component = &s4mpler_ui::tokens().component;
+    egui::vec2(component.window_min_w, component.window_min_h)
 }
 
 /// How often the app writes the recovery copy of an open Project, in seconds (M1-AC-24).

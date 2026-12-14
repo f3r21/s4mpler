@@ -18,7 +18,7 @@ impl App {
     pub(crate) fn edit(&mut self, edit: Edit) -> Result<Applied, EditError> {
         let song = self.project.project().song().to_vec();
         let applied = self.project.apply(edit.clone())?;
-        self.song.follow_edit(&edit, &song);
+        self.song.follow_edit(&edit, &song, self.project.project());
         // It may tell of an edit that ⌘Z does not undo next any more.
         self.status_message = None;
         Ok(applied)

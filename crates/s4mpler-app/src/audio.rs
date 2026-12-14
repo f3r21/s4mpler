@@ -258,6 +258,8 @@ pub struct AudioOutput {
     started: Arc<AtomicU64>,
     /// Which Song Entry plays, packed by [`Renderer::report_song`].
     song_report: Arc<AtomicU64>,
+    /// The output frame by which the Song ended, when the report says that it did.
+    song_ended_at: Arc<AtomicU64>,
     /// The instant on the stream's clock, in nanoseconds, at which the engine's first
     /// output frame would have played: it places the monitor's frames on that clock.
     output_origin: Arc<AtomicU64>,
@@ -304,6 +306,7 @@ impl AudioOutput {
         let monitor = engine.monitor();
         let started = Arc::new(AtomicU64::new(0));
         let song_report = Arc::new(AtomicU64::new(0));
+        let song_ended_at = Arc::new(AtomicU64::new(0));
         let output_origin = Arc::new(AtomicU64::new(0));
         let (chop_swaps, chop_swap_queue) = rtrb::RingBuffer::new(CHOP_QUEUE_CAPACITY);
         let (released_chops_in, released_chops) =
@@ -325,6 +328,7 @@ impl AudioOutput {
             monitor: engine_monitor,
             started: Arc::clone(&started),
             song_report: Arc::clone(&song_report),
+            song_ended_at: Arc::clone(&song_ended_at),
             frames_rendered: 0,
             output_origin: Arc::clone(&output_origin),
             channels: usize::from(config.channels),
@@ -374,6 +378,7 @@ impl AudioOutput {
             monitor,
             started,
             song_report,
+            song_ended_at,
             output_origin,
             chop_swaps,
             released_chops,
@@ -534,7 +539,7 @@ impl AudioOutput {
 
     /// Which Song Entry the device plays, by the stream's clock, or that the Song ended.
     /// `None` when there is nothing new to say: the engine has not started the Song yet, or
-    /// the entry it reports is not heard yet. Once this says that the Song ended, nothing
+    /// what it reports is not heard yet. Once this says that the Song ended, nothing
     /// plays any more.
     pub fn song_progress(&mut self) -> Option<SongEntryProgress> {
         if self.playing != Playing::Song {
@@ -548,6 +553,11 @@ impl AudioOutput {
         match report as u32 {
             SONG_SILENT => None,
             SONG_ENDED => {
+                // Read after the report's Acquire: the frame written with it.
+                let ended_at = self.song_ended_at.load(Ordering::Relaxed);
+                if self.frames_since(ended_at) < 0 {
+                    return None;
+                }
                 self.playing = Playing::Nothing;
                 Some(SongEntryProgress::Ended)
             }
@@ -628,7 +638,9 @@ impl AudioOutput {
         if !self.is_of_this_playback(report.commands) {
             return None;
         }
-        let position = report.position?;
+        let Some(position) = report.position else {
+            return self.time_to_song_end(length);
+        };
         let time = self.time_now(&position)?;
         if position.pass == 1 && time < 0.0 {
             // Rendered, but not heard yet.
@@ -641,19 +653,38 @@ impl AudioOutput {
         Some(PatternTime(if time < length { time } else { 0.0 }))
     }
 
+    /// Where in the Song's last pass, `length` ticks long, the device plays now, once the
+    /// engine rendered its end; `None` when that end is heard too, and for anything else.
+    fn time_to_song_end(&self, length: u32) -> Option<PatternTime> {
+        let ended = self.song_report.load(Ordering::Acquire) as u32 == SONG_ENDED;
+        if !ended || self.playing != Playing::Song {
+            return None;
+        }
+        let ahead = self.frames_since(self.song_ended_at.load(Ordering::Relaxed));
+        let seconds = ahead as f64 / f64::from(self.config.sample_rate.hz());
+        let time = seconds * self.tempo?.ticks_per_second();
+        (time < 0.0).then(|| PatternTime((f64::from(length) + time).max(0.0)))
+    }
+
     /// The time the device plays now by the stream's clock, in ticks from the start of the
     /// pass of `position`: negative while that pass is rendered but not heard yet.
     fn time_now(&self, position: &PlaybackPosition) -> Option<f64> {
         let tempo = self.tempo?;
+        // Negative when the buffers rendered last have not reached the output yet.
+        let ahead = self.frames_since(position.reached_at.0);
+        let rate = f64::from(self.config.sample_rate.hz());
+        Some(position.time.0 + ahead as f64 / rate * tempo.ticks_per_second())
+    }
+
+    /// The frames from output frame `frame`, which a report told of, to the one the device
+    /// plays now by the stream's clock: negative while `frame` is not heard yet.
+    fn frames_since(&self, frame: u64) -> i128 {
         // Read after the report, which is published with Release: at least as new as it.
         let origin = i128::from(self.output_origin.load(Ordering::Relaxed));
         let elapsed = self.stream.now().as_nanos() as i128 - origin;
         let rate = i128::from(self.config.sample_rate.hz());
         let nanos = NANOS_PER_SECOND as i128;
-        let playing = (elapsed * rate + nanos / 2).div_euclid(nanos);
-        // Negative when the buffers rendered last have not reached the output yet.
-        let ahead = playing - i128::from(position.reached_at.0);
-        Some(position.time.0 + ahead as f64 / rate as f64 * tempo.ticks_per_second())
+        (elapsed * rate + nanos / 2).div_euclid(nanos) - i128::from(frame)
     }
 
     /// Drops the Sources, Patterns, Songs and Chops the engine let go of.
@@ -713,6 +744,7 @@ struct Renderer {
     monitor: EngineMonitor,
     started: Arc<AtomicU64>,
     song_report: Arc<AtomicU64>,
+    song_ended_at: Arc<AtomicU64>,
     /// Frames the engine rendered, as [`s4mpler_engine::OutputFrame`] counts them.
     frames_rendered: u64,
     output_origin: Arc<AtomicU64>,
@@ -858,6 +890,11 @@ impl Renderer {
             // A Song has far fewer entries.
             Some(SongProgress::Playing { entry, .. }) => SONG_ENTRY + entry as u32,
         };
+        let ended = self.song_report.load(Ordering::Relaxed) as u32 == SONG_ENDED;
+        if progress == SONG_ENDED && !ended {
+            self.song_ended_at
+                .store(self.frames_rendered, Ordering::Relaxed);
+        }
         let commands = self.monitor.playback().commands;
         let report = u64::from(commands) << u32::BITS | u64::from(progress);
         self.song_report.store(report, Ordering::Release);

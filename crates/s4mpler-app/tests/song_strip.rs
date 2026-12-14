@@ -465,6 +465,13 @@ fn the_next_entry_is_marked_when_it_is_heard() {
     assert_eq!(position(&harness), "1.3.4");
     play(&mut harness, &device, 10);
     assert_eq!(marked(&harness), [2]);
+    // The Song is rendered in 1312.5 buffers.
+    play(&mut harness, &device, 738);
+    assert!(plays(&harness), "its last buffers are not heard yet");
+    assert_eq!(position(&harness), "1.4.4");
+    assert_eq!(marked(&harness), [2]);
+    play(&mut harness, &device, 10);
+    assert!(!plays(&harness));
 }
 
 #[test]
@@ -545,6 +552,62 @@ fn deleting_a_pattern_takes_its_entries_away_and_the_song_plays_on() {
     assert_eq!(onsets(&played), [0, 24_000, 72_000, 168_000, 192_000]);
 }
 
+/// A Pattern made after one was deleted can get its id, its name and its Hits.
+#[test]
+fn a_new_pattern_equal_to_a_deleted_one_does_not_play_in_the_song() {
+    let device = SimulatedDevice::new();
+    let mut harness = start(&device, &[]);
+    choose(&mut harness, "Verse");
+    click(&mut harness, "DUPLICATE");
+    let copy = harness.state().project().patterns()[3].clone();
+    click(&mut harness, "ADD P04");
+    click(&mut harness, "More repeats");
+    click(&mut harness, "PLAY SONG");
+    let mut played = play(&mut harness, &device, 100);
+    click(&mut harness, "DELETE");
+    choose(&mut harness, "Verse");
+    click(&mut harness, "DUPLICATE");
+    assert_eq!(harness.state().project().patterns()[3], copy);
+    add_hit_on_beat_3(&mut harness);
+    played.extend(play(&mut harness, &device, 1500));
+    assert_eq!(onsets(&played), [0, 96_000]);
+}
+
+#[test]
+fn deleting_the_pattern_of_the_selected_entry_selects_the_one_in_its_place() {
+    let device = SimulatedDevice::new();
+    let entries = [CHORUS, CHORUS, CHORUS, VERSE, BREAK, BREAK].map(|pattern| (pattern, 1));
+    let mut harness = start(&device, &entries);
+    select(&mut harness, 3);
+    choose(&mut harness, "Chorus");
+    click(&mut harness, "DELETE");
+    assert_eq!(strip(&harness)[0], "*01, Verse, P01, ×1");
+}
+
+#[test]
+fn a_button_that_is_disabled_passes_the_focus_on_so_space_does_not_play() {
+    let device = SimulatedDevice::new();
+    let mut harness = start(&device, &[(VERSE, 1), (CHORUS, 1)]);
+    let focused = |harness: &Harness<'static, App>| {
+        let node = harness.get_by(|node| node.is_focused());
+        node.accesskit_node().label().unwrap_or_default()
+    };
+    select(&mut harness, 2);
+    harness.get_by_label("Move left").focus();
+    harness.step();
+    press(&mut harness, Key::Space);
+    assert_eq!(focused(&harness), "Song Entry 01, Chorus, P02, ×1");
+    press(&mut harness, Key::Space);
+    assert!(!plays(&harness));
+
+    harness.get_by_label("REMOVE").focus();
+    harness.step();
+    press(&mut harness, Key::Space);
+    press(&mut harness, Key::Space);
+    assert_eq!(focused(&harness), "ADD P01");
+    assert!(!plays(&harness));
+}
+
 #[test]
 fn the_song_and_a_pattern_replace_each_other_and_choosing_one_changes_nothing() {
     let device = SimulatedDevice::new();
@@ -619,6 +682,9 @@ fn the_song_strip_works_with_the_keyboard_alone() {
 fn the_song_strip_sits_under_the_rest_of_the_play_view() {
     let device = SimulatedDevice::new();
     let mut harness = start(&device, &[(VERSE, 1)]);
+    // Also in the lowest window.
+    harness.set_size(s4mpler_app::window_min_size());
+    harness.run();
     let play = harness.get_by_label("PLAY SONG").rect();
     let entry = harness.get_by_label("Song Entry 01, Verse, P01, ×1").rect();
     // 12 and a 1 px border between the strip's edges and what it holds.
