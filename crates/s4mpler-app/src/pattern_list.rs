@@ -290,6 +290,16 @@ impl App {
             .expect("the current Pattern is one of the Project after every edit")
     }
 
+    /// The Pattern of the list whose pass sounds, alone or in the Song; `None` also when that
+    /// one was deleted, and during the Count-in.
+    pub(crate) fn sounding_in_list(&self) -> Option<PatternId> {
+        if self.audio.count_in_time().is_some() {
+            return None;
+        }
+        let alone = self.patterns.sounding_in_list();
+        alone.or_else(|| self.song.sounding_in_list())
+    }
+
     /// Where the current Pattern is in the list.
     pub(crate) fn current_pattern_index(&self) -> usize {
         self.pattern_index(self.patterns.current)
@@ -434,8 +444,7 @@ impl App {
             });
         });
 
-        let counting_in = self.audio.count_in_time().is_some();
-        let sounding = self.patterns.sounding_in_list().filter(|_| !counting_in);
+        let sounding = self.sounding_in_list();
         let items: Vec<(PatternId, PatternItemState)> = self
             .project
             .project()

@@ -102,9 +102,16 @@ impl App {
         }
     }
 
-    /// Where the playhead is in the pass that sounds; `None` while no Pattern plays.
+    /// The Pattern whose pass sounds, alone or in the Song, or whose Count-in does, as the
+    /// engine plays it.
+    fn sounding(&self) -> Option<&Pattern> {
+        self.patterns.sounding().or_else(|| self.song.sounding())
+    }
+
+    /// Where the playhead is in the pass that sounds, alone or in the Song; `None` while
+    /// neither a Pattern nor the Song plays, and during the Count-in.
     pub(crate) fn playhead_tick(&self) -> Option<GridTick> {
-        self.playhead_in(self.patterns.sounding()?)
+        self.playhead_in(self.sounding()?)
     }
 
     /// Where the playhead is in the pass that sounds, one of `pattern`.
@@ -125,8 +132,7 @@ impl App {
             let left = (-time.0 / f64::from(beat.0)).ceil();
             return format!("COUNT-IN {}", left.clamp(1.0, f64::from(bar.0 / beat.0)));
         }
-        let sounding = self.patterns.sounding().or_else(|| self.song.sounding());
-        sounding
+        self.sounding()
             .and_then(|pattern| {
                 let tick = self.playhead_in(pattern)?;
                 Some(grid_steps(pattern, self.quantize).position(tick))
