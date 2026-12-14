@@ -7,8 +7,8 @@ use s4mpler_project::{
     SwingResolution, Ticks, TimeSignature, TriggerMode, Velocity,
 };
 use s4mpler_ui::{
-    Choice, Grid, GridEdit, GridHit, GridRow, GridState, GridSteps, GridTick, KeyCap, Readout,
-    Segmented, Unit,
+    Choice, GestureLegend, Grid, GridEdit, GridHit, GridRow, GridState, GridSteps, GridTick,
+    HitChange, HitValue, KeyCap, LaneHit, Readout, Segmented, Unit, VelocityLane,
 };
 
 use crate::App;
@@ -17,6 +17,15 @@ use crate::pattern_list::numbered;
 
 /// Pads, and so rows of the Grid, in a Bank.
 const BANK_PADS: usize = 16;
+
+/// What the legend under the Grid says.
+const GRID_GESTURES: [(&str, &str); 5] = [
+    ("CLICK STEP", "ADD OR REMOVE HIT"),
+    ("DRAG HIT ↕", "VELOCITY"),
+    ("DRAG HIT'S RIGHT EDGE", "LENGTH (GATE)"),
+    ("⇧", "FINE"),
+    ("CLICK ROW", "SELECT PAD"),
+];
 
 /// What the right panel shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,6 +53,20 @@ pub(crate) fn grid_steps(pattern: &Pattern, quantize: Quantize) -> GridSteps {
         bar: ticks(pattern.time_signature.bar()),
         beat: ticks(pattern.time_signature.beat()),
         step: ticks(step.expect("1/16 has Steps")),
+    }
+}
+
+/// `hit` with `value` as its velocity or its length.
+fn with_value(hit: Hit, value: HitValue) -> Hit {
+    match value {
+        HitValue::Velocity(velocity) => Hit {
+            velocity: Velocity::new(velocity).unwrap_or(hit.velocity),
+            ..hit
+        },
+        HitValue::Length(length) => Hit {
+            length: Ticks(length.0),
+            ..hit
+        },
     }
 }
 
@@ -87,6 +110,7 @@ impl App {
                     self.pattern_settings(ui);
                     ui.add_space(tokens.space.s1);
                     self.grid(ui);
+                    ui.add(GestureLegend::new(&GRID_GESTURES));
                 }
                 RightPanel::PadSettings => self.pad_settings(ui),
             }
@@ -133,6 +157,47 @@ impl App {
         if before.is_some_and(|before| before.swing != swing) {
             self.edit_pattern(Edit::SetSwing { pattern, swing });
         }
+    }
+
+    /// Makes the velocity or the length of the Hit dragged in the Grid, if any, an edit.
+    pub(crate) fn end_hit_drag(&mut self) {
+        if let Some((pattern, hit)) = self.hit_draft.take() {
+            self.set_hit(pattern, hit);
+        }
+    }
+
+    /// Gives the Hit of the same Pad and tick as `hit` in `pattern` its velocity or its length,
+    /// whichever changed, as one undoable edit. Nothing happens when that Hit is gone.
+    fn set_hit(&mut self, pattern: PatternId, hit: Hit) {
+        let Some(before) = self.project.project().pattern(pattern) else {
+            return;
+        };
+        let (pad, tick) = (hit.pad, hit.tick);
+        let mut hits = before.hits.iter();
+        let Some(stored) = hits.find(|stored| (stored.pad, stored.tick) == (pad, tick)) else {
+            return;
+        };
+        let edit = if stored.velocity != hit.velocity {
+            Edit::SetHitVelocity {
+                pattern,
+                pad,
+                tick,
+                velocity: hit.velocity,
+            }
+        } else if stored.length != hit.length {
+            // The Pattern may have got shorter during the drag.
+            let room = before.length().0 - tick.0;
+            Edit::SetHitLength {
+                pattern,
+                pad,
+                tick,
+                length: hit.length.min(Ticks(room)),
+            }
+        } else {
+            return;
+        };
+        self.edit(edit)
+            .expect("the Hit exists, and no Pattern is longer than a Hit may be");
     }
 
     /// Bars, Time Signature and Swing of the current Pattern.
@@ -221,6 +286,7 @@ impl App {
         let project = self.project.project();
         let pattern = self.current_pattern();
         let steps = grid_steps(pattern, self.quantize);
+        let selected = self.pad_area.selected();
         let bank = self.pad_area.bank();
         let pads: Vec<PadId> = (0..BANK_PADS).map(|index| pad_of(bank, index)).collect();
         let rows = pads
@@ -230,11 +296,23 @@ impl App {
                 key: key_label(pad).to_owned(),
                 position: pad_position(pad),
                 filled: project.pad(pad).chop.is_some(),
-                selected: pad == self.pad_area.selected(),
+                selected: pad == selected,
             })
             .collect();
-        let hits = pattern
+        // As dragged, until the drag ends.
+        let shown: Vec<Hit> = pattern
             .hits
+            .iter()
+            .map(|&hit| match self.hit_draft {
+                Some((dragged, draft))
+                    if (dragged, draft.pad, draft.tick) == (pattern.id, hit.pad, hit.tick) =>
+                {
+                    draft
+                }
+                _ => hit,
+            })
+            .collect();
+        let hits = shown
             .iter()
             .filter_map(|hit| {
                 let row = pads.iter().position(|&pad| pad == hit.pad)?;
@@ -258,8 +336,29 @@ impl App {
             rows,
             hits,
             playhead,
+            lane: Some(VelocityLane {
+                pad: pad_name(selected),
+                position: pad_position(selected),
+                hits: shown
+                    .iter()
+                    .filter(|hit| hit.pad == selected)
+                    .map(|hit| LaneHit {
+                        tick: GridTick(hit.tick.0),
+                        velocity: hit.velocity.get(),
+                    })
+                    .collect(),
+                default: Velocity::default().get(),
+            }),
         };
         let pattern = pattern.id;
+        // The Hit of `change` with its new velocity or length.
+        let changed = |change: HitChange| {
+            let pad = change.row.map_or(selected, |row| pads[row]);
+            let tick = Ticks(change.tick.0);
+            let mut hits = shown.iter();
+            let hit = *hits.find(|hit| (hit.pad, hit.tick) == (pad, tick))?;
+            Some(with_value(hit, change.value))
+        };
 
         let response = Grid::new(&state).show(ui);
         if let Some(row) = response.selected {
@@ -280,7 +379,23 @@ impl App {
                 pad: pads[row],
                 tick: Ticks(tick.0),
             }),
+            Some(GridEdit::Change(change)) => {
+                if let Some(hit) = changed(change) {
+                    self.set_hit(pattern, hit);
+                }
+            }
             None => {}
+        }
+        if let Some(drag) = response.drag {
+            // The Hit the drag began on, whatever Pattern, Bank or Pad a key chose since.
+            let draft = match self.hit_draft {
+                Some((pattern, hit)) => Some((pattern, with_value(hit, drag.value))),
+                None => changed(drag).map(|hit| (pattern, hit)),
+            };
+            if draft != self.hit_draft {
+                self.hit_draft = draft;
+                ui.ctx().request_repaint();
+            }
         }
         if response.selected.is_some() || response.edit.is_some() {
             // The Pads and the Grid were drawn as before.

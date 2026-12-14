@@ -71,6 +71,7 @@ impl App {
         self.draft = None;
         self.transport_draft = None;
         self.swing_draft = None;
+        self.hit_draft = None;
         let opened = AudioOutput::open(&self.host, &self.settings, |rate| {
             engine_pads_at(&project, &mut self.loaded, rate)
         });

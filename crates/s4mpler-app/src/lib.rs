@@ -35,7 +35,7 @@ use eframe::egui;
 use s4mpler_engine::{SampleRate, StereoBuffer};
 use s4mpler_media::{PeakPyramid, PendingPeaks};
 use s4mpler_project::{
-    Chop, OpenProject, PadId, PadSettings, PatternId, Project, Quantize, RecoverableProject,
+    Chop, Hit, OpenProject, PadId, PadSettings, PatternId, Project, Quantize, RecoverableProject,
     SourceFrames, SourceId, Swing, UntitledProjects,
 };
 
@@ -203,6 +203,9 @@ pub struct App {
     /// The Swing of a Pattern while its Readout is dragged; it becomes one edit when the drag
     /// ends.
     swing_draft: Option<(PatternId, Swing)>,
+    /// A Hit of a Pattern while its velocity or its length is dragged in the Grid; it becomes
+    /// one edit when the drag ends.
+    hit_draft: Option<(PatternId, Hit)>,
     /// What the right panel of the Play View shows.
     right_panel: RightPanel,
     /// Whether the Metronome clicks during playback (M).
@@ -383,6 +386,7 @@ impl App {
             draft: None,
             transport_draft: None,
             swing_draft: None,
+            hit_draft: None,
             right_panel: RightPanel::Grid,
             metronome: false,
             quantize: Quantize::Sixteenth,

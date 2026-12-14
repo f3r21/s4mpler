@@ -1033,3 +1033,472 @@ fn m2_play_view_grid_playing_matches_the_approved_snapshot() {
 
     harness.snapshot("m2_play_view_grid_playing");
 }
+
+/// Pad `number` of Bank A in Gate mode.
+fn gate(number: u8) -> Edit {
+    Edit::SetPadSettings {
+        pad: a(number),
+        settings: PadSettings {
+            trigger_mode: TriggerMode::Gate,
+            ..PadSettings::default()
+        },
+    }
+}
+
+/// `hit` at `velocity`.
+fn at_velocity(hit: Hit, velocity: u8) -> Hit {
+    Hit {
+        velocity: Velocity::new(velocity).expect("in range"),
+        ..hit
+    }
+}
+
+/// Presses or releases the primary button at `pos`, and follows for a few frames: a Pattern
+/// that plays keeps `Harness::run` from ending.
+fn button(harness: &mut Harness<'static, App>, pos: Pos2, pressed: bool, modifiers: Modifiers) {
+    harness.event(Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers,
+    });
+    steps(harness);
+}
+
+fn move_to(harness: &mut Harness<'static, App>, pos: Pos2) {
+    harness.event(Event::PointerMoved(pos));
+    steps(harness);
+}
+
+fn steps(harness: &mut Harness<'static, App>) {
+    for _ in 0..3 {
+        harness.step();
+    }
+}
+
+/// Presses at `from` and moves by each of `moves` in turn, without releasing; returns where
+/// the pointer is.
+fn drag(harness: &mut Harness<'static, App>, from: Pos2, moves: &[egui::Vec2]) -> Pos2 {
+    move_to(harness, from);
+    button(harness, from, true, Modifiers::NONE);
+    let mut at = from;
+    for &by in moves {
+        at += by;
+        move_to(harness, at);
+    }
+    at
+}
+
+/// [`drag`], then a release.
+fn drag_and_drop(harness: &mut Harness<'static, App>, from: Pos2, moves: &[egui::Vec2]) {
+    let at = drag(harness, from, moves);
+    button(harness, at, false, Modifiers::NONE);
+}
+
+/// Holds or lets go of ⇧.
+fn hold_shift(harness: &mut Harness<'static, App>, held: bool) {
+    let modifiers = if held {
+        Modifiers::SHIFT
+    } else {
+        Modifiers::NONE
+    };
+    harness.event(Event::ModifiersChanged(modifiers));
+    harness.step();
+}
+
+fn value_of(harness: &Harness<'static, App>, name: &str) -> String {
+    let node = harness.get_by_label(name).accesskit_node();
+    node.value().expect("it has a value")
+}
+
+/// A point on the right edge of the Hit named `name`, which drags its length.
+fn right_edge(harness: &Harness<'static, App>, name: &str) -> Pos2 {
+    harness.get_by_label(name).rect().right_center() - vec2(1.0, 0.0)
+}
+
+/// Points per tick, where the whole Pattern of `length` ticks fits the Grid.
+fn per_tick(harness: &Harness<'static, App>, length: f32) -> f32 {
+    harness.get_by_label("Grid").rect().width() / length
+}
+
+#[test]
+fn m2_ac_20_dragging_a_hit_or_its_bar_in_the_lane_sets_its_velocity_as_one_edit() {
+    let device = SimulatedDevice::new();
+    let start_hits = [at_velocity(hit(a(3), 960), 60), hit(a(1), 0)];
+    // In the Grid, where the drag also selects the Pad, and in the lane of that Pad.
+    for name in ["Hit A3 1.2.1", "Velocity A3 1.2.1"] {
+        let mut harness = start(&device, project(Vec::new(), &start_hits));
+        if name.starts_with("Velocity") {
+            harness.get_by_label("Row A3").click();
+            harness.run();
+        }
+        let before = pattern(&harness);
+        let from = harness.get_by_label(name).rect().center();
+        // One step a point: 20 up, then 5 down.
+        let at = drag(
+            &mut harness,
+            from,
+            &[vec2(0.0, -8.0), vec2(0.0, -12.0), vec2(0.0, 5.0)],
+        );
+        assert_eq!(pattern(&harness), before, "{name}: no edit yet");
+        assert_eq!(value_of(&harness, "Hit A3 1.2.1"), "velocity 75");
+        assert_eq!(value_of(&harness, "Velocity A3 1.2.1"), "75");
+        button(&mut harness, at, false, Modifiers::NONE);
+        let dragged = [(a(1), 0, 127, 240), (a(3), 960, 75, 240)];
+        assert_eq!(hits(&harness), dragged, "{name}");
+
+        undo(&mut harness);
+        assert_eq!(pattern(&harness), before, "{name}: one undo");
+        redo(&mut harness);
+        assert_eq!(hits(&harness), dragged, "{name}: redo");
+
+        // It stays within 1 to 127.
+        let from = harness.get_by_label(name).rect().center();
+        drag_and_drop(&mut harness, from, &[vec2(0.0, -300.0)]);
+        assert_eq!(hits(&harness)[1].2, 127);
+        drag_and_drop(&mut harness, from, &[vec2(0.0, 300.0)]);
+        assert_eq!(hits(&harness)[1].2, 1);
+    }
+}
+
+#[test]
+fn shift_makes_the_velocity_drag_a_tenth_as_fast() {
+    let device = SimulatedDevice::new();
+    let mut harness = start(
+        &device,
+        project(Vec::new(), &[at_velocity(hit(a(1), 0), 60)]),
+    );
+    let from = harness.get_by_label("Hit A1 1.1.1").rect().center();
+    hold_shift(&mut harness, true);
+    drag_and_drop(&mut harness, from, &[vec2(0.0, -30.0), vec2(0.0, -20.0)]);
+    hold_shift(&mut harness, false);
+    assert_eq!(hits(&harness), [(a(1), 0, 65, 240)]);
+}
+
+#[test]
+fn m2_ac_20_dragging_the_right_edge_of_a_gate_hit_sets_its_length_in_whole_steps() {
+    let device = SimulatedDevice::new();
+    let mut harness = start(&device, project(vec![gate(2)], &[hit(a(2), 960)]));
+    let name = "Hit A2 1.2.1";
+    let step = 240.0 * per_tick(&harness, 3840.0);
+    let before = pattern(&harness);
+    let length = |harness: &Harness<'static, App>| hits(harness)[0].3;
+
+    let from = right_edge(&harness, name);
+    let at = drag(
+        &mut harness,
+        from,
+        &[vec2(step, 0.0), vec2(1.3 * step, 4.0)],
+    );
+    assert_eq!(pattern(&harness), before, "no edit yet");
+    let shown = harness.get_by_label(name).rect().width();
+    assert!(
+        (shown - (3.0 * step - 1.0)).abs() < 0.1,
+        "3 Steps show: {shown}"
+    );
+    button(&mut harness, at, false, Modifiers::NONE);
+    assert_eq!(
+        hits(&harness),
+        [(a(2), 960, 127, 720)],
+        "the velocity stays"
+    );
+    undo(&mut harness);
+    assert_eq!(pattern(&harness), before, "one undo");
+    redo(&mut harness);
+    assert_eq!(length(&harness), 720);
+
+    // At most to the Pattern's end, 2880 ticks on, and at least one Step.
+    let from = right_edge(&harness, name);
+    drag_and_drop(&mut harness, from, &[vec2(30.0 * step, 0.0)]);
+    assert_eq!(length(&harness), 2880);
+    let from = right_edge(&harness, name);
+    drag_and_drop(&mut harness, from, &[vec2(-30.0 * step, 0.0)]);
+    assert_eq!(length(&harness), 240);
+
+    // ⇧: whole ticks, a tenth as fast. 10 Steps' width is one Step, 240 ticks.
+    let from = right_edge(&harness, name);
+    hold_shift(&mut harness, true);
+    drag_and_drop(&mut harness, from, &[vec2(5.0 * step / 4.0, 0.0)]);
+    assert_eq!(length(&harness), 270);
+    let from = right_edge(&harness, name);
+    drag_and_drop(&mut harness, from, &[vec2(-20.0 * step, 0.0)]);
+    assert_eq!(length(&harness), 1, "at least a tick");
+    hold_shift(&mut harness, false);
+}
+
+#[test]
+fn a_gate_hit_ends_at_the_pattern_end_where_that_cuts_a_step() {
+    // A Hit off the Steps has 2540 ticks, 10 Steps and a part, to the end; one in the last
+    // Step has 100.
+    let device = SimulatedDevice::new();
+    for (tick, name, room) in [(1300, "Hit A2 1.2.2", 2540), (3740, "Hit A2 1.4.4", 100)] {
+        let mut harness = start(&device, project(vec![gate(2)], &[hit(a(2), tick)]));
+        let from = right_edge(&harness, name);
+        drag_and_drop(&mut harness, from, &[vec2(600.0, 0.0)]);
+        assert_eq!(hits(&harness), [(a(2), tick, 127, room)]);
+    }
+
+    // Four bars of 5/4 are the longest Pattern, 19 200 ticks, and the longest a Hit may be.
+    let longest = Edit::SetTimeSignature {
+        pattern: PATTERN,
+        time_signature: TimeSignature::FiveFour,
+    };
+    let edits = vec![gate(2), set_bars(4), longest];
+    let mut harness = start(&device, project(edits, &[hit(a(2), 0)]));
+    let from = right_edge(&harness, "Hit A2 1.1.1");
+    drag_and_drop(&mut harness, from, &[vec2(2000.0, 0.0)]);
+    assert_eq!(hits(&harness), [(a(2), 0, 127, 19_200)]);
+}
+
+#[test]
+fn the_right_edge_of_a_one_shot_hit_drags_its_velocity_and_not_its_length() {
+    let device = SimulatedDevice::new();
+    let mut harness = start(&device, project(Vec::new(), &[hit(a(1), 960)]));
+    let from = right_edge(&harness, "Hit A1 1.2.1");
+    drag_and_drop(&mut harness, from, &[vec2(90.0, 0.0)]);
+    assert_eq!(hits(&harness), [(a(1), 960, 127, 240)]);
+    drag_and_drop(&mut harness, from, &[vec2(90.0, 27.0)]);
+    assert_eq!(hits(&harness), [(a(1), 960, 100, 240)]);
+}
+
+#[test]
+fn a_drag_that_changes_nothing_or_begins_on_an_empty_step_is_no_edit() {
+    let device = SimulatedDevice::new();
+    // Longer than what is left of the Pattern, as Overdub may record it.
+    let mut long = hit(a(2), 3600);
+    long.length = Ticks(960);
+    let mut harness = start(&device, project(vec![gate(2)], &[long]));
+    let before = pattern(&harness);
+    let empty = step_at(&harness, "A2", 3, 16);
+    drag_and_drop(&mut harness, empty, &[vec2(0.0, -40.0), vec2(80.0, 0.0)]);
+    assert_eq!(pattern(&harness), before, "an empty Step");
+
+    // Held on the edge for a second, which makes it a drag to egui.
+    let edge = right_edge(&harness, "Hit A2 1.4.4");
+    let at = drag(&mut harness, edge, &[]);
+    for _ in 0..90 {
+        harness.step();
+    }
+    button(&mut harness, at, false, Modifiers::NONE);
+    assert_eq!(pattern(&harness), before, "held still");
+    let body = harness.get_by_label("Hit A2 1.4.4").rect().left_center() + vec2(4.0, 0.0);
+    drag_and_drop(&mut harness, body, &[vec2(0.0, 20.0), vec2(0.0, -20.0)]);
+    assert_eq!(pattern(&harness), before, "back where it began");
+}
+
+#[test]
+fn undo_during_a_drag_of_a_hit_ends_the_drag_and_keeps_the_redo_history() {
+    let device = SimulatedDevice::new();
+    // The same for the velocity in the Grid, in the lane, and for the length.
+    for (name, by) in [
+        ("Hit A2 1.1.1", vec2(0.0, 20.0)),
+        ("Velocity A2 1.1.1", vec2(0.0, 20.0)),
+        ("edge", vec2(90.0, 0.0)),
+    ] {
+        let mut harness = start(&device, project(vec![gate(2)], &[hit(a(2), 0)]));
+        let body = harness.get_by_label("Hit A2 1.1.1").rect().center();
+        drag_and_drop(&mut harness, body, &[vec2(0.0, 47.0)]);
+        assert_eq!(hits(&harness), [(a(2), 0, 80, 240)]);
+
+        let from = match name {
+            "edge" => right_edge(&harness, "Hit A2 1.1.1"),
+            name => harness.get_by_label(name).rect().center(),
+        };
+        let at = drag(&mut harness, from, &[by]);
+        undo(&mut harness);
+        assert_eq!(hits(&harness), [(a(2), 0, 127, 240)], "{name}: undone");
+        assert_eq!(value_of(&harness, "Hit A2 1.1.1"), "velocity 127");
+        move_to(&mut harness, at + by);
+        button(&mut harness, at + by, false, Modifiers::NONE);
+        assert_eq!(hits(&harness), [(a(2), 0, 127, 240)], "{name}: no edit");
+        redo(&mut harness);
+        assert_eq!(hits(&harness), [(a(2), 0, 80, 240)], "{name}: redo stays");
+    }
+}
+
+#[test]
+fn a_new_project_during_a_drag_of_a_hit_stays_as_it_is() {
+    let device = SimulatedDevice::new();
+    let mut harness = start(&device, project(Vec::new(), &[hit(a(1), 0)]));
+    let from = harness.get_by_label("Hit A1 1.1.1").rect().center();
+    let at = drag(&mut harness, from, &[vec2(0.0, 30.0)]);
+    harness.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    steps(&mut harness);
+    assert!(hits(&harness).is_empty(), "the new Project shows");
+    move_to(&mut harness, at + vec2(0.0, 30.0));
+    button(&mut harness, at, false, Modifiers::NONE);
+    assert!(hits(&harness).is_empty());
+}
+
+#[test]
+fn a_drag_stays_on_its_hit_while_keys_show_another_bank_or_the_pad_settings() {
+    let device = SimulatedDevice::new();
+    let b1 = pad(Bank::B, 1);
+    for key in [Key::ArrowRight, Key::G] {
+        let mut harness = start(&device, project(Vec::new(), &[hit(a(1), 0), hit(b1, 0)]));
+        let from = harness.get_by_label("Hit A1 1.1.1").rect().center();
+        let at = drag(&mut harness, from, &[vec2(0.0, 27.0)]);
+        press(&mut harness, key);
+        button(&mut harness, at, false, Modifiers::NONE);
+        assert_eq!(
+            hits(&harness),
+            [(a(1), 0, 100, 240), (b1, 0, 127, 240)],
+            "{key:?}"
+        );
+        undo(&mut harness);
+        assert_eq!(hits(&harness)[0].2, 127, "one edit");
+    }
+}
+
+#[test]
+fn m2_ac_11_m2_ac_12_a_velocity_dragged_while_the_pattern_plays_is_heard_from_the_next_pass() {
+    let device = SimulatedDevice::new();
+    let mut harness = start(&device, project(Vec::new(), &[hit(a(1), 0)]));
+    harness.key_press(Key::Space);
+    harness.step();
+    let mut played = play(&mut harness, &device, 100);
+    let from = harness.get_by_label("Hit A1 1.1.1").rect().center();
+    // 64 down from 127 is 63. The drag goes on into the second pass, which still plays 127.
+    let at = drag(&mut harness, from, &[vec2(0.0, 30.0), vec2(0.0, 34.0)]);
+    played.extend(play(&mut harness, &device, 750));
+    button(&mut harness, at, false, Modifiers::NONE);
+    assert_eq!(hits(&harness), [(a(1), 0, 63, 240)]);
+    played.extend(play(&mut harness, &device, 750));
+
+    // The Chop holds 0.5: (63 / 127)² is 0.246078 of it.
+    let peak = |pass: usize| {
+        let pass = &played[pass * 96_000..][..1000];
+        pass.iter().fold(0.0_f32, |peak, frame| peak.max(*frame))
+    };
+    for (pass, gain) in [(0, 1.0), (1, 1.0), (2, 0.246_078)] {
+        let decibels = 20.0 * (peak(pass) / (0.5 * gain)).log10();
+        assert!(decibels.abs() < 0.01, "pass {pass} is {decibels} dB off");
+    }
+}
+
+#[test]
+fn m2_ac_11_a_length_dragged_while_the_pattern_plays_is_heard_from_the_next_pass() {
+    let device = SimulatedDevice::new();
+    let looping = Edit::SetPadSettings {
+        pad: a(1),
+        settings: PadSettings {
+            trigger_mode: TriggerMode::Gate,
+            looping: true,
+            ..PadSettings::default()
+        },
+    };
+    let mut harness = start(&device, project(vec![looping], &[hit(a(1), 0)]));
+    harness.key_press(Key::Space);
+    harness.step();
+    let mut played = play(&mut harness, &device, 100);
+    let step = 240.0 * per_tick(&harness, 3840.0);
+    let from = right_edge(&harness, "Hit A1 1.1.1");
+    drag_and_drop(&mut harness, from, &[vec2(3.0 * step, 0.0)]);
+    assert_eq!(hits(&harness), [(a(1), 0, 127, 960)]);
+    played.extend(play(&mut harness, &device, 1000));
+
+    // One Step is 6000 frames, four are 24 000. The release that follows is far shorter than
+    // the 6000 frames looked at here after each.
+    let sounds = |from: usize| played[from..from + 100].iter().any(|frame| *frame != 0.0);
+    assert!(sounds(5_800) && !sounds(12_000), "the first pass");
+    let pass = 96_000;
+    assert!(sounds(pass + 12_000) && sounds(pass + 23_800), "the next");
+    assert!(!sounds(pass + 30_000), "the next ends after four Steps");
+}
+
+#[test]
+fn the_velocity_lane_shows_the_selected_pad_and_works_with_the_keyboard_alone() {
+    let device = SimulatedDevice::new();
+    let all = [
+        at_velocity(hit(a(1), 0), 100),
+        at_velocity(hit(a(1), 960), 50),
+        hit(a(2), 480),
+    ];
+    let mut harness = start(&device, project(Vec::new(), &all));
+    let lane = "Velocity lane";
+    assert_eq!(value_of(&harness, "Velocity A1 1.2.1"), "50");
+    assert!(harness.query_by_label("Velocity A2 1.1.3").is_none());
+
+    harness.get_by_label(lane).focus();
+    harness.run();
+    assert_eq!(value_of(&harness, lane), "A1 1.1.1, velocity 100");
+    press(&mut harness, Key::ArrowRight);
+    press(&mut harness, Key::ArrowRight);
+    assert_eq!(value_of(&harness, lane), "A1 1.2.1, velocity 50");
+    press(&mut harness, Key::ArrowUp);
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::ArrowDown);
+    harness.run();
+    assert_eq!(hits(&harness)[2], (a(1), 960, 59, 240));
+    undo(&mut harness);
+    assert_eq!(hits(&harness)[2].2, 60, "each press is one edit");
+
+    // Space still plays the Pattern.
+    press_once(&mut harness, Key::Space);
+    play(&mut harness, &device, 2);
+    harness.get_by_label("STOP, Space");
+    press_once(&mut harness, Key::Space);
+    play(&mut harness, &device, 2);
+    harness.run();
+
+    // ⌥-click resets to 100.
+    let bar = harness.get_by_label("Velocity A1 1.2.1").rect().center();
+    harness.event(Event::ModifiersChanged(Modifiers::ALT));
+    move_to(&mut harness, bar);
+    button(&mut harness, bar, true, Modifiers::ALT);
+    button(&mut harness, bar, false, Modifiers::ALT);
+    harness.event(Event::ModifiersChanged(Modifiers::NONE));
+    harness.run();
+    assert_eq!(hits(&harness)[2].2, 100);
+
+    harness.get_by_label("Row A2").click();
+    harness.run();
+    assert_eq!(value_of(&harness, "Velocity A2 1.1.3"), "127");
+    assert!(harness.query_by_label("Velocity A1 1.1.1").is_none());
+    harness.get_by_label("Row A4").click();
+    harness.run();
+    assert_eq!(value_of(&harness, lane), "A4, no Hits");
+}
+
+fn press_once(harness: &mut Harness<'static, App>, key: Key) {
+    harness.key_press(key);
+    harness.step();
+}
+
+#[test]
+fn the_grid_turns_no_page_while_a_hit_is_dragged() {
+    let device = SimulatedDevice::new();
+    let mut harness = start(&device, project(vec![set_bars(4)], &[hit(a(1), 0)]));
+    choose(&mut harness, "Quantize", "1/32");
+    harness.key_press(Key::Space);
+    harness.step();
+    let left = harness.get_by_label("Grid").rect().left();
+    let from = harness.get_by_label("Hit A1 1.1.1").rect().center();
+    let at = drag(&mut harness, from, &[vec2(0.0, 27.0)]);
+    // A bar and a half: the first page is 40 Steps of 1/32, a bar and a quarter.
+    play(&mut harness, &device, 1125);
+    assert_eq!(harness.get_by_label("Grid").rect().left(), left);
+    button(&mut harness, at, false, Modifiers::NONE);
+    assert_eq!(hits(&harness), [(a(1), 0, 100, 240)]);
+    play(&mut harness, &device, 2);
+    let turned = harness.get_by_label("Grid").rect().left();
+    assert!(turned < left - 600.0, "then it turns to {turned}");
+}
+
+#[test]
+fn the_lane_and_the_legend_fit_the_window_the_app_opens_with() {
+    let device = SimulatedDevice::new();
+    let harness = start(&device, project(Vec::new(), &[hit(a(1), 0)]));
+    let status = harness.get_by_label("Space PLAY/STOP").rect().top();
+    let space = s4mpler_ui::tokens().space.s4;
+    for text in [
+        "CLICK STEP · ADD OR REMOVE HIT",
+        "DRAG HIT ↕ · VELOCITY",
+        "DRAG HIT'S RIGHT EDGE · LENGTH (GATE)",
+        "⇧ · FINE",
+        "CLICK ROW · SELECT PAD",
+    ] {
+        let rect = harness.get_by_label(text).rect();
+        assert!(rect.bottom() + space < status, "{text}: {rect:?}");
+        assert!(rect.right() < s4mpler_app::window_size().x - 2.0 * space);
+    }
+}
