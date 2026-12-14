@@ -1043,6 +1043,33 @@ fn untitled_clean_up_leaves_the_projects_of_another_running_app_alone() {
     assert!(!importing.exists(), "left by an app that no longer runs");
 }
 
+/// A process that is being started has copies of this one's open files for a moment. They
+/// must not keep the Projects of an app that no longer runs from being found (#146).
+#[test]
+fn untitled_clean_up_finds_a_crashed_project_while_processes_are_started() {
+    let temp = tempfile::tempdir().expect("temporary folder");
+    let left = write_untitled(temp.path(), "Untitled 1.s4mpler", Duration::ZERO);
+    let start_processes = || {
+        for _ in 0..200 {
+            let status = std::process::Command::new("/usr/bin/true").status();
+            assert!(status.expect("true runs").success());
+        }
+    };
+
+    let (mut launches, mut missed) = (0, 0);
+    std::thread::scope(|scope| {
+        let starting = [(); 4].map(|()| scope.spawn(start_processes));
+        while !starting.iter().all(|thread| thread.is_finished()) {
+            // Each launch comes right after the app before it ended.
+            let found = clean_up(UntitledProjects::new(temp.path().to_owned()));
+            launches += 1;
+            missed += usize::from(found != std::slice::from_ref(&left));
+        }
+    });
+
+    assert_eq!(missed, 0, "of {launches} launches");
+}
+
 #[test]
 fn untitled_delete_removes_the_whole_folder_but_never_a_saved_project() {
     let temp = tempfile::tempdir().expect("temporary folder");
