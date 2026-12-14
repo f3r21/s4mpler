@@ -156,6 +156,18 @@ impl UntitledProjects {
     }
 }
 
+/// Closing the file alone would not always free the lock: a process that is being started
+/// right then has a copy of it for a moment, and the next launch would find no Projects.
+impl Drop for UntitledProjects {
+    fn drop(&mut self) {
+        if let Some(lock) = &self.lock
+            && let Err(err) = lock.unlock()
+        {
+            tracing::warn!("the untitled Projects can't be unlocked: {err}");
+        }
+    }
+}
+
 /// Deletes the files in `folder`, then `folder` itself unless it still holds folders.
 fn delete_files(folder: &Path) -> io::Result<()> {
     let entries = match fs::read_dir(folder) {
