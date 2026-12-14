@@ -136,6 +136,9 @@ impl Widget for GestureLegend<'_> {
         let tokens = tokens();
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(tokens.space.s4, tokens.space.s1);
+            // Nothing here is a control, whose height a line would get.
+            ui.spacing_mut().interact_size.y = 0.0;
+            ui.set_row_height(tokens.text.label.line_height);
             for (gesture, effect) in self.gestures {
                 let text = format!("{gesture} · {effect}");
                 let text = tokens.text.label.job(&text, kit.colors.text_4);

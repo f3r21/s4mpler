@@ -117,9 +117,12 @@ impl App {
             match self.right_panel {
                 RightPanel::Grid => {
                     self.pattern_settings(ui);
-                    ui.add_space(tokens.space.s1);
                     self.grid(ui);
-                    ui.add(GestureLegend::new(&GRID_GESTURES));
+                    // A low window has no room for its two lines over the Song strip.
+                    let lines = 2.0 * tokens.text.label.line_height + tokens.space.s1;
+                    if ui.available_height() >= lines {
+                        ui.add(GestureLegend::new(&GRID_GESTURES));
+                    }
                 }
                 RightPanel::PadSettings => self.pad_settings(ui),
             }

@@ -6,6 +6,6 @@ What the pointer gestures of a view do, where no label on the view itself can sa
 
 **States.** One: it is not interactive.
 
-**Use.** Under the velocity lane of the [Grid](Grid.md) (`design/screens/m2/play-view.png`). For keys, use a [KeyLegend](KeyLegend.md).
+**Use.** Under the velocity lane of the [Grid](Grid.md) (`design/screens/m2/play-view.png`), and left out where the window is too low for it over the Song strip. For keys, use a [KeyLegend](KeyLegend.md).
 
 **egui.** `GestureLegend::new(&[("CLICK ROW", "SELECT PAD"), …])`; each gesture is an AccessKit `Label`.

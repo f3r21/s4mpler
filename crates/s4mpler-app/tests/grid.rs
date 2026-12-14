@@ -1475,21 +1475,34 @@ fn the_grid_turns_no_page_while_a_hit_is_dragged() {
 }
 
 #[test]
-fn the_lane_and_the_legend_fit_the_window_the_app_opens_with() {
+fn the_grid_panel_stays_over_the_song_strip_and_shows_the_legend_where_it_fits() {
     let device = SimulatedDevice::new();
-    let harness = start(&device, project(Vec::new(), &[hit(a(1), 0)]));
-    let status = harness.get_by_label("Space PLAY/STOP").rect().top();
+    let hits = [hit(a(1), 0)];
     let space = s4mpler_ui::tokens().space.s4;
-    for text in [
-        "CLICK STEP · ADD OR REMOVE HIT",
-        "DRAG HIT ↕ · VELOCITY",
-        "DRAG HIT'S RIGHT EDGE · LENGTH (GATE)",
-        "⇧ · FINE",
-        "CLICK ROW · SELECT PAD",
-    ] {
-        let rect = harness.get_by_label(text).rect();
-        assert!(rect.bottom() + space < status, "{text}: {rect:?}");
-        assert!(rect.right() < s4mpler_app::window_size().x - 2.0 * space);
+    // The second Pattern is longer than the Grid is wide, which adds a scroll bar.
+    for edits in [Vec::new(), vec![set_bars(4)]] {
+        let mut harness = start(&device, project(edits, &hits));
+        let room = |harness: &Harness<'static, App>| {
+            // Over the strip's edge, 13 over its buttons, and the panel's own.
+            harness.get_by_label("PLAY SONG").rect().top() - 13.0 - space
+        };
+        for text in [
+            "CLICK STEP · ADD OR REMOVE HIT",
+            "DRAG HIT ↕ · VELOCITY",
+            "DRAG HIT'S RIGHT EDGE · LENGTH (GATE)",
+            "⇧ · FINE",
+            "CLICK ROW · SELECT PAD",
+        ] {
+            let rect = harness.get_by_label(text).rect();
+            assert!(rect.bottom() + space < room(&harness), "{text}: {rect:?}");
+            assert!(rect.right() < s4mpler_app::window_size().x - 2.0 * space);
+        }
+
+        harness.set_size(s4mpler_app::window_min_size());
+        harness.run();
+        assert!(harness.query_by_label("CLICK ROW · SELECT PAD").is_none());
+        let lane = harness.get_by_label("Velocity lane").rect();
+        assert!(lane.bottom() + space < room(&harness), "{lane:?}");
     }
 }
 
