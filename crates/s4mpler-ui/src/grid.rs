@@ -261,7 +261,7 @@ impl<'a> Grid<'a> {
     /// Draws the rows' Steps, the Hits and the playhead, and answers clicks and keys.
     fn show_steps(
         &self,
-        ui: &Ui,
+        ui: &mut Ui,
         layout: &Layout,
         output: &mut GridResponse,
         kit: &Kit,
@@ -371,7 +371,12 @@ impl<'a> Grid<'a> {
             }
         }
         let cell = layout.cell(&steps, row, cursor);
+        // The ring of the first or the last Step in view reaches past the Steps.
+        let clip = ui.clip_rect();
+        let ring = 2.0 * tokens.size.stroke_strong;
+        ui.set_clip_rect(clip.expand2(vec2(ring, 0.0)));
         paint_focus(ui, cell, &response, kit, tokens);
+        ui.set_clip_rect(clip);
 
         let held = self.hit_in(layout, row, cursor, cell.center().x);
         response.widget_info(|| WidgetInfo {
