@@ -4,14 +4,14 @@ Issues and specs for this repo live as GitHub issues in `f3r21/s4mpler`. Use the
 
 ## Project conventions (read first)
 
-- **Specs**: one issue per milestone, titled `Spec: M<n> <name>`, labelled `ready-for-agent`. Its body follows the `to-spec` template plus an Acceptance Criteria section in EARS form with stable IDs (`M1-AC-07`).
-- **Tickets**: publish every ticket with `needs-triage`, not `ready-for-agent`. The maintainer approves its acceptance criteria by relabelling it `ready-for-agent`; until then no agent starts it.
+- **Specs**: one issue per milestone, titled `Spec: M<n> <name>`, labelled `ready-for-agent`. Its body follows the `to-spec` template plus an Acceptance Criteria section in EARS form with stable IDs (`M1-AC-07`). Notes that settle what the spec left open go into its body too, not only into a comment.
+- **Tickets**: publish every ticket with `needs-triage`, not `ready-for-agent`. The maintainer approves its acceptance criteria by relabelling it `ready-for-agent`; until then no agent starts it. Write what triage decides (criteria added or changed, questions settled) into the issue body before that, not only into a comment or an agent brief: the label approves the body, and the CI review reads only the bodies of the ticket and its spec.
 - **UI snapshots**: a PR that adds or changes files under a `snapshots/` directory needs the `snapshots-approved` label, which only the maintainer adds. CI fails without it.
 - **Milestones**: tickets of a milestone are sub-issues of its spec issue.
 
 ## Conventions
 
-- **Create an issue**: `gh issue create --title "..." --body "..."`. Use a heredoc for multi-line bodies.
+- **Create an issue**: `gh issue create --title "..." --body "..."`. For a body of several lines, here or in a comment, write it to a file under `.scratch/` and pass `--body-file <file>`: a heredoc keeps the call inside Claude Code's sandbox, where `gh` has no login.
 - **Read an issue**: `gh issue view <number> --json number,title,body,labels,comments`.
 - **List issues**: `gh issue list --state open --json number,title,body,labels,comments --jq '[.[] | {number, title, body, labels: [.labels[].name], comments: [.comments[].body]}]'` with appropriate `--label` and `--state` filters.
 - **Make an issue a sub-issue of a parent**: `gh issue create --parent <parent> ...`, or `gh issue edit <parent> --add-sub-issue <child>` afterwards (`gh` 2.94+). Older `gh`: `gh api --method POST repos/<owner>/<repo>/issues/<parent>/sub_issues -F sub_issue_id=<child-db-id>` (database id, as in **Blocking** below). Without sub-issues, put `Part of #<parent>` at the top of the child body.
