@@ -22,14 +22,21 @@ One ticket per branch; the branch is done and committed. Run each `gh` and `git 
 
 ## 3. Wait for the required checks
 
-`gh pr checks <PR> --watch --required`
+`gh pr checks <PR> --watch --required --interval 60`
 
-- A failure in `ci` or `m0-scenario`: read the log (`gh run view <run-id> --log-failed`), fix on the branch, push, and wait again.
-- `claude-review` (the `ticket-review` skill) with blocking findings: fix them or answer each in a PR comment, push, and wait again.
+- A failure in `ci` or `m0-scenario`: read the log (`gh run view <run-id> --log-failed`), fix on the branch, push, and wait again. Both jobs run the same tests. If a test fails in only one of them, or only goes over its time limit, and your branch changes neither the test nor the code it checks, rerun it once (`gh run rerun <run-id> --failed`) and name the test in your report; if it fails again, stop and tell the maintainer. Never loosen a limit to get green: that is the maintainer's decision.
+- `claude-review` with blocking findings: fix them, push, and wait again. If the fix is only in the pull request's title or body, edit it and rerun the review (`gh run rerun <run-id>`): an edit starts no run. The reviewer is not given pull request comments, so if you think a finding is wrong, stop and tell the maintainer why.
+- `claude-review` red without findings: the review did not run. Rerun it once (`gh run rerun <run-id> --failed`) and wait again; if it fails again, stop and tell the maintainer.
 - `snapshot-gate` failing because snapshot files changed: stop. Only the maintainer adds `snapshots-approved` (ADR-0011). Tell them which snapshots changed.
 - The same check failing three times in a row: stop and tell the maintainer what fails.
 
-Done when every required check is green.
+Then read the review of your last commit, even when it is green:
+
+`gh pr view <PR> --json headRefOid,reviews --jq '.headRefOid as $head | [.reviews[] | select(.commit.oid == $head and (.body | startswith("## Claude review")))] | last | .body'`
+
+Fix the findings that are right, in one push; after that, only a blocking finding holds the merge. A bug outside the ticket gets an issue with `needs-triage`. If the review was skipped, did not read part of the change or could not check a criterion, check that part yourself, and say in your report what you could not check.
+
+Done when every required check is green and you have acted on the review.
 
 ## 4. Merge
 
