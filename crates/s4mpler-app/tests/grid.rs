@@ -834,17 +834,12 @@ fn steps_that_do_not_fit_scroll_under_fixed_labels_and_turn_the_page_with_the_pl
         }
         assert_eq!(harness.get_by_label("Row A1").rect(), label);
     }
-    // A page is as many whole Steps as fit; the last one ends with the Pattern.
-    let page = (view.width() / least).floor() * least;
-    let last = view.right() - grid.width();
-    let mut expected: Vec<f32> = (0..)
-        .map(|index| view.left() - index as f32 * page)
-        .take_while(|&left| left > last)
-        .collect();
-    expected.extend([last, view.left()]);
-    assert_eq!(pages.len(), expected.len(), "{pages:?}, not {expected:?}");
-    for (left, expected) in pages.iter().zip(&expected) {
-        assert!((left - expected).abs() < 1.0, "{pages:?}, not {expected:?}");
+    // 40 whole Steps of 16 px fit the 654 px in view, so a page is 640 px. The last one ends
+    // with the Pattern: 128 Steps are 2048 px, 1394 more than fit.
+    let expected = [0.0, 640.0, 1280.0, 1394.0, 0.0];
+    assert_eq!(pages.len(), expected.len(), "{pages:?}");
+    for (left, scrolled) in pages.iter().zip(expected) {
+        assert!((view.left() - left - scrolled).abs() < 1.0, "{pages:?}");
     }
 
     // Scrolled away from the playhead, the Grid stays where the user put it.
