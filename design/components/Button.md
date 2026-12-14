@@ -10,4 +10,4 @@ A rectangular, capitalised command button; it latches when it stands for a state
 
 **Use.** Labels are verbs or the name of the state: `TAP CHOP`, `SNAP`, `DELETE CHOP`. Icon-only buttons need an accessible name with the shortcut.
 
-**egui.** Paint with `ui.painter()` from tokens; expose `Button::new(label).latched(bool).danger().shortcut(Key)`; the accessible name is the label plus the shortcut.
+**egui.** Paint with `ui.painter()` from tokens; expose `Button::new(label).latched(bool).danger().shortcut(Key)`; a button whose label changes (Play/Stop) takes `.min_width(token)`, so what is beside it stays in place; the accessible name is the label plus the shortcut.

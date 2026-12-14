@@ -106,6 +106,16 @@ pub struct ComponentSizes {
     pub fader_thumb_h: f32,
     /// Height of the centre tick of a bipolar Fader.
     pub fader_tick_h: f32,
+    /// How far a drag on an adjustable Readout goes for one step of its value.
+    pub readout_drag_step: f32,
+    /// Play/Stop in the Play View's transport bar.
+    pub transport_play_w: f32,
+    /// Position in the Play View's transport bar.
+    pub transport_position_w: f32,
+    /// Tempo in the Play View's transport bar.
+    pub transport_tempo_w: f32,
+    /// Metronome volume in the Play View's transport bar.
+    pub transport_volume_w: f32,
     /// Sources list on the left of the Chop View.
     pub source_list_w: f32,
     /// Chop Strip entry: short, so the Zoom keeps `zoom_min_h` in the Chop View.
@@ -262,6 +272,11 @@ impl Tokens {
                 fader_readout_w: component("fader-readout-w"),
                 fader_thumb_h: component("fader-thumb-h"),
                 fader_tick_h: component("fader-tick-h"),
+                readout_drag_step: component("readout-drag-step"),
+                transport_play_w: component("transport-play-w"),
+                transport_position_w: component("transport-position-w"),
+                transport_tempo_w: component("transport-tempo-w"),
+                transport_volume_w: component("transport-volume-w"),
                 source_list_w: component("source-list-w"),
                 chop_strip_h: component("chop-strip-h"),
                 chop_strip_entry_max_w: component("chop-strip-entry-max-w"),

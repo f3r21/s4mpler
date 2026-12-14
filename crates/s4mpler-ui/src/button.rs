@@ -37,6 +37,7 @@ pub struct Button<'a> {
     danger: bool,
     enabled: bool,
     live: bool,
+    min_width: f32,
 }
 
 impl<'a> Button<'a> {
@@ -52,6 +53,7 @@ impl<'a> Button<'a> {
             danger: false,
             enabled: true,
             live: false,
+            min_width: 0.0,
         }
     }
 
@@ -108,6 +110,16 @@ impl<'a> Button<'a> {
     #[must_use]
     pub fn live(self, live: bool) -> Self {
         Self { live, ..self }
+    }
+
+    /// The same button at least `width` wide, its content centred: for one whose label
+    /// changes, such as Play and Stop, so what is beside it stays in place.
+    #[must_use]
+    pub fn min_width(self, width: f32) -> Self {
+        Self {
+            min_width: width,
+            ..self
+        }
     }
 
     /// The accessible name: the label, then the shortcut, e.g. "Play, Space".
@@ -176,7 +188,9 @@ impl Widget for Button<'_> {
         ];
         let content: f32 = parts.iter().flatten().sum::<f32>()
             + gap * (parts.iter().flatten().count().saturating_sub(1)) as f32;
-        let width = (content + 2.0 * gap).max(tokens.size.control_h);
+        let width = (content + 2.0 * gap)
+            .max(tokens.size.control_h)
+            .max(self.min_width);
         let sense = if self.enabled {
             Sense::click()
         } else {

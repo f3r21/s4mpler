@@ -22,11 +22,13 @@ pub enum Unit {
     Hertz,
     /// Percent.
     Percent,
+    /// A tempo in BPM, always with one decimal.
+    Bpm,
 }
 
 impl Unit {
     /// `value` with its unit, as a Readout shows it: `−3 dB`, `L10`, `+15 ct`, `180 ms`,
-    /// `3.5 kHz`, `20 %`.
+    /// `3.5 kHz`, `20 %`, `120.0 BPM`.
     #[must_use]
     pub fn format(self, value: f32) -> String {
         match self {
@@ -49,6 +51,7 @@ impl Unit {
             Self::Hertz if value < 1000.0 => format!("{} Hz", number(value, 0)),
             Self::Hertz => format!("{} kHz", number(value / 1000.0, 2)),
             Self::Percent => format!("{} %", number(value, 0)),
+            Self::Bpm => format!("{value:.1} BPM"),
         }
     }
 
@@ -71,7 +74,7 @@ impl Unit {
     }
 
     /// The value typed as `text`, with or without a unit: `−3`, `-3 dB`, `-inf`, `L40`,
-    /// `C`, `R25`, `+2 st`, `180 ms`, `0.2 s`, `3.5k`, `3500 Hz`, `20 %`. A time without
+    /// `C`, `R25`, `+2 st`, `180 ms`, `0.2 s`, `3.5k`, `3500 Hz`, `20 %`, `93.7 BPM`. A time without
     /// a unit is in milliseconds, a frequency without one in Hz. `None` when `text` is
     /// not a value of this unit.
     #[must_use]
@@ -117,6 +120,7 @@ impl Unit {
                 plain(text)
             }
             Self::Percent => plain(text.strip_suffix('%').unwrap_or(text).trim()),
+            Self::Bpm => plain(text.strip_suffix("bpm").unwrap_or(text).trim()),
         }
     }
 }

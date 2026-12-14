@@ -108,6 +108,20 @@ pub enum StoryInput {
         /// The Fader has keyboard focus.
         focused: bool,
     },
+    /// A Readout that only shows `text`, live or not: the transport's Position.
+    Position {
+        /// What it shows.
+        text: String,
+        /// What it shows is happening now.
+        live: bool,
+    },
+    /// An adjustable Readout of the Project Tempo.
+    Tempo {
+        /// The value it shows, in BPM.
+        bpm: f32,
+        /// What the pointer or the keyboard does to it.
+        interaction: Interaction,
+    },
     /// An editable Readout of a cutoff.
     Readout {
         /// The value it shows, in Hz.
@@ -126,6 +140,8 @@ pub enum StoryInput {
         enabled: bool,
         /// The toggle has keyboard focus.
         focused: bool,
+        /// The shortcut's KeyCap.
+        shortcut: Option<String>,
     },
 }
 
@@ -686,10 +702,23 @@ fn unfocused_stories() -> Vec<Story> {
             readout("readout_showing", None),
             readout("readout_editing", Some(("3.5k", false))),
             readout("readout_invalid", Some(("3.5q", true))),
+            position_readout("readout_stopped", "1.1.1", false),
+            position_readout("readout_live", "2.3.2", true),
+            tempo("readout_adjustable", 93.7, Interaction::None),
+            tempo("readout_at_default", 120.0, Interaction::None),
+            tempo("readout_adjustable_focused", 93.7, Interaction::Focus),
             led_toggle("led_toggle_off", "LOOP", false, true, false),
             led_toggle("led_toggle_on", "LOOP", true, true, false),
             led_toggle("led_toggle_disabled", "SYNC TO BPM", false, false, false),
             led_toggle("led_toggle_focused", "REVERSE", false, true, true),
+            led_toggle_with_key("led_toggle_shortcut", "METRONOME", "M", true, true),
+            led_toggle_with_key(
+                "led_toggle_shortcut_disabled",
+                "OVERDUB",
+                "Return",
+                false,
+                false,
+            ),
         ])
         .chain(button_stories())
         .chain([
@@ -787,7 +816,53 @@ fn led_toggle(name: &'static str, label: &str, on: bool, enabled: bool, focused:
             on,
             enabled,
             focused,
+            shortcut: None,
         },
+    }
+}
+
+/// The LedToggle of the transport labelled `label`, with its shortcut `key`.
+fn led_toggle_with_key(
+    name: &'static str,
+    label: &str,
+    key: &str,
+    on: bool,
+    enabled: bool,
+) -> Story {
+    Story {
+        name,
+        component: "LedToggle",
+        focus: None,
+        input: StoryInput::LedToggle {
+            label: label.to_owned(),
+            on,
+            enabled,
+            focused: false,
+            shortcut: Some(key.to_owned()),
+        },
+    }
+}
+
+/// The transport's Position, `live` while a Pattern plays.
+fn position_readout(name: &'static str, text: &str, live: bool) -> Story {
+    Story {
+        name,
+        component: "Readout",
+        focus: None,
+        input: StoryInput::Position {
+            text: text.to_owned(),
+            live,
+        },
+    }
+}
+
+/// The Project Tempo at `bpm`, with `interaction` done to it.
+fn tempo(name: &'static str, bpm: f32, interaction: Interaction) -> Story {
+    Story {
+        name,
+        component: "Readout",
+        focus: None,
+        input: StoryInput::Tempo { bpm, interaction },
     }
 }
 
@@ -876,6 +951,7 @@ impl Story {
                 (*interaction, on.label.clone())
             }
             StoryInput::Select { interaction, .. } => (*interaction, self.name.to_owned()),
+            StoryInput::Tempo { interaction, .. } => (*interaction, "Tempo".to_owned()),
             _ => return None,
         };
         (interaction != Interaction::None).then_some((interaction, target))
@@ -898,7 +974,10 @@ impl Story {
                 egui::vec2(WAVE_STORY_WIDTH, tokens().component.chop_strip_h + 32.0)
             }
             StoryInput::Fader { .. } => FADER_STORY_SIZE,
-            StoryInput::Readout { .. } | StoryInput::LedToggle { .. } => CONTROL_STORY_SIZE,
+            StoryInput::Readout { .. }
+            | StoryInput::Position { .. }
+            | StoryInput::Tempo { .. }
+            | StoryInput::LedToggle { .. } => CONTROL_STORY_SIZE,
             StoryInput::KeyLegend(_) => KEY_LEGEND_STORY_SIZE,
         }
     }
@@ -971,6 +1050,14 @@ impl Story {
                         response.request_focus();
                     }
                 }
+                StoryInput::Position { text, live } => {
+                    ui.add(Readout::new("Position", text).live(*live));
+                }
+                StoryInput::Tempo { bpm, .. } => {
+                    let mut bpm = *bpm;
+                    let tempo = Readout::editable("Tempo", &mut bpm, Unit::Bpm, 40.0..=250.0);
+                    ui.add(tempo.adjustable(120.0, 1.0));
+                }
                 StoryInput::Readout { value, typing } => {
                     let mut value = *value;
                     let readout =
@@ -985,9 +1072,14 @@ impl Story {
                     on,
                     enabled,
                     focused,
+                    shortcut,
                 } => {
                     let mut on = *on;
-                    let response = ui.add(LedToggle::new(&mut on, label).enabled(*enabled));
+                    let mut toggle = LedToggle::new(&mut on, label).enabled(*enabled);
+                    if let Some(key) = shortcut {
+                        toggle = toggle.shortcut(key);
+                    }
+                    let response = ui.add(toggle);
                     if *focused {
                         response.request_focus();
                     }
@@ -1084,6 +1176,14 @@ impl Story {
                 ui.add(egui::DragValue::new(value).prefix("Value "));
                 ui.checkbox(focused, "Focused");
             }
+            StoryInput::Position { text, live } => {
+                ui.label("Text");
+                ui.text_edit_singleline(text);
+                ui.checkbox(live, "Live");
+            }
+            StoryInput::Tempo { bpm, .. } => {
+                ui.add(egui::DragValue::new(bpm).prefix("Value (BPM) "));
+            }
             StoryInput::Readout { value, typing } => {
                 ui.add(egui::DragValue::new(value).prefix("Value (Hz) "));
                 let mut is_typing = typing.is_some();
@@ -1102,6 +1202,7 @@ impl Story {
                 on,
                 enabled,
                 focused,
+                ..
             } => {
                 ui.label("Label");
                 ui.text_edit_singleline(label);

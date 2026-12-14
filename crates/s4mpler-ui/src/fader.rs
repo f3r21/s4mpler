@@ -18,7 +18,7 @@ use crate::widgets::corner;
 /// Steps of the track a scroll notch or an arrow key moves on a logarithmic Fader.
 const LOG_STEPS: f32 = 100.0;
 /// How much slower ⇧ makes a drag, a scroll or an arrow key.
-const FINE: f32 = 0.1;
+pub(crate) const FINE: f32 = 0.1;
 
 /// How the track's positions map to values.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -201,7 +201,7 @@ impl<'a> Fader<'a> {
 
 /// Steps asked for this frame: arrow keys while focused, scroll notches while hovered,
 /// and Increment / Decrement actions; fractions of a step with ⇧.
-fn requested_steps(ui: &Ui, response: &Response) -> f32 {
+pub(crate) fn requested_steps(ui: &Ui, response: &Response) -> f32 {
     let id = response.id;
     let focused = response.has_focus();
     let hovered = response.hovered();
