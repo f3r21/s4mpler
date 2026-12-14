@@ -5,12 +5,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::{
-    Filter, FilterType, FrameCount, Hit, Metronome, PadId, PadSettings, Pads, Pattern,
-    ProjectTempo, SampleRate, Song, SongProgress, StereoBuffer, TriggerMode, Velocity, VoiceMode,
+    EngineMonitor, Filter, FilterType, FrameCount, Hit, Metronome, OutputFrame, PAD_COUNT, PadId,
+    PadSettings, Pads, Pattern, PlaybackPosition, PlaybackReport, PlaybackStage, PressAction,
+    PressReport, ProjectTempo, SampleRate, Song, SongProgress, StereoBuffer, TickCount,
+    TriggerMode, Velocity, VoiceMode,
     audio::gain,
     handover::Handover,
     metronome::ClickPlayer,
     pattern::{FineTicks, PatternPosition},
+    report::Reports,
     song::SongPosition,
 };
 
@@ -349,6 +352,18 @@ enum Playing {
     Song(SongPosition),
 }
 
+/// One pass of a Pattern, or the Count-in, as presses in it are measured.
+#[derive(Clone, Copy, Debug)]
+struct Pass {
+    /// Counted from 1 since playback started; 0 for the Count-in.
+    number: u32,
+    /// Where it starts, from the start of the first pass; for the Count-in, the start of the
+    /// first pass.
+    start: PatternPosition,
+    /// The length of its Pattern or, for the Count-in, of the one due to play first.
+    length: TickCount,
+}
+
 /// How far playback is in the current pass of a Pattern, in a loop or in the Song.
 #[derive(Debug)]
 struct Playback {
@@ -356,6 +371,10 @@ struct Playback {
     tempo: ProjectTempo,
     /// Whether the Count-in plays, not a pass yet. It lasts until position zero.
     counting_in: bool,
+    /// Which pass plays, counted from 1; 0 during the Count-in.
+    pass: u32,
+    /// Where the current pass starts, from the start of the first one.
+    pass_start: PatternPosition,
     /// The position of the next frame to render, from the start of the current pass.
     /// Negative during a Count-in, and when the pass starts less than half a frame after
     /// that frame.
@@ -410,6 +429,8 @@ impl Playback {
         let end = PatternPosition::new(self.end(pattern), sample_rate);
         self.position = self.position.since(end);
         self.counting_in = false;
+        self.pass += 1;
+        self.pass_start = self.pass_start + end;
         self.next = 0;
         self.next_beat = FineTicks::ZERO;
         end
@@ -419,8 +440,8 @@ impl Playback {
 /// Plays the 64 Pads, a Pattern or the Song, and the shown Source. Lives on the audio thread
 /// once built.
 ///
-/// Every method but [`Engine::new`] runs on the audio thread and never allocates,
-/// frees, locks or blocks (ADR-0005).
+/// Every method but [`Engine::new`] and [`Engine::monitor`] runs on the audio thread and
+/// never allocates, frees, locks or blocks (ADR-0005).
 #[derive(Debug)]
 pub struct Engine {
     sample_rate: SampleRate,
@@ -446,6 +467,14 @@ pub struct Engine {
     /// Whether the Song ended by itself and neither it nor a Pattern was played since.
     song_ended: bool,
     clicks: ClickPlayer,
+    /// The pass each Pad was last pressed in, until its release or the next start of playback.
+    pressed_in: [Option<Pass>; PAD_COUNT],
+    /// Frames rendered so far.
+    rendered: u64,
+    /// Playback commands applied so far, wrapping ([`PlaybackReport::commands`]).
+    commands: u32,
+    /// Where every [`EngineMonitor`] reads what the engine reports.
+    reports: Arc<Reports>,
 }
 
 impl Engine {
@@ -476,23 +505,42 @@ impl Engine {
             playback: None,
             song_ended: false,
             clicks: ClickPlayer::new(sample_rate),
+            pressed_in: [None; PAD_COUNT],
+            rendered: 0,
+            commands: 0,
+            reports: Arc::default(),
         })
+    }
+
+    /// Reads what the engine reports from now on, from another thread. Get it before the
+    /// engine goes to the audio thread.
+    #[must_use]
+    pub fn monitor(&self) -> EngineMonitor {
+        EngineMonitor::new(Arc::clone(&self.reports))
     }
 
     /// Starts a Voice of `pad` at the next frame [`Engine::process`] renders, at
     /// (`velocity` / 127)² times the Pad's gain. A Pad without a Chop stays silent. When
     /// [`MAX_VOICES`] already sound, the oldest Voice in release or fading out or, if
     /// none is, the oldest Voice makes room: it fades out over 2 ms beside the others.
+    ///
+    /// While a Pattern or its Count-in plays, [`EngineMonitor::next_press`] tells when.
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn press_pad(&mut self, pad: PadId, velocity: Velocity) {
-        real_time(|| self.start_voice(pad, velocity, None));
+        real_time(|| {
+            self.report_press(pad, PressAction::Pressed);
+            self.start_voice(pad, velocity, None);
+        });
     }
 
     /// Starts the release stage of the sounding Voices that [`Engine::press_pad`] started
-    /// of `pad` if it is a Gate Pad. Releasing a One-shot Pad has no effect.
+    /// of `pad` if it is a Gate Pad. Releasing a One-shot Pad has no effect on its Voices.
+    ///
+    /// While a Pattern or its Count-in plays, [`EngineMonitor::next_press`] tells when.
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn release_pad(&mut self, pad: PadId) {
         real_time(|| {
+            self.report_press(pad, PressAction::Released);
             self.release_voices(|voice, mode| {
                 voice.pad == pad && !voice.started_by_hit() && mode == TriggerMode::Gate
             });
@@ -669,6 +717,7 @@ impl Engine {
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn play_song(&mut self, song: Song, from: usize, tempo: ProjectTempo) -> Option<Song> {
         real_time(|| {
+            self.count_command();
             self.stop();
             self.song_ended = false;
             let position = SongPosition::new(from);
@@ -698,15 +747,18 @@ impl Engine {
     #[must_use = "the Song returned must be dropped off the audio thread (ADR-0005)"]
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn queue_song(&mut self, mut song: Song) -> Option<Song> {
-        real_time(|| match (&self.playback, &mut self.song) {
-            (
-                Some(Playback {
-                    playing: Playing::Song(_),
-                    ..
-                }),
-                Some(songs),
-            ) if song.take_repeats_of(&songs.current) => songs.queue(song),
-            _ => Some(song),
+        real_time(|| {
+            self.count_command();
+            match (&self.playback, &mut self.song) {
+                (
+                    Some(Playback {
+                        playing: Playing::Song(_),
+                        ..
+                    }),
+                    Some(songs),
+                ) if song.take_repeats_of(&songs.current) => songs.queue(song),
+                _ => Some(song),
+            }
         })
     }
 
@@ -720,15 +772,29 @@ impl Engine {
     #[must_use = "the Pattern returned must be dropped off the audio thread (ADR-0005)"]
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn queue_pattern(&mut self, pattern: Pattern) -> Option<Pattern> {
-        real_time(|| match (&self.playback, &mut self.pattern) {
-            (
-                Some(Playback {
-                    playing: Playing::Pattern,
-                    ..
-                }),
-                Some(patterns),
-            ) => patterns.queue(pattern),
-            _ => Some(pattern),
+        real_time(|| {
+            self.count_command();
+            match (&self.playback, &mut self.pattern) {
+                (
+                    Some(
+                        playback @ Playback {
+                            playing: Playing::Pattern,
+                            ..
+                        },
+                    ),
+                    Some(patterns),
+                ) => {
+                    // `pattern` makes the next pass. Pads pressed in that one, at its first
+                    // frame, or in the Count-in before it are released with its length.
+                    for pass in self.pressed_in.iter_mut().flatten() {
+                        if playback.counting_in || pass.number > playback.pass {
+                            pass.length = pattern.length_in_ticks();
+                        }
+                    }
+                    patterns.queue(pattern)
+                }
+                _ => Some(pattern),
+            }
         })
     }
 
@@ -765,7 +831,10 @@ impl Engine {
     /// through [`Engine::released_pattern`] or [`Engine::released_song`].
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn stop_playback(&mut self) {
-        real_time(|| self.stop());
+        real_time(|| {
+            self.count_command();
+            self.stop();
+        });
     }
 
     /// A Pattern the engine let go of, if any: one that a queued Pattern replaced, or one
@@ -809,10 +878,13 @@ impl Engine {
         real_time(|| self.clicks.metronome = metronome);
     }
 
-    /// Renders the next `out.len()` frames into `out`.
+    /// Renders the next `out.len()` frames into `out`, then reports where playback is
+    /// ([`EngineMonitor::playback`]).
     #[cfg_attr(s4mpler_rtsan, sanitize(realtime = "nonblocking"))]
     pub fn process(&mut self, out: &mut [[f32; 2]]) {
         real_time(|| {
+            self.rendered += out.len() as u64;
+            let report = !out.is_empty();
             let mut rest = out;
             // Nothing starts in an empty buffer: a press may still come before the Hits
             // of the next frame.
@@ -822,11 +894,113 @@ impl Engine {
                 self.render(now);
                 rest = later;
             }
+            if report {
+                self.report_playback();
+            }
         });
     }
 }
 
 impl Engine {
+    /// Counts a playback command for the reports.
+    fn count_command(&mut self) {
+        self.commands = self.commands.wrapping_add(1);
+    }
+
+    /// Reports where playback is at the last rendered frame.
+    fn report_playback(&self) {
+        // The next pass starts with the next frame, so `playback` is still as it was for this
+        // one.
+        let position = self.playback.as_ref().and_then(|playback| {
+            let (stage, queued) = match (playback.playing, &self.pattern, &self.song) {
+                (Playing::Pattern, Some(patterns), _) => {
+                    let stage = if playback.counting_in {
+                        let beat = patterns.current.count_in_beat_before(playback.next_beat);
+                        PlaybackStage::CountIn { beat }
+                    } else {
+                        PlaybackStage::Pattern
+                    };
+                    (stage, patterns.is_queued())
+                }
+                (Playing::Song(_), _, Some(songs)) => (PlaybackStage::Song, songs.is_queued()),
+                _ => return None,
+            };
+            let mut position = playback.position.previous_frame(playback.tempo);
+            if !playback.counting_in {
+                // The first frame of a pass can come less than half a frame before its start.
+                position = position.max(PatternPosition::ZERO);
+            }
+            Some(PlaybackPosition {
+                stage,
+                pass: playback.pass,
+                time: position.time(self.sample_rate),
+                reached_at: OutputFrame(self.rendered - 1),
+                queued,
+            })
+        });
+        self.reports.report_playback(&PlaybackReport {
+            commands: self.commands,
+            position,
+        });
+    }
+
+    /// Reports that `pad` is pressed or released at the next frame, if a Pattern or its
+    /// Count-in plays.
+    fn report_press(&mut self, pad: PadId, action: PressAction) {
+        let Some((current, position)) = self.next_frame() else {
+            return;
+        };
+        let pressed_in = &mut self.pressed_in[pad.index()];
+        let pass = match action {
+            PressAction::Pressed => *pressed_in.insert(current),
+            // Pressed before playback started, it has no pass of its own.
+            PressAction::Released => pressed_in.take().unwrap_or(current),
+        };
+        let time = (current.start + position).since(pass.start);
+        self.reports.report_press(&PressReport {
+            commands: self.commands,
+            pad,
+            action,
+            time: time.time(self.sample_rate),
+            pass: pass.number,
+            pass_length: pass.length,
+        });
+    }
+
+    /// The pass of the Pattern that the next frame to render is in, or the Count-in, and the
+    /// position of that frame in it; `None` when no Pattern plays in a loop.
+    fn next_frame(&self) -> Option<(Pass, PatternPosition)> {
+        let playback = self.playback.as_ref()?;
+        let (Playing::Pattern, Some(patterns)) = (playback.playing, &self.pattern) else {
+            return None;
+        };
+        let end = PatternPosition::new(playback.end(&patterns.current), self.sample_rate);
+        // `Engine::process` starts the next pass only when it renders its first frame.
+        if playback.position.frames_until(end, playback.tempo) == 0 {
+            let pass = Pass {
+                number: playback.pass + 1,
+                start: playback.pass_start + end,
+                length: patterns.next().length_in_ticks(),
+            };
+            // That frame can come less than half a frame before the start of the pass.
+            return Some((
+                pass,
+                playback.position.since(end).max(PatternPosition::ZERO),
+            ));
+        }
+        let pattern = if playback.counting_in {
+            patterns.next()
+        } else {
+            &patterns.current
+        };
+        let pass = Pass {
+            number: playback.pass,
+            start: playback.pass_start,
+            length: pattern.length_in_ticks(),
+        };
+        Some((pass, playback.position))
+    }
+
     /// [`Engine::play_pattern`] from `start`, which is negative for a Count-in.
     fn start_pattern(
         &mut self,
@@ -834,6 +1008,7 @@ impl Engine {
         tempo: ProjectTempo,
         start: FineTicks,
     ) -> Option<Pattern> {
+        self.count_command();
         self.stop();
         self.song_ended = false;
         self.start_playback(Playing::Pattern, tempo, start);
@@ -843,10 +1018,14 @@ impl Engine {
     /// Starts playing what `playing` says at `tempo`, from the position `start` of its first
     /// pass, which is negative for a Count-in.
     fn start_playback(&mut self, playing: Playing, tempo: ProjectTempo, start: FineTicks) {
+        self.pressed_in = [None; PAD_COUNT];
+        let counting_in = start < FineTicks::ZERO;
         self.playback = Some(Playback {
             playing,
             tempo,
-            counting_in: start < FineTicks::ZERO,
+            counting_in,
+            pass: u32::from(!counting_in),
+            pass_start: PatternPosition::ZERO,
             position: PatternPosition::new(start, self.sample_rate),
             next: 0,
             next_beat: start,

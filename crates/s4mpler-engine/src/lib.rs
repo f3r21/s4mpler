@@ -15,6 +15,7 @@ mod metronome;
 mod pad;
 mod pattern;
 mod render;
+mod report;
 mod song;
 mod test_sound;
 
@@ -26,9 +27,13 @@ pub use pad::{
     TriggerMode, VoiceMode,
 };
 pub use pattern::{
-    Bars, Hit, Pattern, PatternError, ProjectTempo, Swing, SwingAmount, SwingResolution, Tick,
-    TickCount, TimeSignature, Velocity,
+    Bars, Hit, Pattern, PatternError, PatternTime, ProjectTempo, Swing, SwingAmount,
+    SwingResolution, Tick, TickCount, TimeSignature, Velocity,
 };
 pub use render::{OfflineRender, PadEvent, RenderSettings, render_offline, render_pattern_offline};
+pub use report::{
+    DroppedPresses, EngineMonitor, PlaybackPosition, PlaybackReport, PlaybackStage, PressAction,
+    PressReport,
+};
 pub use song::{Repeats, Song, SongEntry, SongProgress};
 pub use test_sound::test_sound;
