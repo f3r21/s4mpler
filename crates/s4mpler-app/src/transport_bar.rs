@@ -3,7 +3,7 @@
 
 use eframe::egui;
 use s4mpler_engine::{Metronome, TickCount};
-use s4mpler_project::{Edit, Pattern, ProjectTempo, Quantize, Ticks, TimeSignature, Volume};
+use s4mpler_project::{Edit, ProjectTempo, Quantize, Ticks, TimeSignature, Volume};
 use s4mpler_ui::{Button, Choice, Glyph, LedToggle, Readout, Segmented, Unit};
 
 use crate::engine_mapping::{engine_pattern, engine_tempo};
@@ -20,15 +20,6 @@ pub(crate) struct TransportSettings {
 }
 
 impl App {
-    /// The Pattern Play plays: the Project's first, until the Pattern list chooses one (#135).
-    fn current_pattern(&self) -> &Pattern {
-        self.project
-            .project()
-            .patterns()
-            .first()
-            .expect("the last Pattern of a Project can't be deleted")
-    }
-
     /// The transport's settings as they show and play: the Project's, or those of a Readout
     /// being dragged.
     fn transport_settings(&self) -> TransportSettings {
@@ -75,18 +66,24 @@ impl App {
     pub(crate) fn toggle_playback(&mut self) {
         if self.audio.pattern_plays() {
             self.audio.stop_playback();
+            self.play_patterns();
             return;
         }
         // Before the Pattern, so the Metronome is right from its first beat.
         self.play_transport_settings();
-        let pattern = engine_pattern(self.current_pattern());
+        let pattern = self.current_pattern().clone();
         let tempo = engine_tempo(self.transport_settings().tempo);
-        self.audio.play_pattern(pattern, tempo);
+        self.audio.play_pattern(engine_pattern(&pattern), tempo);
+        if self.audio.pattern_plays() {
+            self.patterns.start(pattern);
+        }
     }
 
-    /// Where the playhead is in the current Pattern, as bar.beat.Step.
+    /// Where the playhead is in the Pattern that plays, as bar.beat.Step.
     fn position(&self) -> String {
-        let pattern = self.current_pattern();
+        let Some(pattern) = self.patterns.sounding() else {
+            return START.to_owned();
+        };
         self.audio
             .pattern_position(TickCount(pattern.length().0))
             .map_or_else(

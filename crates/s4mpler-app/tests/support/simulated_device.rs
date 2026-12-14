@@ -63,6 +63,8 @@ struct Shared {
     frames_rendered: Mutex<u64>,
     /// Frames of time that passed on the device's clock since its last buffer.
     frames_since_buffer: Mutex<u64>,
+    /// Frames between a buffer being asked for and being heard.
+    output_latency: AtomicU64,
 }
 
 /// The simulated output device. Clones share the same device.
@@ -127,6 +129,7 @@ impl SimulatedDevice {
             playing: AtomicBool::new(false),
             frames_rendered: Mutex::new(0),
             frames_since_buffer: Mutex::new(0),
+            output_latency: AtomicU64::new(0),
         }))
     }
 
@@ -150,6 +153,12 @@ impl SimulatedDevice {
     /// buffer is still asked for where the last one ended.
     pub fn let_time_pass(&self, frames: u64) {
         *self.0.frames_since_buffer.lock().expect("clock lock") += frames;
+    }
+
+    /// Makes every buffer asked for from now on be heard `frames` frames later, as on a real
+    /// device; without it, a buffer is heard as it is asked for.
+    pub fn set_output_latency(&self, frames: u64) {
+        self.0.output_latency.store(frames, Ordering::SeqCst);
     }
 
     /// How many output streams have been built on the device.
@@ -204,7 +213,10 @@ impl SimulatedDevice {
         let now = instant_at(*frames_rendered, sample_rate);
         let timestamp = OutputStreamTimestamp {
             callback: now,
-            playback: now,
+            playback: instant_at(
+                *frames_rendered + self.0.output_latency.load(Ordering::SeqCst),
+                sample_rate,
+            ),
         };
         callback(&mut data, &OutputCallbackInfo::new(timestamp));
         *frames_rendered += buffer_frames as u64;

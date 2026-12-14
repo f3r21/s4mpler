@@ -50,6 +50,8 @@ impl App {
     pub(crate) fn undo_or_redo(&mut self, redo: bool) {
         self.draft = None;
         self.transport_draft = None;
+        let pattern_index = self.current_pattern_index();
+        let pattern = self.current_pattern().clone();
         let changed = if redo {
             self.project.redo()
         } else {
@@ -58,6 +60,9 @@ impl App {
         if changed {
             self.play_project_settings();
             self.play_project_chops();
+            self.follow_project_patterns(pattern_index, pattern);
+            // It may tell of the edit undone.
+            self.status_message = None;
             let project = self.project.project();
             let shown = self.shown_source.filter(|&id| project.source(id).is_some());
             if shown.is_none() {

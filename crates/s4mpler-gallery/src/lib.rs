@@ -8,8 +8,8 @@ use eframe::egui;
 use s4mpler_ui::{
     Button, Choice, ChopMark, ChopStrip, ChopStripEntry, Fader, Glyph, KeyCap, KeyLegend,
     LedToggle, Overview, OverviewState, Pad, PadDrop, PadPosition, PadSize, PadState, PadTone,
-    Readout, Segmented, Select, SourceItem, SourceItemState, Unit, WaveFrame, Waveform, Zoom,
-    ZoomState, active_kit, tokens,
+    PatternItem, PatternItemState, Readout, Segmented, Select, SourceItem, SourceItemState, Unit,
+    WaveFrame, Waveform, Zoom, ZoomState, active_kit, tokens,
 };
 
 /// Room a KeyLegend story is drawn in: the Chop View's keys, the most a view lists, in
@@ -42,6 +42,13 @@ pub const CONTROL_STORY_SIZE: egui::Vec2 = egui::vec2(180.0, 60.0);
 /// padding. A gallery canvas, not a design value.
 fn source_item_story_size() -> egui::Vec2 {
     egui::vec2(tokens().component.source_list_w, 88.0)
+}
+
+/// Room a PatternItem story is drawn in: the Pattern list's width, one row high, plus
+/// padding. A gallery canvas, not a design value.
+fn pattern_item_story_size() -> egui::Vec2 {
+    let padding = 2.0 * tokens().space.s4;
+    egui::vec2(tokens().component.pattern_list_w + padding, 78.0)
 }
 
 /// One widget in one state.
@@ -91,6 +98,16 @@ pub enum StoryInput {
     },
     /// A row of the Sources list.
     SourceItem(SourceItemState),
+    /// A row of the Pattern list.
+    PatternItem {
+        /// What it shows.
+        state: PatternItemState,
+        /// The name being typed into it, and whether Return refused it; `None` while it
+        /// shows its name.
+        renaming: Option<(String, bool)>,
+        /// What the pointer does to it.
+        interaction: Interaction,
+    },
     /// A Button.
     Button(ButtonStory),
     /// An Overview of the story Source.
@@ -501,6 +518,11 @@ pub fn stories() -> Vec<Story> {
             "select_open",
             "Studio Display Speakers",
         ),
+        (
+            "pattern_item_focused",
+            "pattern_item",
+            "Pattern 03, Break, 1 BAR · 7/8",
+        ),
         ("readout_focused", "readout_showing", "CUTOFF"),
         ("overview_focused", "overview", "Overview"),
         ("zoom_focused", "zoom", "Zoom"),
@@ -647,6 +669,59 @@ fn unfocused_stories() -> Vec<Story> {
                     missing: true,
                     ..source("Street ambience.wav", "Missing from sources/")
                 },
+            ),
+            pattern_item("pattern_item", pattern(3, "Break", "1 BAR · 7/8")),
+            pattern_item_with(
+                "pattern_item_hover",
+                pattern(3, "Break", "1 BAR · 7/8"),
+                None,
+                Interaction::Hover,
+            ),
+            pattern_item_with(
+                "pattern_item_pressed",
+                pattern(3, "Break", "1 BAR · 7/8"),
+                None,
+                Interaction::Press,
+            ),
+            pattern_item(
+                "pattern_item_current",
+                PatternItemState {
+                    current: true,
+                    ..pattern(1, "Verse", "2 BARS · 4/4")
+                },
+            ),
+            pattern_item(
+                "pattern_item_playing",
+                PatternItemState {
+                    current: true,
+                    playing: true,
+                    ..pattern(1, "Verse", "2 BARS · 4/4")
+                },
+            ),
+            pattern_item(
+                "pattern_item_next",
+                PatternItemState {
+                    next: true,
+                    ..pattern(2, "Chorus with a long name", "2 BARS · 4/4")
+                },
+            ),
+            pattern_item_with(
+                "pattern_item_renaming",
+                PatternItemState {
+                    current: true,
+                    ..pattern(1, "Verse", "2 BARS · 4/4")
+                },
+                Some(("Verse", false)),
+                Interaction::None,
+            ),
+            pattern_item_with(
+                "pattern_item_invalid_name",
+                PatternItemState {
+                    current: true,
+                    ..pattern(1, "Verse", "2 BARS · 4/4")
+                },
+                Some(("", true)),
+                Interaction::None,
             ),
             segmented(
                 "segmented",
@@ -885,6 +960,42 @@ fn source_item(name: &'static str, state: SourceItemState) -> Story {
     }
 }
 
+/// A Pattern that is not current, playing or queued.
+fn pattern(number: usize, name: &str, details: &str) -> PatternItemState {
+    PatternItemState {
+        number,
+        name: name.to_owned(),
+        details: details.to_owned(),
+        current: false,
+        playing: false,
+        next: false,
+    }
+}
+
+fn pattern_item(name: &'static str, state: PatternItemState) -> Story {
+    pattern_item_with(name, state, None, Interaction::None)
+}
+
+/// [`pattern_item`] with a name being typed into it, refused or not, and `interaction` done
+/// to it.
+fn pattern_item_with(
+    name: &'static str,
+    state: PatternItemState,
+    renaming: Option<(&str, bool)>,
+    interaction: Interaction,
+) -> Story {
+    Story {
+        name,
+        component: "PatternItem",
+        focus: None,
+        input: StoryInput::PatternItem {
+            state,
+            renaming: renaming.map(|(text, invalid)| (text.to_owned(), invalid)),
+            interaction,
+        },
+    }
+}
+
 fn segmented(name: &'static str, choices: Vec<Choice<String>>, value: &str) -> Story {
     Story {
         name,
@@ -952,6 +1063,18 @@ impl Story {
             }
             StoryInput::Select { interaction, .. } => (*interaction, self.name.to_owned()),
             StoryInput::Tempo { interaction, .. } => (*interaction, "Tempo".to_owned()),
+            StoryInput::PatternItem {
+                state, interaction, ..
+            } => {
+                let PatternItemState {
+                    number,
+                    name,
+                    details,
+                    ..
+                } = state;
+                let target = format!("Pattern {number:02}, {name}, {details}");
+                (*interaction, target)
+            }
             _ => return None,
         };
         (interaction != Interaction::None).then_some((interaction, target))
@@ -965,6 +1088,7 @@ impl Story {
             StoryInput::Pad(_, PadSize::Compact) | StoryInput::KeyCap(_) => STORY_SIZE,
             StoryInput::Segmented { .. } | StoryInput::Select { .. } => CHOICE_STORY_SIZE,
             StoryInput::SourceItem(_) => source_item_story_size(),
+            StoryInput::PatternItem { .. } => pattern_item_story_size(),
             StoryInput::Button(_) => BUTTON_STORY_SIZE,
             StoryInput::Overview(_) => {
                 egui::vec2(WAVE_STORY_WIDTH, tokens().component.overview_h + 32.0)
@@ -1026,6 +1150,21 @@ impl Story {
                 }
                 StoryInput::SourceItem(state) => {
                     ui.add(SourceItem::new(state));
+                }
+                StoryInput::PatternItem {
+                    state, renaming, ..
+                } => {
+                    let id = ui.unique_id().with("pattern item");
+                    PatternItem::new(id, state).show(ui);
+                    match renaming {
+                        Some((text, true)) => {
+                            PatternItem::begin_invalid_rename(ui.ctx(), id, text);
+                        }
+                        Some((text, false)) => {
+                            PatternItem::begin_rename(ui.ctx(), id, text, false);
+                        }
+                        None => {}
+                    }
                 }
                 StoryInput::Button(story) => {
                     ui.add(story.button());
@@ -1123,6 +1262,19 @@ impl Story {
                 ui.checkbox(&mut state.shown, "Shown");
                 ui.checkbox(&mut state.missing, "Missing");
             }
+            StoryInput::PatternItem {
+                state, renaming, ..
+            } => {
+                ui.add(egui::DragValue::new(&mut state.number).prefix("Number "));
+                ui.label("Name");
+                ui.text_edit_singleline(&mut state.name);
+                ui.label("Details");
+                ui.text_edit_singleline(&mut state.details);
+                ui.checkbox(&mut state.current, "Current");
+                ui.checkbox(&mut state.playing, "Playing");
+                ui.checkbox(&mut state.next, "Next");
+                edit_typing(ui, renaming);
+            }
             StoryInput::Button(story) => {
                 ui.label("Label");
                 ui.text_edit_singleline(&mut story.label);
@@ -1186,16 +1338,7 @@ impl Story {
             }
             StoryInput::Readout { value, typing } => {
                 ui.add(egui::DragValue::new(value).prefix("Value (Hz) "));
-                let mut is_typing = typing.is_some();
-                ui.checkbox(&mut is_typing, "Typing");
-                match (is_typing, typing.as_mut()) {
-                    (true, Some((text, invalid))) => {
-                        ui.text_edit_singleline(text);
-                        ui.checkbox(invalid, "Invalid");
-                    }
-                    (true, None) => *typing = Some((String::new(), false)),
-                    (false, _) => *typing = None,
-                }
+                edit_typing(ui, typing);
             }
             StoryInput::LedToggle {
                 label,
@@ -1211,6 +1354,20 @@ impl Story {
                 ui.checkbox(focused, "Focused");
             }
         }
+    }
+}
+
+/// Controls for a text being typed, and whether Return refused it.
+fn edit_typing(ui: &mut egui::Ui, typing: &mut Option<(String, bool)>) {
+    let mut is_typing = typing.is_some();
+    ui.checkbox(&mut is_typing, "Typing");
+    match (is_typing, typing.as_mut()) {
+        (true, Some((text, invalid))) => {
+            ui.text_edit_singleline(text);
+            ui.checkbox(invalid, "Invalid");
+        }
+        (true, None) => *typing = Some((String::new(), false)),
+        (false, _) => *typing = None,
     }
 }
 

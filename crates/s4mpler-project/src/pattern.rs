@@ -1,5 +1,7 @@
 //! Patterns and the Project Tempo, with the ranges and defaults of the M2 spec.
 
+use std::fmt;
+
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de};
 
 use crate::pad::bounded;
@@ -137,6 +139,14 @@ impl TimeSignature {
     #[must_use]
     pub fn bar(self) -> Ticks {
         Ticks(self.fraction().0 * self.beat().0)
+    }
+}
+
+/// As it is written, e.g. `6/8`.
+impl fmt::Display for TimeSignature {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (beats, part) = self.fraction();
+        write!(f, "{beats}/{part}")
     }
 }
 

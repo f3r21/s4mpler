@@ -10,10 +10,12 @@ mod fader;
 mod fonts;
 mod kit;
 mod led_toggle;
+mod pattern_item;
 mod readout;
 mod source_item;
 mod style;
 mod tokens;
+mod typing;
 mod unit;
 mod waveform;
 mod widgets;
@@ -29,6 +31,7 @@ pub use kit::{
     Shell, Texture, TextureMode, Travel,
 };
 pub use led_toggle::LedToggle;
+pub use pattern_item::{PatternItem, PatternItemResponse, PatternItemState};
 pub use readout::{Readout, ReadoutAlign};
 pub use source_item::{SourceItem, SourceItemState};
 pub use tokens::{

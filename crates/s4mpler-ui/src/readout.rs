@@ -3,10 +3,9 @@
 
 use std::ops::RangeInclusive;
 
-use egui::text::{CCursor, CCursorRange};
 use egui::{
-    Align2, Color32, EventFilter, FocusDirection, Id, Key, Rect, Response, Role, Sense, Stroke,
-    StrokeKind, TextEdit, Ui, Widget, WidgetInfo, accesskit, vec2,
+    Align2, Color32, EventFilter, Id, Key, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui,
+    Widget, WidgetInfo, accesskit, vec2,
 };
 
 use crate::active_kit;
@@ -14,21 +13,9 @@ use crate::choice::keep_arrows;
 use crate::fader::{FINE, requested_steps};
 use crate::kit::Kit;
 use crate::tokens::{Tokens, tokens};
+use crate::typing::{self, Typed, TypingField};
 use crate::unit::Unit;
 use crate::widgets::corner;
-
-/// A value being typed into a Readout, kept in egui's memory while the Readout edits.
-#[derive(Clone, Debug, Default)]
-struct Typing {
-    text: String,
-    /// The last confirmed text was not a value; the border shows `danger` until the
-    /// text is corrected or the edit is cancelled.
-    invalid: bool,
-    /// The text field has had focus, so losing it now ends the edit.
-    focused: bool,
-    /// A key began the typing, so focus goes back to the Readout when Return confirms.
-    from_key: bool,
-}
 
 /// Where the text sits in the box.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -231,40 +218,12 @@ impl<'a> Readout<'a> {
         }
     }
 
-    /// The id of the text field the Readout of `id` edits in.
-    fn field_id(id: Id) -> Id {
-        id.with("typing")
-    }
-
     /// Makes the editable Readout whose response has `id` show `text` being typed, all
     /// of it selected, from the next frame on, as a double-click does; `invalid` marks
     /// text that Return could not confirm. Does nothing while it already edits. For
     /// gallery stories.
     pub fn begin_typing(ctx: &egui::Context, id: Id, text: &str, invalid: bool) {
-        Self::begin(ctx, id, text, invalid, false);
-    }
-
-    /// [`Readout::begin_typing`], begun by a key when `from_key`.
-    fn begin(ctx: &egui::Context, id: Id, text: &str, invalid: bool, from_key: bool) {
-        if ctx.data(|data| data.get_temp::<Typing>(id)).is_some() {
-            return;
-        }
-        let field = Self::field_id(id);
-        let mut state = egui::text_edit::TextEditState::default();
-        state.cursor.set_char_range(Some(CCursorRange::two(
-            CCursor::new(0),
-            CCursor::new(text.chars().count()),
-        )));
-        state.store(ctx, field);
-        ctx.memory_mut(|memory| memory.request_focus(field));
-        let typing = Typing {
-            text: text.to_owned(),
-            invalid,
-            focused: false,
-            from_key,
-        };
-        ctx.data_mut(|data| data.insert_temp(id, typing));
-        ctx.request_repaint();
+        typing::begin(ctx, id, text, invalid, false);
     }
 }
 
@@ -290,7 +249,7 @@ impl Widget for Readout<'_> {
             None => Sense::hover(),
         };
         let (id, rect) = ui.allocate_space(size);
-        let sense = if ui.data(|data| data.get_temp::<Typing>(id)).is_some() {
+        let sense = if typing::is_typing(ui.ctx(), id) {
             // The text field stands in for it, so ⇧Tab goes to the control before both.
             Sense::CLICK
         } else {
@@ -389,95 +348,43 @@ impl Widget for Readout<'_> {
             changed |= *value != before;
         }
 
-        let field = Self::field_id(id);
         if response.double_clicked() && !alt {
             Self::begin_typing(ui.ctx(), id, &unit.bare(*value), false);
         }
-        let typing = ui.data(|data| data.get_temp::<Typing>(id));
-        let pressed_key = response.has_focus()
-            && ui.input(|input| input.key_pressed(Key::Space) || input.key_pressed(Key::Enter));
-        if typing.is_none() && pressed_key {
-            // The text field shows from the next frame on, so this key isn't typed into it.
-            Self::begin(ui.ctx(), id, &unit.bare(*value), false, true);
-        }
-
-        if let Some(mut state) = typing {
-            let mut done = false;
-            // Tab confirms as Return does, then moves the focus. Before the text field is
-            // drawn, which is when egui moves the focus on from it.
-            let tabbed = ui.memory(|memory| memory.has_focus(field))
-                && ui.input(|input| input.key_pressed(Key::Tab));
-            if tabbed {
-                match unit.parse(&state.text) {
-                    Some(typed) => {
-                        changed |= set(value, typed);
-                        done = true;
-                    }
-                    None => {
-                        state.invalid = true;
-                        ui.memory_mut(|memory| memory.move_focus(FocusDirection::None));
-                    }
-                }
-            }
-            let border = if state.invalid {
-                kit.colors.danger
-            } else {
-                kit.colors.text
-            };
-            paint_box(ui, rect, border, Some(kit.colors.text), &kit, tokens);
-            let inner = rect.shrink2(vec2(tokens.space.s2, 0.0));
-            let style = tokens.text.value;
-            let edit = TextEdit::singleline(&mut state.text)
-                .id(field)
-                .frame(egui::Frame::NONE)
-                .font(style.font_id())
-                .text_color(kit.display.ink)
-                .align(match align {
+        let typed = typing::show(
+            ui,
+            &response,
+            TypingField {
+                name,
+                rect: rect.shrink2(vec2(tokens.space.s2, 0.0)),
+                style: tokens.text.value,
+                color: kit.display.ink,
+                align: match align {
                     ReadoutAlign::Left => Align2::LEFT_CENTER,
                     ReadoutAlign::Right => Align2::RIGHT_CENTER,
-                })
-                .desired_width(inner.width());
-            let edited = ui.put(inner, edit);
-            ui.ctx()
-                .accesskit_node_builder(field, |node| node.set_label(name));
-            if edited.changed() {
-                state.invalid = false;
-            }
-            if done {
-                // Confirmed by Tab.
-            } else if edited.has_focus() {
-                state.focused = true;
-            } else if state.focused {
-                if ui.input(|input| input.key_pressed(Key::Enter)) {
-                    match unit.parse(&state.text) {
-                        Some(typed) => {
-                            changed |= set(value, typed);
-                            done = true;
-                            if state.from_key {
-                                response.request_focus();
-                            }
-                        }
-                        None => {
-                            state.invalid = true;
-                            ui.memory_mut(|memory| memory.request_focus(field));
-                        }
-                    }
+                },
+            },
+            |ui, invalid| {
+                let border = if invalid {
+                    kit.colors.danger
                 } else {
-                    // Esc, or a click elsewhere, cancels.
-                    done = true;
-                }
-            }
-            ui.data_mut(|data| {
-                if done {
-                    data.remove::<Typing>(id);
-                } else {
-                    data.insert_temp(id, state);
-                }
-            });
-            if done {
-                ui.ctx().request_repaint();
-            }
-        } else if ui.is_rect_visible(rect) {
+                    kit.colors.text
+                };
+                paint_box(ui, rect, border, Some(kit.colors.text), &kit, tokens);
+            },
+            |text| unit.parse(text),
+        );
+        if let Typed::Confirmed(typed) = typed {
+            changed |= set(value, typed);
+        }
+        let pressed_key = response.has_focus()
+            && ui.input(|input| input.key_pressed(Key::Space) || input.key_pressed(Key::Enter));
+        if matches!(typed, Typed::Not) && pressed_key {
+            // The text field shows from the next frame on, so this key isn't typed into it.
+            typing::begin(ui.ctx(), id, &unit.bare(*value), false, true);
+        }
+
+        if matches!(typed, Typed::Not) && ui.is_rect_visible(rect) {
             let focus = response.has_focus().then_some(kit.colors.text);
             paint_box(ui, rect, kit.display.edge, focus, &kit, tokens);
             paint_text(
