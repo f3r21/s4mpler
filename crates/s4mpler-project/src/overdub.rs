@@ -43,9 +43,13 @@ impl Quantize {
 pub struct PadPress {
     pub pad: PadId,
     pub pressed: PatternTime,
-    /// When the Pad was released, if it was in Gate mode when pressed: past the Pattern's
-    /// end if it was held across the loop point. `None` if it was in One-shot mode, where
-    /// the release doesn't matter.
+    /// The length of the pass it was pressed in, or of the first pass for a press in the
+    /// Count-in. It differs from the Pattern's when the Pattern's Bars or Time Signature
+    /// changed during that pass.
+    pub pass_length: Ticks,
+    /// When the Pad was released, if it was in Gate mode when pressed: past the end of
+    /// that pass if it was held across the loop point. `None` if it was in One-shot mode,
+    /// where the release doesn't matter.
     pub released: Option<PatternTime>,
 }
 
@@ -54,7 +58,7 @@ impl PadPress {
     /// Count-in to be recorded.
     pub(crate) fn to_hit(self, pattern: &Pattern, quantize: Quantize) -> Option<Hit> {
         Some(Hit {
-            tick: self.tick(pattern.length(), quantize)?,
+            tick: self.tick(quantize)?,
             pad: self.pad,
             velocity: Velocity::default(),
             length: self.length(pattern.length(), quantize),
@@ -62,15 +66,15 @@ impl PadPress {
     }
 
     /// The Step nearest to the press, or the nearest tick when Quantize is off. The end
-    /// of the Pattern counts as Step 0 of the next pass, also where it cuts a Step short.
-    fn tick(self, pattern_length: Ticks, quantize: Quantize) -> Option<Ticks> {
+    /// of the pass counts as Step 0 of the next one, also where it cuts a Step short.
+    fn tick(self, quantize: Quantize) -> Option<Ticks> {
         let pressed = self.pressed.0;
         if pressed < 0.0 && quantize == Quantize::Off {
             return None;
         }
         let step = f64::from(quantize.step().unwrap_or(Ticks(1)).0);
         let mut nearest = (pressed / step + 0.5).floor() * step;
-        let end = f64::from(pattern_length.0);
+        let end = f64::from(self.pass_length.0);
         if (end - pressed).abs() <= (nearest - pressed).abs() {
             nearest = 0.0;
         }
@@ -81,8 +85,8 @@ impl PadPress {
     }
 
     /// How long a Gate Pad was held: whole Steps, or whole ticks when Quantize is off, at
-    /// least one and at most a pass. A One-shot Pad, which doesn't use it, gets one Step,
-    /// or 1/16 when Quantize is off.
+    /// least one and at most the Pattern's length. A One-shot Pad, which doesn't use it,
+    /// gets one Step, or 1/16 when Quantize is off.
     fn length(self, pattern_length: Ticks, quantize: Quantize) -> Ticks {
         let Some(released) = self.released else {
             return quantize.step().unwrap_or(SIXTEENTH);

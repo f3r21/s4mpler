@@ -29,23 +29,40 @@ fn hits(open: &OpenProject, pattern: PatternId) -> &[Hit] {
     &open.project().pattern(pattern).expect("the Pattern").hits
 }
 
-/// A press of One-shot Pad A1 at `tick`.
+/// The length of a pass of `bars` bars of `time_signature`, from the bar lengths in the
+/// M2 spec.
+fn pass_length((bars, time_signature): (u8, TimeSignature)) -> Ticks {
+    let bar = match time_signature {
+        TimeSignature::ThreeFour | TimeSignature::SixEight => 2880,
+        TimeSignature::FourFour => 3840,
+        TimeSignature::FiveFour => 4800,
+        TimeSignature::SevenEight => 3360,
+    };
+    Ticks(u32::from(bars) * bar)
+}
+
+/// A press of One-shot Pad A1 at `tick` of a pass of one bar of 4/4.
 fn one_shot(tick: f64) -> PadPress {
     PadPress {
         pad: pad(Bank::A, 1),
         pressed: PatternTime(tick),
+        pass_length: pass_length(ONE_BAR),
         released: None,
     }
 }
 
-/// The only Hit that recording `press` leaves in an empty Pattern, or `None` when it
-/// leaves none.
+/// The only Hit that recording `press`, in a pass of the Pattern's length, leaves in an
+/// empty Pattern, or `None` when it leaves none.
 fn recorded(
     (bars, time_signature): (u8, TimeSignature),
     press: PadPress,
     quantize: Quantize,
 ) -> Option<Hit> {
     let (mut open, pattern) = pattern_of(bars, time_signature);
+    let press = PadPress {
+        pass_length: pass_length((bars, time_signature)),
+        ..press
+    };
     let hit = open
         .record_hit(pattern, press, quantize)
         .expect("the Pattern takes the Hit");
@@ -317,14 +334,97 @@ fn recording_into_a_deleted_pattern_is_refused() {
     );
 }
 
-#[test]
-fn recording_a_press_past_the_patterns_end_is_refused() {
-    // A pass of the longer Pattern still plays after the Pattern was shortened to 3840.
-    let (mut open, pattern) = pattern_of(1, TimeSignature::FourFour);
+/// Records `press` into an empty Pattern that had `before` when the pass started and was
+/// changed to `after` during it.
+fn recorded_after_change(
+    before: (u8, TimeSignature),
+    after: (u8, TimeSignature),
+    press: PadPress,
+    quantize: Quantize,
+) -> Result<Option<Hit>, EditError> {
+    let (mut open, pattern) = pattern_of(after.0, after.1);
+    let press = PadPress {
+        pass_length: pass_length(before),
+        ..press
+    };
+    let recorded = open.record_hit(pattern, press, quantize);
+    let stored = recorded.as_ref().ok().copied().flatten();
+    assert_eq!(hits(&open, pattern), stored.as_slice());
+    recorded
+}
 
-    assert_eq!(
-        open.record_hit(pattern, one_shot(5000.0), Quantize::Sixteenth),
-        Err(EditError::HitPastEnd(Ticks(5040)))
-    );
-    assert_eq!(hits(&open, pattern), []);
+#[test]
+fn m2_ac_06_a_press_near_the_end_of_a_pass_wraps_after_the_patterns_length_changed() {
+    use TimeSignature::{FourFour, SevenEight};
+    for (before, after, quantize, last_to_stay, last_step, first_to_wrap) in [
+        // Lengthened: the pass still ends at 3840, where the second bar now starts.
+        (
+            (1, FourFour),
+            (2, FourFour),
+            Quantize::Sixteenth,
+            3719.9,
+            3600,
+            3720.1,
+        ),
+        // 7/8 to 4/4: the pass still ends at 3360, inside a Step of 1/4.
+        (
+            (1, SevenEight),
+            (1, FourFour),
+            Quantize::Quarter,
+            3119.9,
+            2880,
+            3120.1,
+        ),
+        (
+            (1, FourFour),
+            (2, FourFour),
+            Quantize::Off,
+            3839.4,
+            3839,
+            3839.6,
+        ),
+    ] {
+        let tick = |pressed| {
+            recorded_after_change(before, after, one_shot(pressed), quantize)
+                .map(|hit| hit.map(|hit| hit.tick.0))
+        };
+        assert_eq!(tick(last_to_stay), Ok(Some(last_step)), "{quantize:?}");
+        assert_eq!(tick(first_to_wrap), Ok(Some(0)), "{quantize:?}");
+    }
+}
+
+#[test]
+fn m2_ac_06_in_the_pass_a_pattern_was_shortened_in_only_presses_near_its_end_wrap() {
+    use TimeSignature::FourFour;
+    // The pass still ends at 7680; the Pattern now ends at 3840.
+    let record = |pressed| {
+        recorded_after_change(
+            (2, FourFour),
+            (1, FourFour),
+            one_shot(pressed),
+            Quantize::Sixteenth,
+        )
+        .map(|hit| hit.map(|hit| hit.tick.0))
+    };
+    assert_eq!(record(3719.9), Ok(Some(3600)));
+    // Nearest to a Step of the second bar, which the Pattern no longer has.
+    assert_eq!(record(3720.1), Err(EditError::HitPastEnd(Ticks(3840))));
+    assert_eq!(record(5000.0), Err(EditError::HitPastEnd(Ticks(5040))));
+    assert_eq!(record(7559.9), Err(EditError::HitPastEnd(Ticks(7440))));
+    assert_eq!(record(7560.1), Ok(Some(0)));
+}
+
+#[test]
+fn m2_ac_08_a_gate_pads_hit_is_capped_at_the_length_the_pattern_changed_to() {
+    use TimeSignature::FourFour;
+    let held = |before, after| {
+        let press = PadPress {
+            released: Some(PatternTime(4800.0)),
+            ..one_shot(0.0)
+        };
+        recorded_after_change(before, after, press, Quantize::Sixteenth)
+            .map(|hit| hit.map(|hit| hit.length.0))
+    };
+    assert_eq!(held((1, FourFour), (2, FourFour)), Ok(Some(4800)));
+    assert_eq!(held((2, FourFour), (1, FourFour)), Ok(Some(3840)));
 }
