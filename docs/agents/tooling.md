@@ -46,7 +46,7 @@ Keep one source of truth per thing: instructions in `AGENTS.md`, with `CLAUDE.md
 - `docsrs-mcp` and `rust-analyzer-mcp` each have one maintainer. If either breaks, agents fall back to the local sources in `rust-ground-truth`; remove the server from both MCP files rather than patching around it.
 - `docsrs-mcp` reads `Cargo.lock` from its working directory, which a client may not set to the repository; that's why the skill always passes `version` explicitly.
 - Antigravity's workspace hooks (`.agents/hooks.json`) have been reported not to fire in the IDE, so only Claude Code has hooks. They also miss files written by shell commands; CI stays the enforcement point.
-- The `unsafe` hook keeps its own list of allowed paths. Change it together with the `unsafe` rule in `CONTRIBUTING.md`.
+- The compiler enforces the `unsafe` rule of `CONTRIBUTING.md`: every package of the workspace forbids `unsafe_code`, except `s4mpler-app`, which only denies it because two of its files need it. There a new `#[allow(unsafe_code)]` compiles, and only the `unsafe` hook and the CI review stop it. The hook keeps its own list of allowed paths: change it together with the rule.
 - Antigravity shares a 20,000-token budget between skills, workflows and MCP tools; keep `.agents/skills/` to what the workflow needs.
 
 ## Updating vendored material

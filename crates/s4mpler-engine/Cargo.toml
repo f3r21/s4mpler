@@ -26,3 +26,5 @@ alloc-guard = ["dep:assert_no_alloc"]
 [lints.rust]
 # Set with -Zsanitizer=realtime by the nightly RTSan job (.github/workflows/rtsan.yml).
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(s4mpler_rtsan)"] }
+# As in the workspace lints, which a package with lints of its own can't inherit.
+unsafe_code = "forbid"

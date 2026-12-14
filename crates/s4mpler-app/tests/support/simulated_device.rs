@@ -7,6 +7,9 @@
 //! [`SimulatedDevice::named`] sets. [`SimulatedDevice::host_of`] puts several devices on
 //! one host.
 
+// The `unsafe` rule of `CONTRIBUTING.md` allows it in audio-device glue.
+#![allow(unsafe_code)]
+
 use std::{
     fmt,
     hash::{Hash, Hasher},

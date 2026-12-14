@@ -5,6 +5,9 @@
 //!
 //! The only module of the app where `unsafe` is allowed (`CONTRIBUTING.md`).
 
+// The `unsafe` rule of `CONTRIBUTING.md` allows it in the macOS termination module.
+#![allow(unsafe_code)]
+
 use std::cell::OnceCell;
 use std::sync::mpsc;
 

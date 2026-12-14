@@ -11,7 +11,7 @@
 - `.claude/hooks/block-unsafe.sh` refuses an edit that adds `unsafe` to a Rust file outside the places `CONTRIBUTING.md` allows. When it fires, write the code without `unsafe`, or stop and ask the maintainer; never route the change through a shell command to get past it.
 - `.claude/hooks/rustfmt-edited.sh` formats the Rust file you just wrote. Expect the file to change under you; read it again before the next Edit to it.
 
-Both need `jq`. They don't see files written by shell commands, so CI stays the enforcement point.
+Both need `jq`. They don't see files written by shell commands, so CI stays the enforcement point: `cargo fmt --check` for the format, and the compiler for `unsafe` (the `unsafe_code` lint). The exception is `s4mpler-app`, where a new `#[allow(unsafe_code)]` compiles: there only the hook and the CI review stop it.
 
 ## /code-review before every pull request
 
