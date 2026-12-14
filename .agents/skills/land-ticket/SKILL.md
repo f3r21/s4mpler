@@ -32,7 +32,7 @@ One ticket per branch; the branch is done and committed. Run each `gh` and `git 
 
 Then read the review of your last commit, even when it is green:
 
-`gh pr view <PR> --json headRefOid,reviews --jq '.headRefOid as $head | [.reviews[] | select(.commit.oid == $head)] | last | .body'`
+`gh pr view <PR> --json headRefOid,reviews --jq '.headRefOid as $head | [.reviews[] | select(.commit.oid == $head and (.body | startswith("## Claude review")))] | last | .body'`
 
 Fix the findings that are right, in one push; after that, only a blocking finding holds the merge. A bug outside the ticket gets an issue with `needs-triage`. If the review was skipped, did not read part of the change or could not check a criterion, check that part yourself, and say in your report what you could not check.
 
