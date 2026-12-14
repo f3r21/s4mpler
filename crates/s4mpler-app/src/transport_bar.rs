@@ -31,6 +31,16 @@ impl App {
         })
     }
 
+    /// Whether the Readout dragged in the transport bar, if any, has another value than the
+    /// Project.
+    pub(crate) fn transport_drag_changes_project(&self) -> bool {
+        let project = self.project.project();
+        self.transport_draft.is_some_and(|settings| {
+            settings.tempo != project.tempo()
+                || settings.metronome_volume != project.metronome_volume()
+        })
+    }
+
     /// Sets what `settings` changes in the Project, each setting as one undoable edit.
     fn edit_transport_settings(&mut self, settings: TransportSettings) {
         let project = self.project.project();
@@ -176,13 +186,11 @@ impl App {
             let volume = readout(ui, component.transport_volume_w, volume);
             settings.metronome_volume = Volume::new(decibels).unwrap_or(shown.metronome_volume);
 
-            if settings != shown {
-                if tempo.dragged() || volume.dragged() {
-                    self.transport_draft = Some(settings);
-                } else {
-                    self.transport_draft = None;
-                    self.edit_transport_settings(settings);
-                }
+            if tempo.dragged() || volume.dragged() {
+                self.transport_draft = Some(settings);
+            } else if settings != shown {
+                self.transport_draft = None;
+                self.edit_transport_settings(settings);
             }
 
             ui.add_space(between_groups);

@@ -69,9 +69,27 @@ impl App {
     }
 
     /// Whether a drag goes on whose value an undo, a redo or another Project drops: that of a
-    /// Readout of the Play View or of a Hit in the Grid.
+    /// Fader, a Readout of the Play View or a Hit in the Grid.
     pub(crate) fn drags_dropped_by_commands(&self) -> bool {
-        self.transport_draft.is_some() || self.swing_draft.is_some() || self.hit_draft.is_some()
+        self.draft.is_some()
+            || self.transport_draft.is_some()
+            || self.swing_draft.is_some()
+            || self.hit_draft.is_some()
+    }
+
+    /// Whether the Project would change if the drag that goes on, if any, ended now.
+    pub(crate) fn drags_change_project(&self) -> bool {
+        let project = self.project.project();
+        self.draft
+            .is_some_and(|(pad, settings)| project.pad(pad).settings != settings)
+            || self.transport_drag_changes_project()
+            || self.swing_draft.is_some_and(|(pattern, swing)| {
+                let pattern = project.pattern(pattern);
+                pattern.is_some_and(|pattern| pattern.swing != swing)
+            })
+            || self
+                .hit_draft
+                .is_some_and(|draft| self.hit_edit(draft).is_some())
     }
 
     /// Undoes the last edit, or redoes the last edit undone, and plays the result. When
@@ -96,8 +114,9 @@ impl App {
         } else {
             self.project.undo()
         };
+        // Also with nothing to undo: the engine may play a Fader's dragged value.
+        self.play_project_settings();
         if changed {
-            self.play_project_settings();
             self.play_project_chops();
             self.follow_project_patterns(pattern_index, pattern);
             // It may tell of the edit undone.

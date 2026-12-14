@@ -181,24 +181,28 @@ impl App {
     /// Gives a Hit its new velocity or length as one undoable edit, unless it has it or is
     /// gone.
     fn set_hit(&mut self, draft: HitDraft) {
+        if let Some(edit) = self.hit_edit(draft) {
+            self.edit(edit)
+                .expect("the Hit exists, and no Pattern is longer than a Hit may be");
+        }
+    }
+
+    /// The edit that gives a Hit its new velocity or length; `None` when it has it or is gone.
+    pub(crate) fn hit_edit(&self, draft: HitDraft) -> Option<Edit> {
         let HitDraft {
             pattern, pad, tick, ..
         } = draft;
-        let Some(before) = self.project.project().pattern(pattern) else {
-            return;
-        };
+        let before = self.project.project().pattern(pattern)?;
         let mut hits = before.hits.iter();
-        let Some(&stored) = hits.find(|hit| (hit.pad, hit.tick) == (pad, tick)) else {
-            return;
-        };
+        let &stored = hits.find(|hit| (hit.pad, hit.tick) == (pad, tick))?;
         let hit = with_value(stored, draft.value);
         // Overdub may record a Hit longer than that: the Grid shows and drags it cut there.
         let room = Ticks(before.length().0 - tick.0);
         if hit == stored || hit.length == stored.length.min(room) && hit.velocity == stored.velocity
         {
-            return;
+            return None;
         }
-        let edit = match draft.value {
+        Some(match draft.value {
             HitValue::Velocity(_) => Edit::SetHitVelocity {
                 pattern,
                 pad,
@@ -212,9 +216,7 @@ impl App {
                 // The Pattern may have got shorter during the drag.
                 length: hit.length.min(room),
             },
-        };
-        self.edit(edit)
-            .expect("the Hit exists, and no Pattern is longer than a Hit may be");
+        })
     }
 
     /// Bars, Time Signature and Swing of the current Pattern.
@@ -287,13 +289,11 @@ impl App {
                 &mut swing.resolution,
                 &choices,
             ));
-            if swing != shown_swing {
-                if readout.dragged() {
-                    self.swing_draft = Some((pattern, swing));
-                } else {
-                    self.swing_draft = None;
-                    self.set_swing(pattern, swing);
-                }
+            if readout.dragged() {
+                self.swing_draft = Some((pattern, swing));
+            } else if swing != shown_swing {
+                self.swing_draft = None;
+                self.set_swing(pattern, swing);
             }
         });
     }
