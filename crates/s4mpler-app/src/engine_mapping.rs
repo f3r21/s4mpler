@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use s4mpler_engine::{Pads, SampleRate, StereoBuffer};
 use s4mpler_project::{
-    Bank, Chop, PadId, PadSettings, Pattern, Project, ProjectTempo, Repeats, SourceId,
+    Bank, Chop, Hit, PadId, PadSettings, Pattern, Project, ProjectTempo, Repeats, SourceId,
 };
 
 use crate::LoadedSource;
@@ -130,7 +130,7 @@ pub(crate) fn engine_repeats(repeats: Repeats) -> s4mpler_engine::Repeats {
 
 /// `pattern` as the engine plays it. Allocates: never on the audio thread.
 pub(crate) fn engine_pattern(pattern: &Pattern) -> s4mpler_engine::Pattern {
-    use s4mpler_engine::{Bars, Hit, Swing, SwingAmount, Tick, TickCount, Velocity};
+    use s4mpler_engine::{Bars, Swing, SwingAmount};
     use s4mpler_project::{SwingResolution, TimeSignature};
     let time_signature = match pattern.time_signature {
         TimeSignature::ThreeFour => s4mpler_engine::TimeSignature::ThreeFour,
@@ -139,16 +139,7 @@ pub(crate) fn engine_pattern(pattern: &Pattern) -> s4mpler_engine::Pattern {
         TimeSignature::SixEight => s4mpler_engine::TimeSignature::SixEight,
         TimeSignature::SevenEight => s4mpler_engine::TimeSignature::SevenEight,
     };
-    let hits = pattern
-        .hits
-        .iter()
-        .map(|hit| Hit {
-            tick: Tick(hit.tick.0),
-            pad: engine_pad(hit.pad),
-            velocity: Velocity::new(hit.velocity.get()).expect("both velocities go from 1 to 127"),
-            length: TickCount(hit.length.0),
-        })
-        .collect();
+    let hits = pattern.hits.iter().map(engine_hit).collect();
     let bars = Bars::new(pattern.bars.get()).expect("both Patterns have 1 to 4 bars");
     let swing = Swing {
         amount: SwingAmount::new(pattern.swing.amount.get()).expect("both Swings go from 50 to 75"),
@@ -160,6 +151,17 @@ pub(crate) fn engine_pattern(pattern: &Pattern) -> s4mpler_engine::Pattern {
     s4mpler_engine::Pattern::new(bars, time_signature, hits)
         .expect("a Project's Hits are inside their Pattern, at most one per Pad and tick")
         .with_swing(swing)
+}
+
+/// `hit` as the engine plays it.
+pub(crate) fn engine_hit(hit: &Hit) -> s4mpler_engine::Hit {
+    use s4mpler_engine::{Tick, TickCount, Velocity};
+    s4mpler_engine::Hit {
+        tick: Tick(hit.tick.0),
+        pad: engine_pad(hit.pad),
+        velocity: Velocity::new(hit.velocity.get()).expect("both velocities go from 1 to 127"),
+        length: TickCount(hit.length.0),
+    }
 }
 
 /// `seconds`, a time a Project keeps as `f32`, rounded to whole microseconds, so that
