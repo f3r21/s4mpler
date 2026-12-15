@@ -8,7 +8,8 @@
 #     acceptance criteria, the `- [ ]` items of its body, at least one; for a spec ticket,
 #     each with an ID such as `M3-AC-07` and naming its seam (`seam 1` to `seam 5`,
 #     ADR-0010); and, for a UI ticket (its `Touches:` line names `s4mpler-ui` or a View),
-#     screens in `design/screens/m<n>/` for the milestone of its first `M<n>-AC-` ID.
+#     screens in `design/screens/m<n>/` for its milestone: that of its first `M<n>-AC-` ID
+#     for a spec ticket, the one its `Milestone: M<n>` line names for any other.
 #     A spec ticket is one whose parent is a `Spec:` issue: its GitHub parent issue or,
 #     failing that, the issue named by a `Part of #<n>` line at the top of its body.
 # A pull request that closes no issue passes only if it changes nothing outside
@@ -73,9 +74,16 @@ for number in $closed; do
     if [ "$no_seam" != 0 ]; then problem "$number" "has $no_seam acceptance criteria that name no seam (\`seam 1\` to \`seam 5\`, ADR-0010)."; fi
   fi
   if grep -q -E 's4mpler-ui|[[:alpha:]] View\b' <<<"$touches"; then
-    milestone="$(grep -o -m 1 -E '\bM[0-9]+-AC-' <<<"$body" | head -n 1 | tr -dc '0-9' || true)"
+    if [ -n "$spec" ]; then
+      milestone="$(grep -o -m 1 -E '\bM[0-9]+-AC-' <<<"$body" | head -n 1 | tr -dc '0-9' || true)"
+      without="without an \`M<n>-AC-\` ID"
+    else
+      milestone="$(grep -m 1 -E '^[[:space:]]*[*_]*Milestone[*_]*:' <<<"$body" \
+        | grep -o -m 1 -E '\bM[0-9]+\b' | head -n 1 | tr -dc '0-9' || true)"
+      without="outside a spec without a \`Milestone: M<n>\` line"
+    fi
     if [ -z "$milestone" ]; then
-      problem "$number" "is a UI ticket without an \`M<n>-AC-\` ID, so its screens cannot be found."
+      problem "$number" "is a UI ticket $without, so its screens cannot be found."
     elif [ -z "$(git ls-tree --name-only "$head" "design/screens/m$milestone/" | grep -E '\.png$' || true)" ]; then
       problem "$number" "is a UI ticket, and design/screens/m$milestone/ holds no approved screen."
     fi

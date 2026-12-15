@@ -1,6 +1,6 @@
 //! Runs `scripts/ticket-ready.sh` against a stand-in `gh` that serves made-up issues, to
 //! check the Definition of Ready (docs/agents/issue-tracker.md) it applies to spec
-//! tickets and to other tickets. Needs `bash` and `jq`, as the workflow does.
+//! tickets and to other tickets. Needs `bash`, `jq` and `git`, as the workflow does.
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -13,6 +13,9 @@ const REPO: &str = "f3r21/s4mpler";
 /// The ticket the pull request closes.
 const TICKET: u64 = 200;
 const SPEC: u64 = 161;
+/// The one approved screen the pull request's head holds: M2 has screens, other
+/// milestones have none.
+const SCREEN: &str = "design/screens/m2/play-view.png";
 
 /// Serves `gh pr view` from `$FIXTURES/pr` and `gh api <path>` from `$FIXTURES/<path>`,
 /// through the `--jq` filter when there is one, as `gh` does. A missing file is a 404.
@@ -77,11 +80,13 @@ fn ticket_ready(test: &str, body: &str, parent: Parent) -> (bool, String) {
     fs::write(bin.join("gh"), FAKE_GH).expect("write the stand-in gh");
     fs::set_permissions(bin.join("gh"), fs::Permissions::from_mode(0o755))
         .expect("make the stand-in gh executable");
+    let head = head_with_screens(&dir);
 
     let path = std::env::var("PATH").unwrap_or_default();
     let output = Command::new("bash")
         .arg(script())
-        .args(["1", "base", "head"])
+        .args(["1", "base", &head])
+        .current_dir(&dir)
         .env("PATH", format!("{}:{path}", bin.display()))
         .env("FIXTURES", &dir)
         .env("GH_REPO", REPO)
@@ -98,6 +103,32 @@ fn ticket_ready(test: &str, body: &str, parent: Parent) -> (bool, String) {
 
 fn write(path: &Path, value: &Value) {
     fs::write(path, value.to_string()).expect("write a fixture");
+}
+
+/// Makes `dir` a git repository whose index holds [`SCREEN`], and returns the tree of
+/// that index: the head the script lists screens from.
+fn head_with_screens(dir: &Path) -> String {
+    let screen = dir.join(SCREEN);
+    fs::create_dir_all(screen.parent().expect("SCREEN is in a folder"))
+        .expect("create the screens folder");
+    fs::write(&screen, b"").expect("write a screen");
+    git(dir, &["init", "--quiet"]);
+    git(dir, &["add", SCREEN]);
+    git(dir, &["write-tree"]).trim().to_owned()
+}
+
+fn git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(dir)
+        .output()
+        .expect("run git");
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    String::from_utf8(output.stdout).expect("git prints UTF-8")
 }
 
 fn script() -> PathBuf {
@@ -159,6 +190,40 @@ fn a_ticket_whose_parent_cannot_be_read_fails() {
     assert!(!passed, "{printed}");
     assert!(
         printed.contains("names a parent issue that cannot be read"),
+        "{printed}"
+    );
+}
+
+#[test]
+fn a_ui_ticket_outside_a_spec_with_a_milestone_line_passes() {
+    let body = "Touches: `s4mpler-ui`, Play View\n\
+        Milestone: M2\n\n\
+        - [ ] A Pad shows its Chop's name.\n";
+    let (passed, printed) = ticket_ready("ui-milestone-passes", body, Parent::None);
+    assert!(passed, "{printed}");
+}
+
+#[test]
+fn a_ui_ticket_outside_a_spec_without_a_milestone_line_fails() {
+    let body = "Touches: `s4mpler-ui`, Play View\n\n\
+        - [ ] A Pad shows its Chop's name.\n";
+    let (passed, printed) = ticket_ready("ui-no-milestone", body, Parent::None);
+    assert!(!passed, "{printed}");
+    assert!(
+        printed.contains("is a UI ticket outside a spec without a `Milestone: M<n>` line"),
+        "{printed}"
+    );
+}
+
+#[test]
+fn a_ui_ticket_outside_a_spec_whose_milestone_has_no_screens_fails() {
+    let body = "Touches: `s4mpler-ui`, Play View\n\
+        Milestone: M3\n\n\
+        - [ ] A Pad shows its Chop's name.\n";
+    let (passed, printed) = ticket_ready("ui-milestone-no-screens", body, Parent::None);
+    assert!(!passed, "{printed}");
+    assert!(
+        printed.contains("design/screens/m3/ holds no approved screen"),
         "{printed}"
     );
 }
