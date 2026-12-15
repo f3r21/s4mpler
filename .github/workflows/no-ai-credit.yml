@@ -1,0 +1,82 @@
+name: no-ai-credit
+
+# Commits, pull requests, issues and comments carry no AI credit (AGENTS.md, Credit).
+# A pull request that credits an AI fails the check; an issue or issue comment that does
+# loses those lines, because no Claude Code setting covers issues or project threads.
+# The patterns live in xtask/src/no_ai_credit.rs.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+  issues:
+    types: [opened, edited]
+  issue_comment:
+    types: [created, edited]
+
+permissions: {}
+
+jobs:
+  no-ai-credit:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      # Read from the API, not the event: the title and body are untrusted text.
+      - name: Collect the title, body and commits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/commits" --jq \
+            '.[] | {sha, author: .commit.author.email, committer: .commit.committer.email, message: .commit.message}' \
+            >"$RUNNER_TEMP/commits.json"
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" --jq '{title, body}' >"$RUNNER_TEMP/text.json"
+          jq -s '.[0] + {commits: .[1:]}' "$RUNNER_TEMP/text.json" "$RUNNER_TEMP/commits.json" \
+            >"$RUNNER_TEMP/pull-request.json"
+      - run: cargo xtask no-ai-credit check "$RUNNER_TEMP/pull-request.json"
+
+  # Pull request comments are left alone: editing them needs pull-requests: write.
+  clean:
+    if: github.event_name != 'pull_request' && !github.event.issue.pull_request
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      issues: write
+    concurrency:
+      group: no-ai-credit-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - run: cargo build --quiet --package xtask
+      # The text is read just before it is cleaned, so an edit made while the toolchain
+      # installed is not overwritten. An edit by this job starts no new run.
+      - name: Remove the AI credit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          COMMENT_ID: ${{ github.event.comment.id }}
+        run: |
+          set -o pipefail
+          if [[ -n "$COMMENT_ID" ]]; then
+            url="repos/$GITHUB_REPOSITORY/issues/comments/$COMMENT_ID"
+          else
+            url="repos/$GITHUB_REPOSITORY/issues/$ISSUE_NUMBER"
+          fi
+          gh api "$url" --jq '.body // ""' >"$RUNNER_TEMP/before.md"
+          cargo xtask no-ai-credit clean "$RUNNER_TEMP/before.md" >"$RUNNER_TEMP/after.md"
+          if cmp -s "$RUNNER_TEMP/before.md" "$RUNNER_TEMP/after.md"; then
+            echo "No AI credit."
+            exit 0
+          fi
+          diff "$RUNNER_TEMP/before.md" "$RUNNER_TEMP/after.md" || true
+          jq -n --rawfile body "$RUNNER_TEMP/after.md" '{body: $body}' \
+            | gh api --method PATCH "$url" --input - --silent
+          echo "Removed the AI credit from $url."

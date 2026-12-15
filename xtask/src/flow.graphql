@@ -1,0 +1,70 @@
+# The data `cargo xtask flow` reads. The flow-report workflow runs it as
+#   gh api graphql -F query=@xtask/src/flow.graphql -f owner=<owner> -f name=<name> \
+#     -f week0=<search> ... -f week4=<search> -f merges=<search>
+# week0 to week4 find the merged pull requests that close an issue, one week each,
+# newest first: `repo:<owner>/<name> is:pr is:merged linked:issue merged:<from>..<to>`.
+# merges finds every pull request merged in the newest week: each merge is a push to
+# `master`. A commit's `ci` check comes from its status check rollup, the latest run of
+# each check: GitHub refuses a query that reads the check suites of this many commits.
+query(
+  $owner: String!
+  $name: String!
+  $week0: String!
+  $week1: String!
+  $week2: String!
+  $week3: String!
+  $week4: String!
+  $merges: String!
+) {
+  week0: search(type: ISSUE, query: $week0, first: 100) {
+    issueCount
+    nodes {
+      ... on PullRequest {
+        number
+        mergedAt
+        closingIssuesReferences(first: 5) {
+          nodes {
+            number
+            createdAt
+            timelineItems(itemTypes: [LABELED_EVENT], first: 30) {
+              nodes { ... on LabeledEvent { createdAt label { name } } }
+            }
+          }
+        }
+        commits(first: 5) {
+          nodes { commit { ...ciRuns } }
+        }
+      }
+    }
+  }
+  week1: search(type: ISSUE, query: $week1, first: 1) { issueCount }
+  week2: search(type: ISSUE, query: $week2, first: 1) { issueCount }
+  week3: search(type: ISSUE, query: $week3, first: 1) { issueCount }
+  week4: search(type: ISSUE, query: $week4, first: 1) { issueCount }
+  merges: search(type: ISSUE, query: $merges, first: 100) {
+    issueCount
+    nodes {
+      ... on PullRequest {
+        mergeCommit { ...ciRuns }
+      }
+    }
+  }
+  repository(owner: $owner, name: $name) {
+    inProgress: issues(states: OPEN, labels: ["in-progress"], first: 20) {
+      nodes {
+        number
+        timelineItems(itemTypes: [LABELED_EVENT], last: 30) {
+          nodes { ... on LabeledEvent { createdAt label { name } } }
+        }
+      }
+    }
+  }
+}
+
+fragment ciRuns on Commit {
+  statusCheckRollup {
+    contexts(first: 20) {
+      nodes { ... on CheckRun { name conclusion startedAt completedAt } }
+    }
+  }
+}

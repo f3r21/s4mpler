@@ -1,12 +1,21 @@
 name: snapshot-gate
 
-# Labels are events too: adding or removing snapshots-approved re-runs the gate.
+# Labels are events too: adding or removing snapshots-approved or design-approved
+# re-runs the gate.
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled, unlabeled]
 
 permissions:
   contents: read
+  # The pull request's timeline, to see who added each label.
+  issues: read
+  pull-requests: read
+
+env:
+  # The maintainer's GitHub login, set here only: a label approves only when this
+  # account added it (ADR-0014).
+  MAINTAINER: f3r21
 
 jobs:
   snapshot-gate:
@@ -15,9 +24,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: Require snapshots-approved for snapshot changes
+      - name: Require the maintainer's label for snapshot and screen changes
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          SNAPSHOTS_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'snapshots-approved') }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: scripts/check-snapshot-approval.sh "$BASE_SHA" "$HEAD_SHA"

@@ -21,7 +21,7 @@ A ticket is ready, and may become `ready-for-agent`, when:
 - it carries no `needs-decision`;
 - its body has a `Touches:` line naming the crates and views it changes.
 
-The `ticket-ready` check will apply this list.
+The `ticket-ready` check applies this list to every issue a pull request closes; `scripts/ticket-ready.sh` says how it reads each item. Write each criterion as one `- [ ]` item with its ID and its seam (`- [ ] M3-AC-07 … (seam 3)`).
 
 ## Needs-decision issues
 
