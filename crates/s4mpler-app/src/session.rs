@@ -37,10 +37,21 @@ impl Wake for RepaintOnWake {
 impl App {
     /// Replaces the open Project with `project`, kept in `folder`, with an empty history,
     /// reads its Sources and restarts audio with its Pads. A Source that can't be played
-    /// is marked missing and named in a message, and its Chops stay silent.
-    pub(crate) fn replace_project(&mut self, project: Project, folder: PathBuf, located: bool) {
-        // Opening the folder of the untitled Project itself must not delete it.
-        if self.project_located || !project_files::is_same_folder(&folder, &self.project_folder) {
+    /// is marked missing and named in a message, and its Chops stay silent. A `restored`
+    /// Project, read from the recovery copy in `folder`, has unsaved changes, and that
+    /// copy is kept until they are saved or discarded.
+    pub(crate) fn replace_project(
+        &mut self,
+        project: Project,
+        folder: PathBuf,
+        located: bool,
+        restored: bool,
+    ) {
+        // Opening the folder of the untitled Project itself must not delete it, nor
+        // reopening the open Project from its recovery copy delete that copy.
+        if !project_files::is_same_folder(&folder, &self.project_folder)
+            || (self.project_located && !restored)
+        {
             Self::leave_project_folder(&self.project_folder, self.project_located);
         }
         self.loaded.clear();
@@ -97,7 +108,7 @@ impl App {
         self.tap = None;
         self.chop_message = None;
         self.last_written = project.clone();
-        self.saved = Some(project.clone());
+        self.saved = (!restored).then(|| project.clone());
         self.patterns = PatternChoice::new(&project);
         self.song = SongStrip::new(&project);
         self.status_message = None;
@@ -113,7 +124,7 @@ impl App {
     /// changes.
     pub(crate) fn new_project(&mut self) {
         if self.resolve_unsaved_changes() {
-            self.replace_project(Project::new(), self.untitled.new_folder(), false);
+            self.replace_project(Project::new(), self.untitled.new_folder(), false, false);
         }
     }
 
@@ -261,8 +272,7 @@ impl App {
         if let Some((project, folder)) = readable {
             if (self.dialogs.offer_restore)(UNTITLED) {
                 self.view = View::Chop;
-                self.replace_project(project, folder, false);
-                self.saved = None;
+                self.replace_project(project, folder, false, true);
             } else {
                 Self::delete_untitled(&folder);
             }
@@ -340,12 +350,7 @@ impl App {
             Project::load(&folder)
         };
         match loaded {
-            Ok(project) => {
-                self.replace_project(project, folder, true);
-                if restore {
-                    self.saved = None;
-                }
-            }
+            Ok(project) => self.replace_project(project, folder, true, restore),
             Err(err) => self.open_failed(&folder, &err),
         }
     }
