@@ -13,7 +13,7 @@ const QUIET_LEVEL: f32 = -90.0;
 /// How long the tail of a Mixdown stays quiet before it ends.
 const QUIET_TAIL_END: Duration = Duration::from_millis(100);
 /// The longest tail of a Mixdown.
-const MAX_TAIL: Duration = Duration::from_secs(10);
+pub const MAX_MIXDOWN_TAIL: Duration = Duration::from_secs(10);
 /// Frames per call to the engine in a Mixdown. The audio is the same at any buffer size.
 const MIXDOWN_BUFFER: usize = 1_024;
 
@@ -185,13 +185,15 @@ pub fn render_mixdown(
     let frames = PatternPosition::ZERO.frames_until(end, tempo);
     let frames = usize::try_from(frames).expect("a Song's frames fit in memory");
     drop(engine.play_song(song, 0, tempo));
-    let mut out = vec![[0.0; 2]; frames];
+    let max_tail = frames_in(MAX_MIXDOWN_TAIL, sample_rate);
+    // Room for the longest tail too, so that the tail never moves the Song's frames.
+    let mut out = Vec::with_capacity(frames + max_tail);
+    out.resize(frames, [0.0; 2]);
     for buffer in out.chunks_mut(MIXDOWN_BUFFER) {
         engine.process(buffer);
     }
     let quiet_level = gain(QUIET_LEVEL);
     let quiet_end = frames_in(QUIET_TAIL_END, sample_rate);
-    let max_tail = frames_in(MAX_TAIL, sample_rate);
     let (mut tail, mut quiet) = (0, 0);
     let mut buffer = [[0.0; 2]; MIXDOWN_BUFFER];
     while tail < max_tail && quiet < quiet_end {

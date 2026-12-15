@@ -31,7 +31,8 @@ pub use pattern::{
     SwingResolution, Tick, TickCount, TimeSignature, Velocity,
 };
 pub use render::{
-    OfflineRender, PadEvent, RenderSettings, render_mixdown, render_offline, render_pattern_offline,
+    MAX_MIXDOWN_TAIL, OfflineRender, PadEvent, RenderSettings, render_mixdown, render_offline,
+    render_pattern_offline,
 };
 pub use report::{
     DroppedPresses, EngineMonitor, PlaybackPosition, PlaybackReport, PlaybackStage, PressAction,

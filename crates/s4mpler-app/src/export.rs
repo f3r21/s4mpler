@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use s4mpler_engine::{SampleRate, Song, SongEntry};
+use s4mpler_engine::{MAX_MIXDOWN_TAIL, SampleRate, Song, SongEntry};
 use s4mpler_media::WavFormat;
 use s4mpler_project::{Pattern, Project, Repeats};
 
@@ -28,7 +28,21 @@ pub enum Exported<'a> {
 ///
 /// The error of writing the file.
 pub fn export_midi(project: &Project, exported: Exported<'_>, path: &Path) -> io::Result<()> {
-    let entries: Vec<(&Pattern, Repeats)> = match exported {
+    let entries = entries_of(project, exported);
+    let engine: BTreeMap<_, _> = entries
+        .iter()
+        .map(|(pattern, _)| (pattern.id, engine_pattern(pattern)))
+        .collect();
+    let file = s4mpler_media::midi_file(project, entries, |pattern, hit| {
+        engine[&pattern.id].swung_position(&engine_hit(hit))
+    });
+    std::fs::write(path, file)
+}
+
+/// The Patterns that `exported` of `project` plays, in order, each with how many times it
+/// repeats: a Pattern once, or the Pattern of each Song Entry.
+fn entries_of<'a>(project: &'a Project, exported: Exported<'a>) -> Vec<(&'a Pattern, Repeats)> {
+    match exported {
         Exported::Pattern(pattern) => vec![(pattern, Repeats::MIN)],
         Exported::Song => project
             .song()
@@ -40,36 +54,56 @@ pub fn export_midi(project: &Project, exported: Exported<'_>, path: &Path) -> io
                 (pattern, entry.repeats)
             })
             .collect(),
-    };
-    let engine: BTreeMap<_, _> = entries
-        .iter()
-        .map(|(pattern, _)| (pattern.id, engine_pattern(pattern)))
-        .collect();
-    let file = s4mpler_media::midi_file(project, entries, |pattern, hit| {
-        engine[&pattern.id].swung_position(&engine_hit(hit))
-    });
-    std::fs::write(path, file)
+    }
 }
 
-/// Writes one pass of `pattern` of `project` as a Mixdown in `format` into `folder`, and
-/// returns the path of the file: the Pattern's name with `.wav`, in place of any file there.
+/// Writes `exported` of `project` as a Mixdown in `format` into `folder`, and returns the path
+/// of the file, in place of any file there: the Pattern's name with `.wav` for a Pattern, and
+/// `Song.wav` for the Song.
 ///
-/// The engine renders it at `rate`, with the Chops cut from `sources`, the audio of the
-/// Project's Sources at their own rates: the pass ends as the Song ends by itself, and the
-/// tail follows until the output stays below −90 dBFS for 100 ms, at most 10 s. Takes time
-/// and allocates: never on the audio thread.
+/// The engine renders it at `rate` and at the Project Tempo, with the Chops cut from
+/// `sources`, the audio of the Project's Sources at their own rates: one pass of a Pattern, or
+/// the whole Song from its first Song Entry. It ends as the Song ends by itself, and the tail
+/// follows until the output stays below −90 dBFS for 100 ms, at most 10 s. Takes time and
+/// allocates: never on the audio thread.
 ///
 /// # Errors
 ///
-/// The error of writing the file.
+/// Before it renders: [`io::ErrorKind::InvalidInput`] for a Song without Song Entries, and
+/// [`io::ErrorKind::FileTooLarge`] when the Mixdown with the longest tail would be longer than a
+/// WAV file in `format` holds. Otherwise, the error of writing the file.
 pub fn export_mixdown(
     project: &Project,
     sources: &SourceAudio,
-    pattern: &Pattern,
+    exported: Exported<'_>,
     rate: SampleRate,
     format: WavFormat,
     folder: &Path,
 ) -> io::Result<PathBuf> {
+    let entries = entries_of(project, exported);
+    if entries.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the Song has no Song Entries",
+        ));
+    }
+    let tempo = engine_tempo(project.tempo());
+    let ticks: u64 = entries
+        .iter()
+        .map(|(pattern, repeats)| u64::from(pattern.length().0) * u64::from(repeats.get()))
+        .sum();
+    let seconds = ticks as f64 / tempo.ticks_per_second() + MAX_MIXDOWN_TAIL.as_secs_f64();
+    if seconds * f64::from(rate.hz()) > format.max_frames() as f64 {
+        let minutes = format.max_frames() as f64 / f64::from(rate.hz()) / 60.0;
+        return Err(io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            format!(
+                "the Mixdown, with a tail of up to {} s, would last longer than the {minutes:.0} \
+                 minutes a WAV file in this format holds",
+                MAX_MIXDOWN_TAIL.as_secs()
+            ),
+        ));
+    }
     let mut loaded = sources
         .iter()
         .map(|(&id, audio)| {
@@ -85,15 +119,21 @@ pub fn export_mixdown(
         })
         .collect();
     let pads = engine_pads_at(project, &mut loaded, rate);
-    let song = Song {
-        entries: vec![SongEntry {
+    let entries = entries
+        .into_iter()
+        .map(|(pattern, repeats)| SongEntry {
             pattern: engine_pattern(pattern),
-            repeats: engine_repeats(Repeats::MIN),
-        }],
-    };
-    let audio = s4mpler_engine::render_mixdown(rate, &pads, song, engine_tempo(project.tempo()))
+            repeats: engine_repeats(repeats),
+        })
+        .collect();
+    let song = Song { entries };
+    let audio = s4mpler_engine::render_mixdown(rate, &pads, song, tempo)
         .expect("the Chops are cut at the rate of the render");
-    let path = folder.join(mixdown_file_name(&pattern.name));
+    let name = match exported {
+        Exported::Pattern(pattern) => pattern.name.as_str(),
+        Exported::Song => "Song",
+    };
+    let path = folder.join(mixdown_file_name(name));
     s4mpler_media::write_wav(&path, &audio, format)?;
     Ok(path)
 }
@@ -101,11 +141,11 @@ pub fn export_mixdown(
 /// The longest file name macOS takes, in bytes of UTF-8.
 const MAX_FILE_NAME: usize = 255;
 
-/// The file name of the Mixdown of the Pattern named `name`: the name with `.wav`, with `-` in
-/// place of `/`, which would name a folder, of `:`, which Finder shows as `/`, and of control
-/// characters, NUL among them, which a path can't hold; without the dots and blanks it starts
-/// with, since Finder hides a file whose name starts with a dot; cut to [`MAX_FILE_NAME`]
-/// bytes, and `Pattern` when nothing is left.
+/// The file name of the Mixdown named `name`: the name with `.wav`, with `-` in place of `/`,
+/// which would name a folder, of `:`, which Finder shows as `/`, and of control characters,
+/// NUL among them, which a path can't hold; without the dots and blanks it starts with, since
+/// Finder hides a file whose name starts with a dot; cut to [`MAX_FILE_NAME`] bytes, and
+/// `Pattern` when nothing is left.
 fn mixdown_file_name(name: &str) -> String {
     const EXTENSION: &str = ".wav";
     let name = name.trim_start_matches(|c: char| c == '.' || c.is_whitespace());

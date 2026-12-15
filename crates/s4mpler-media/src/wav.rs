@@ -18,14 +18,39 @@ pub enum WavFormat {
     Float32,
 }
 
+/// The most bytes of a WAV file's header that the size in its header counts: that of a
+/// `WAVE_FORMAT_EXTENSIBLE` file, which 24-bit and 32-bit float files are.
+const MAX_HEADER: usize = 60;
+
+impl WavFormat {
+    /// The most frames of stereo audio a WAV file in this format holds: the sizes in its header
+    /// are 32-bit, so its samples and the header that those sizes count take less than 4 GiB.
+    #[must_use]
+    pub const fn max_frames(self) -> usize {
+        let bytes_per_sample = match self {
+            Self::Int24 => 3,
+            Self::Int16 => 2,
+            Self::Float32 => 4,
+        };
+        (u32::MAX as usize - MAX_HEADER) / (2 * bytes_per_sample)
+    }
+}
+
 /// Writes `audio` to `path` as a stereo WAV file in `format` at the audio's sample rate,
 /// replacing any file there. An integer format takes 1.0 to 2^(bits − 1) steps and clips
 /// what goes past full scale.
 ///
 /// # Errors
 ///
-/// The error of creating or writing the file.
+/// [`io::ErrorKind::FileTooLarge`], before any file is made, when `audio` has more than
+/// [`WavFormat::max_frames`] frames; otherwise the error of creating or writing the file.
 pub fn write_wav(path: &Path, audio: &StereoBuffer, format: WavFormat) -> io::Result<()> {
+    if audio.frames().len() > format.max_frames() {
+        return Err(io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            "the audio is longer than a WAV file holds",
+        ));
+    }
     let (bits_per_sample, sample_format) = match format {
         WavFormat::Int24 => (24, hound::SampleFormat::Int),
         WavFormat::Int16 => (16, hound::SampleFormat::Int),
