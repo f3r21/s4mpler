@@ -30,7 +30,9 @@ pub use pattern::{
     Bars, Hit, Pattern, PatternError, PatternTime, ProjectTempo, Swing, SwingAmount,
     SwingResolution, Tick, TickCount, TimeSignature, Velocity,
 };
-pub use render::{OfflineRender, PadEvent, RenderSettings, render_offline, render_pattern_offline};
+pub use render::{
+    OfflineRender, PadEvent, RenderSettings, render_mixdown, render_offline, render_pattern_offline,
+};
 pub use report::{
     DroppedPresses, EngineMonitor, PlaybackPosition, PlaybackReport, PlaybackStage, PressAction,
     PressReport,

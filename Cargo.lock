@@ -3017,6 +3017,7 @@ dependencies = [
 name = "s4mpler-media"
 version = "0.0.1-rc.1"
 dependencies = [
+ "hound",
  "rubato",
  "s4mpler-engine",
  "s4mpler-project",
