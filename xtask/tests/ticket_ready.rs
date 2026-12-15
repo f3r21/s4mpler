@@ -83,7 +83,7 @@ fn ticket_ready(test: &str, body: &str, parent: Parent) -> (bool, String) {
     let head = head_with_screens(&dir);
 
     let path = std::env::var("PATH").unwrap_or_default();
-    let output = Command::new("bash")
+    let output = without_git_env(&mut Command::new("bash"))
         .arg(script())
         .args(["1", "base", &head])
         .current_dir(&dir)
@@ -118,7 +118,7 @@ fn head_with_screens(dir: &Path) -> String {
 }
 
 fn git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
+    let output = without_git_env(&mut Command::new("git"))
         .args(args)
         .current_dir(dir)
         .output()
@@ -129,6 +129,17 @@ fn git(dir: &Path, args: &[&str]) -> String {
         String::from_utf8_lossy(&output.stderr)
     );
     String::from_utf8(output.stdout).expect("git prints UTF-8")
+}
+
+/// Leaves out the `GIT_*` variables a git hook sets (`GIT_DIR`, `GIT_INDEX_FILE`, ...),
+/// so that git in the fixture never reaches the repository the tests run in.
+fn without_git_env(command: &mut Command) -> &mut Command {
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(key);
+        }
+    }
+    command
 }
 
 fn script() -> PathBuf {
