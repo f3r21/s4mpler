@@ -182,6 +182,9 @@ struct UntitledRestore {
     projects: Vec<RecoverableProject>,
     /// Where the folder of one whose recovery copy can't be read goes.
     move_to_trash: MoveToTrash,
+    /// The user cancelled the question about unsaved changes that came before the offer:
+    /// it waits until the Project has none, without asking again.
+    waiting: bool,
 }
 
 /// The running app.

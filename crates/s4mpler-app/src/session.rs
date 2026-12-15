@@ -203,6 +203,7 @@ impl App {
                 self.untitled_restore = Some(UntitledRestore {
                     projects,
                     move_to_trash,
+                    waiting: false,
                 });
             }
             Err(err) => tracing::warn!("untitled Projects can't be looked up: {err}"),
@@ -213,7 +214,8 @@ impl App {
     /// Offers, once, to restore the newest untitled Project whose recovery copy can be
     /// read, and says in a message why each newer one can't be restored; several are told
     /// apart by when they were last edited. Discarding the offered one deletes it, so the
-    /// next launch offers an older one.
+    /// next launch offers an older one. When the user cancels the question about unsaved
+    /// changes that comes first, the offer waits until the Project has none.
     pub(crate) fn restore_untitled(&mut self, ctx: &egui::Context) {
         if ctx.cumulative_frame_nr() == 0 {
             // eframe shows the window only once the first frame is painted.
@@ -223,8 +225,19 @@ impl App {
         let Some(mut restore) = self.untitled_restore.take() else {
             return;
         };
+        if self.quitting {
+            // The untitled Projects stay for the next launch.
+            return;
+        }
         // A command may have come in with the first frame.
-        if self.quitting || !self.resolve_unsaved_changes() {
+        let go_on = if restore.waiting {
+            !self.has_unsaved_changes()
+        } else {
+            self.resolve_unsaved_changes()
+        };
+        if !go_on {
+            restore.waiting = true;
+            self.untitled_restore = Some(restore);
             return;
         }
         let mut unreadable = Vec::new();

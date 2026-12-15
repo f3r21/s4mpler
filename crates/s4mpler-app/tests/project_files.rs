@@ -2790,3 +2790,94 @@ fn untitled_restore_is_offered_after_the_first_frame() {
 
     assert_eq!(*frames_before_offer.borrow(), [1]);
 }
+
+/// A file dropped on the window, as eframe hands it to egui.
+#[derive(Debug)]
+struct Dropped(PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|err| err.to_string())
+    }
+}
+
+/// Drops its files on the window with the first frame, before the window shows: a
+/// command that comes in before the app offers to restore an untitled Project.
+struct DroppedOnLaunch(Vec<PathBuf>);
+
+impl egui::Plugin for DroppedOnLaunch {
+    fn debug_name(&self) -> &'static str {
+        "dropped on launch"
+    }
+
+    fn input_hook(&mut self, _ctx: &egui::Context, input: &mut egui::RawInput) {
+        input.dropped_files.extend(
+            self.0
+                .drain(..)
+                .map(|file| Arc::new(Dropped(file)) as egui::DroppedFileHandle),
+        );
+    }
+}
+
+/// Launches the app with an untitled Project that a crash left in `untitled`, and a WAV
+/// from `files` dropped on its window with the first frame: the import is an unsaved
+/// change when the app comes to offer the restore. The script answers the question about
+/// it with Cancel. Returns the Project that the crash left, and its folder.
+fn launch_with_the_restore_cancelled(
+    untitled: &Path,
+    files: &Path,
+    script: &Rc<RefCell<Script>>,
+) -> (Harness<'static, App>, Project, PathBuf) {
+    let folder = untitled.join("Untitled 1.s4mpler");
+    let crashed = write_crashed_project(&folder, "break.wav", Duration::ZERO);
+    let wav = files.join("kick.wav");
+    std::fs::write(&wav, wav_bytes(4_410, 1.0)).expect("the WAV is written");
+    script
+        .borrow_mut()
+        .save_changes
+        .push_back(SaveChanges::Cancel);
+    let (dialogs, trash) = (dialogs(script), move_to_trash(script));
+    let harness = start_app_with_dialogs(
+        &SimulatedDevice::new(),
+        untitled,
+        Vec::new(),
+        move |ctx| {
+            ctx.add_plugin(DroppedOnLaunch(vec![wav]));
+            dialogs
+        },
+        trash,
+    );
+    assert_eq!(
+        script.borrow().save_changes_asked,
+        ["Untitled"],
+        "the app asks about the import before the offer"
+    );
+    assert_eq!(
+        harness.state().project().sources().len(),
+        1,
+        "Cancel keeps the import"
+    );
+    assert!(
+        script.borrow().restore_offers.is_empty(),
+        "no offer while the import is unsaved"
+    );
+    (harness, crashed, folder)
+}
+
+#[test]
+fn untitled_restore_cancelled_by_the_question_before_it_is_kept_until_the_changes_are_undone() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let script = restoring(true);
+    let (mut harness, crashed, _) =
+        launch_with_the_restore_cancelled(&untitled, temp.path(), &script);
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Z);
+
+    assert_eq!(script.borrow().restore_offers, ["Untitled"]);
+    assert_eq!(harness.state().project(), &crashed, "the offer restores it");
+}
