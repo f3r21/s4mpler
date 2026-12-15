@@ -19,6 +19,14 @@ Start each pass with `git pull --ff-only origin master`, so the screens, spec dr
 - **Views of a ticket**: the views and windows its `Touches:` line names (`Play View`, `Export window`).
 - **In progress**: `gh issue list --label in-progress --state open --json number,title,body`.
 
+## 0. Worktrees
+
+Remove the worktrees finished agents leave behind. `git worktree list --porcelain` prints one block per worktree; a candidate is a block whose `worktree` path ends in `/.claude/worktrees/agent-<id>`, with a `detached` line and no `locked` line. A worktree on a branch is never removed, so a running agent's is safe: an agent stays on its branch until `after-merge`, its last step.
+
+Remove a candidate only when `git -C <path> status --porcelain` prints nothing and `git merge-base --is-ancestor <HEAD> origin/master` exits 0, with `<HEAD>` from its block. Then `git worktree remove <path>`, without `--force`. After the last one, `git worktree prune`, then `git branch -d worktree-agent-<id>` for each removed worktree whose branch `git branch --list worktree-agent-<id>` shows, never `-D`; in the sandbox it prints `could not lock config file .git/config` and still deletes the branch.
+
+When git or the sandbox refuses a removal, skip that worktree and name it in the report, with no `needs-decision` issue. Dry run: list the worktrees a pass would remove, and remove none.
+
 ## 1. Triage
 
 Run the `agent-triage` skill on the open `needs-triage` issues. Dry run: list them, each with what `agent-triage` would do or why it would skip it.
@@ -53,4 +61,4 @@ ADR-0014 trips on three things. On a trip, raise its `needs-decision` issue; if 
 
 ## Report
 
-Dry run: one line per issue looked at: its tier, `#<N>`, what the pass would do, and why; then the in-progress count and each breaker trip. A real pass ends with one line: the issues it launched and the `needs-decision` issues it raised, as links.
+Dry run: one line per issue looked at: its tier, `#<N>`, what the pass would do, and why; then the in-progress count, each breaker trip and the worktrees step 0 would remove. A real pass ends with one line: the issues it launched and the `needs-decision` issues it raised, as links, and the worktrees it removed or skipped.
