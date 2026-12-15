@@ -36,14 +36,6 @@ struct Event {
     bytes: Vec<u8>,
 }
 
-/// A note of track 1: the MIDI note of one Hit in one pass.
-struct Note {
-    key: u8,
-    velocity: u8,
-    start: u64,
-    end: u64,
-}
-
 /// The MIDI file of `entries`, each a Pattern and how many times it plays, back to back,
 /// at the Project Tempo of `project`.
 ///
@@ -52,10 +44,11 @@ struct Note {
 /// index (Bank A Pad 1 is 36), the Hit's velocity, and the Hit's length on a Gate Pad or
 /// one 1/16 on a One-shot Pad of `project`. A Hit starts at `swung_position` of its
 /// Pattern and itself, rounded to the nearest tick, ties to the later tick: the engine
-/// gives it, so the file and playback share one Swing.
+/// gives it, so the file and playback share one Swing. (Swing delays by whole tenths of
+/// a tick, so no Hit falls on a half today.)
 ///
-/// A note number sounds once at a time on a channel, so a note still sounding when the
-/// next Hit of its Pad starts ends there, and is left out if that is where it starts.
+/// Every Hit keeps its full length, also when its note still sounds as the next Hit of
+/// its Pad starts. With no entries, the file holds only the tempo.
 pub fn midi_file<'a>(
     project: &Project,
     entries: impl IntoIterator<Item = (&'a Pattern, Repeats)>,
@@ -76,43 +69,30 @@ pub fn midi_file<'a>(
                     TriggerMode::OneShot => ONE_SHOT_LENGTH,
                     TriggerMode::Gate => u64::from(hit.length.0),
                 };
-                notes.push(Note {
-                    key: midi_key(hit.pad),
-                    velocity: hit.velocity.get(),
-                    start: tick,
-                    end: tick + length,
+                let (key, velocity) = (midi_key(hit.pad), hit.velocity.get());
+                notes.push(Event {
+                    tick,
+                    order: 1,
+                    bytes: vec![0x90 | CHANNEL, key, velocity],
+                });
+                notes.push(Event {
+                    tick: tick + length,
+                    order: 0,
+                    bytes: vec![0x80 | CHANNEL, key, 64],
                 });
             }
             start += u64::from(pattern.length().0);
         }
     }
-    notes.sort_by_key(|note| (note.key, note.start));
-    let mut events = Vec::new();
-    for (index, note) in notes.iter().enumerate() {
-        let next = notes.get(index + 1).filter(|next| next.key == note.key);
-        let end = next.map_or(note.end, |next| note.end.min(next.start));
-        if end > note.start {
-            events.push(Event {
-                tick: note.start,
-                order: 1,
-                bytes: vec![0x90 | CHANNEL, note.key, note.velocity],
-            });
-            events.push(Event {
-                tick: end,
-                order: 0,
-                bytes: vec![0x80 | CHANNEL, note.key, 64],
-            });
-        }
-    }
-    let end = events.iter().map(|event| event.tick).fold(start, u64::max);
+    let end = notes.iter().map(|event| event.tick).fold(start, u64::max);
     let mut file = Vec::new();
     file.extend_from_slice(b"MThd");
     file.extend_from_slice(&6_u32.to_be_bytes());
     // Type 1, two tracks.
     file.extend_from_slice(&[0, 1, 0, 2]);
     file.extend_from_slice(&PPQ.to_be_bytes());
-    for track_events in [meter, events] {
-        track(&mut file, track_events, end);
+    for events in [meter, notes] {
+        track(&mut file, events, end);
     }
     file
 }

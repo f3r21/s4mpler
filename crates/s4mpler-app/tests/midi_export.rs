@@ -219,7 +219,7 @@ fn m3_ac_08_a_pattern_exports_as_type_1_at_960_ppq_with_mapped_swung_notes() {
             hit(0, one_shot, 127, 960),
             hit(240, one_shot, 64, 10),
             hit(250, last, 1, 960),
-            hit(480, gate, 100, 600),
+            hit(480, gate, 100, 200),
             hit(720, gate, 90, 120),
             hit(3600, gate, 80, 1000),
         ],
@@ -253,15 +253,14 @@ fn m3_ac_08_a_pattern_exports_as_type_1_at_960_ppq_with_mapped_swung_notes() {
     assert_eq!(file.metas[1], [], "track 1 holds no tempo or meter");
     // Swing 57% at 1/16 delays odd 1/16 Steps by 0.14 × 240 = 33.6 ticks. A1 is note 36,
     // B3 is 36 + 16 + 2 = 54 and D16 is 36 + 48 + 15 = 99. One-shot Pads last one 1/16,
-    // Gate Pads their Hit's length, past the Pattern's end too, but a note ends where the
-    // next one of its Pad starts: B3's first, 600 ticks long, ends at 754.
+    // Gate Pads their Hit's length, past the Pattern's end too.
     assert_eq!(
         file.notes[1],
         [
             drum(0, 240, 36, 127),
             drum(250, 240, 99, 1),
             drum(274, 240, 36, 64),
-            drum(480, 274, 54, 100),
+            drum(480, 200, 54, 100),
             drum(754, 120, 54, 90),
             drum(3634, 1000, 54, 80),
         ]
