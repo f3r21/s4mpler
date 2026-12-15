@@ -299,6 +299,20 @@ fn never_written_folder() -> PathBuf {
     std::env::temp_dir().join("s4mpler-tests-never-written")
 }
 
+/// A file dropped on the window, as eframe hands it to egui.
+#[derive(Debug)]
+pub struct Dropped(pub PathBuf);
+
+impl egui::DroppedFile for Dropped {
+    fn path(&self) -> &Path {
+        &self.0
+    }
+
+    fn bytes(&self) -> Result<Vec<u8>, String> {
+        std::fs::read(&self.0).map_err(|err| err.to_string())
+    }
+}
+
 /// Shows the Play View with ⌘1.
 pub fn show_play_view(harness: &mut Harness<'static, App>) {
     harness.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::Num1);

@@ -24,7 +24,7 @@ use s4mpler_project::{
     SourceFrames, SourceId, TriggerMode, VoiceMode, Volume,
 };
 use support::{
-    SimulatedDevice, show_pad_settings, show_play_view, start_app_with_dialogs,
+    Dropped, SimulatedDevice, show_pad_settings, show_play_view, start_app_with_dialogs,
     start_app_with_termination_requests, untitled_folder, untitled_folders,
 };
 
@@ -2789,20 +2789,6 @@ fn untitled_restore_is_offered_after_the_first_frame() {
     );
 
     assert_eq!(*frames_before_offer.borrow(), [1]);
-}
-
-/// A file dropped on the window, as eframe hands it to egui.
-#[derive(Debug)]
-struct Dropped(PathBuf);
-
-impl egui::DroppedFile for Dropped {
-    fn path(&self) -> &Path {
-        &self.0
-    }
-
-    fn bytes(&self) -> Result<Vec<u8>, String> {
-        std::fs::read(&self.0).map_err(|err| err.to_string())
-    }
 }
 
 /// Drops its files on the window with the first frame, before the window shows: a
