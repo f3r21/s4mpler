@@ -35,6 +35,8 @@ enum Parent {
     SubIssue,
     /// A `Part of #<n>` line at the top of the body.
     PartOf,
+    /// A `Part of #<n>` line naming an issue that cannot be read.
+    Unreadable,
 }
 
 /// Runs the script on a pull request that closes [`TICKET`] with `body`; returns
@@ -52,11 +54,12 @@ fn ticket_ready(test: &str, body: &str, parent: Parent) -> (bool, String) {
     write(&dir.join("pr"), &pr);
     let body = match parent {
         Parent::PartOf => format!("Part of #{SPEC}.\n\n{body}"),
+        Parent::Unreadable => format!("Part of #9999.\n\n{body}"),
         Parent::None | Parent::SubIssue => body.to_owned(),
     };
     let parent_url = match parent {
         Parent::SubIssue => json!(format!("https://api.github.com/repos/{REPO}/issues/{SPEC}")),
-        Parent::None | Parent::PartOf => Value::Null,
+        Parent::None | Parent::PartOf | Parent::Unreadable => Value::Null,
     };
     let ticket = json!({
         "number": TICKET,
@@ -147,4 +150,15 @@ fn a_ticket_outside_a_spec_without_touches_fails() {
     let (passed, printed) = ticket_ready("plain-fails", body, Parent::None);
     assert!(!passed, "{printed}");
     assert!(printed.contains("has no `Touches:` line"), "{printed}");
+}
+
+#[test]
+fn a_ticket_whose_parent_cannot_be_read_fails() {
+    let body = "Touches: `s4mpler-engine`\n\n- [ ] Export stops at the Song's end.\n";
+    let (passed, printed) = ticket_ready("unreadable-parent", body, Parent::Unreadable);
+    assert!(!passed, "{printed}");
+    assert!(
+        printed.contains("names a parent issue that cannot be read"),
+        "{printed}"
+    );
 }
