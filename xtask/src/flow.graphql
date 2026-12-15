@@ -6,6 +6,8 @@
 # merges finds every pull request merged in the newest week: each merge is a push to
 # `master`. A commit's `ci` check comes from its status check rollup, the latest run of
 # each check: GitHub refuses a query that reads the check suites of this many commits.
+# Limits read without a check: 100 ticket pull requests and 100 merges a week, the first 5
+# commits of a pull request and 20 checks a commit.
 query(
   $owner: String!
   $name: String!
