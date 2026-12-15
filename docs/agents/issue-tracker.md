@@ -18,7 +18,7 @@ A ticket is ready, and may become `ready-for-agent`, when:
 - it has acceptance criteria, at least one `- [ ]` item;
 - for a spec ticket, one whose parent is a `Spec:` issue (its GitHub parent issue or, without one, the `Part of #<n>` line at the top of its body), every criterion has an `M<n>-AC-<nn>` ID and names its ADR-0010 seam; other tickets (harness, docs, bugs outside a spec) need neither;
 - its blockers are closed (**Count open blockers** below prints 0);
-- for a UI ticket, approved screens for it exist in `design/screens/<milestone>/`;
+- for a UI ticket, approved screens for it exist in `design/screens/<milestone>/`, for the milestone of its IDs in a spec ticket; a UI ticket outside a spec has a `Milestone: M<n>` line in its body, and this condition applies to it as to a spec ticket, for the milestone that line names;
 - it carries no `needs-decision`;
 - its body has a `Touches:` line naming the crates and views it changes.
 
