@@ -107,9 +107,9 @@ pub fn export_mixdown(
 ///
 /// Each Stem is its Pad alone in the Mixdown with Master FX bypassed, and as long as that
 /// Mixdown, tail included: every Pad plays as there, so Choke Groups and Voice stealing cut the
-/// Pad's Voices as they do in the Mixdown, but only the Pad's own Voices sound. The engine
-/// renders them as [`export_mixdown`] does. Takes time and allocates: never on the audio
-/// thread.
+/// Pad's Voices as they do in the Mixdown, but only the Pad's own Voices sound. A Pad with Hits
+/// but no Chop gets a silent Stem. The engine renders them as [`export_mixdown`] does. Takes
+/// time and allocates: never on the audio thread.
 ///
 /// # Errors
 ///
