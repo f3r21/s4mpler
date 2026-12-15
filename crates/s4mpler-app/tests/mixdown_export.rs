@@ -263,16 +263,8 @@ fn swung_seven_eight() -> (OpenProject, SourceAudio, engine::Pads, engine::Patte
         },
     ];
     let (open, sources, pads) = project(&tones(), &pads, edits, &SWUNG_HITS);
-    let hits = SWUNG_HITS
-        .iter()
-        .map(|&(number, tick, velocity, length)| engine::Hit {
-            tick: engine::Tick(tick),
-            pad: engine_a(number),
-            velocity: engine::Velocity::new(velocity).expect("1 to 127"),
-            length: engine::TickCount(length),
-        })
-        .collect();
     let bars = engine::Bars::new(1).expect("1 to 4");
+    let hits = engine_hits(&SWUNG_HITS);
     let pattern = engine::Pattern::new(bars, engine::TimeSignature::SevenEight, hits)
         .expect("the Hits fit")
         .with_swing(engine::Swing {
@@ -280,6 +272,18 @@ fn swung_seven_eight() -> (OpenProject, SourceAudio, engine::Pads, engine::Patte
             resolution: engine::SwingResolution::Eighth,
         });
     (open, sources, pads, pattern)
+}
+
+/// `hits` as the engine plays them.
+fn engine_hits(hits: &[TestHit]) -> Vec<engine::Hit> {
+    hits.iter()
+        .map(|&(number, tick, velocity, length)| engine::Hit {
+            tick: engine::Tick(tick),
+            pad: engine_a(number),
+            velocity: engine::Velocity::new(velocity).expect("1 to 127"),
+            length: engine::TickCount(length),
+        })
+        .collect()
 }
 
 fn render_settings(length: usize) -> RenderSettings {
@@ -367,14 +371,22 @@ fn one_shot_at(chop: &[[f32; 2]], tick: u32) -> (OpenProject, SourceAudio) {
     (open, sources)
 }
 
-/// The Mixdown of the first Pattern of `open` with `sources`, as 32-bit float.
-fn float_mixdown(open: &OpenProject, sources: &SourceAudio) -> Vec<[f32; 2]> {
+/// The first Pattern of `open`, as an Export takes it.
+fn first_pattern(open: &OpenProject) -> Exported<'_> {
+    Exported::Pattern(&open.project().patterns()[0])
+}
+
+/// The Mixdown of `exported` of `open` with `sources`, as 32-bit float.
+fn float_mixdown(
+    open: &OpenProject,
+    sources: &SourceAudio,
+    exported: Exported<'_>,
+) -> Vec<[f32; 2]> {
     let folder = tempfile::tempdir().expect("a temporary folder");
-    let current = &open.project().patterns()[0];
     let path = export_mixdown(
         open.project(),
         sources,
-        Exported::Pattern(current),
+        exported,
         RATE,
         WavFormat::Float32,
         folder.path(),
@@ -409,7 +421,7 @@ fn level_changes(frames: &[[f32; 2]]) -> Vec<(usize, f32)> {
 fn m3_ac_02_the_tail_plays_the_end_of_the_pass_as_the_song_ends_by_itself() {
     let (open, sources, pads, pattern) = swung_seven_eight();
 
-    let file = float_mixdown(&open, &sources);
+    let file = float_mixdown(&open, &sources, first_pattern(&open));
 
     // The pass ends at frame 107 577 (see M3-AC-01). From there A2, held past the end, and the
     // loop of A3 fade out over their release, and A4 plays to the end of its Chop.
@@ -443,21 +455,25 @@ fn m3_ac_02_the_tail_plays_the_end_of_the_pass_as_the_song_ends_by_itself() {
     );
 }
 
-#[test]
-fn m3_ac_02_the_tail_ends_once_the_output_stayed_below_minus_90_dbfs_for_100_ms() {
-    // −90 dBFS is 3.162e-5: 3.3e-5 is above it and 3.0e-5 below. The silence lasts one frame
-    // less than 100 ms at 48 kHz.
-    let chop = [
+/// Half a second at 0.5, then silence for one frame less than 100 ms at 48 kHz, then 11 201
+/// frames at 3.3e-5 and 8 000 at 3.0e-5. −90 dBFS is 3.162e-5: 3.3e-5 is above it and 3.0e-5
+/// below.
+fn fading_chop() -> Vec<[f32; 2]> {
+    [
         level(0.5, 24_000),
         level(0.0, 4_799),
         level(3.3e-5, 11_201),
         level(3.0e-5, 8_000),
     ]
-    .concat();
-    // Beat 4 starts at 1.5 s, frame 72 000, so the Chop sounds 24 000 frames into the tail.
-    let (open, sources) = one_shot_at(&chop, 2_880);
+    .concat()
+}
 
-    let file = float_mixdown(&open, &sources);
+#[test]
+fn m3_ac_02_the_tail_ends_once_the_output_stayed_below_minus_90_dbfs_for_100_ms() {
+    // Beat 4 starts at 1.5 s, frame 72 000, so the Chop sounds 24 000 frames into the tail.
+    let (open, sources) = one_shot_at(&fading_chop(), 2_880);
+
+    let file = float_mixdown(&open, &sources, first_pattern(&open));
 
     assert_eq!(
         level_changes(&file),
@@ -477,7 +493,7 @@ fn m3_ac_02_a_pass_that_ends_quiet_gets_a_tail_of_100_ms() {
     // The Chop ends 1 s before the pass does.
     let (open, sources) = one_shot_at(&level(0.5, 48_000), 0);
 
-    let file = float_mixdown(&open, &sources);
+    let file = float_mixdown(&open, &sources, first_pattern(&open));
 
     assert_eq!(level_changes(&file), [(0, 0.5), (48_000, 0.0)]);
     assert_eq!(file.len(), 96_000 + 4_800);
@@ -488,26 +504,26 @@ fn m3_ac_02_the_tail_lasts_at_most_10_s() {
     // The Chop lasts 15 s from the start of the pass, 13 s past its end.
     let (open, sources) = one_shot_at(&level(0.5, 720_000), 0);
 
-    let file = float_mixdown(&open, &sources);
+    let file = float_mixdown(&open, &sources, first_pattern(&open));
 
     assert_eq!(level_changes(&file), [(0, 0.5)]);
     assert_eq!(file.len(), 96_000 + 480_000);
 }
 
-/// The Mixdown of the first Pattern of `open` with `sources` in `format`, an integer format of
-/// `bits` bits: its samples, interleaved, after checking that it is stereo at 48 kHz.
+/// The Mixdown of `exported` of `open` with `sources` in `format`, an integer format of `bits`
+/// bits: its samples, interleaved, after checking that it is stereo at 48 kHz.
 fn int_mixdown(
     open: &OpenProject,
     sources: &SourceAudio,
+    exported: Exported<'_>,
     format: WavFormat,
     bits: u16,
 ) -> Vec<i32> {
     let folder = tempfile::tempdir().expect("a temporary folder");
-    let current = &open.project().patterns()[0];
     let path = export_mixdown(
         open.project(),
         sources,
-        Exported::Pattern(current),
+        exported,
         RATE,
         format,
         folder.path(),
@@ -539,42 +555,43 @@ fn dither_chop() -> Vec<[f32; 2]> {
 fn m3_ac_05_a_16_bit_mixdown_has_tpdf_dither() {
     let (open, sources) = one_shot_at(&dither_chop(), 0);
 
-    let samples = int_mixdown(&open, &sources, WavFormat::Int16, 16);
+    let samples = int_mixdown(&open, &sources, first_pattern(&open), WavFormat::Int16, 16);
 
     // A step of a 16-bit file is 2^-15: 0.25 is 8 192 steps and 0.25 + 2^-16 is 8 192.5.
-    // Rounded after triangular dither of up to one step either way, the samples are off by at
-    // most 1.5 steps, by 0 on average and with a variance of 1/4 step², whatever the level.
-    // Without dither the samples of each half would all be the same; with rectangular dither
-    // those of 8 192 would too.
-    for (samples, level) in [
-        (&samples[..48_000], 8_192.0),
-        (&samples[48_000..96_000], 8_192.5),
-    ] {
-        let errors: Vec<f64> = samples.iter().map(|&s| f64::from(s) - level).collect();
-        let count = errors.len() as f64;
-        let mean = errors.iter().sum::<f64>() / count;
-        let variance = errors.iter().map(|e| (e - mean).powi(2)).sum::<f64>() / count;
-        assert!(
-            errors.iter().all(|error| error.abs() <= 1.5),
-            "at {level} steps, every sample is within 1.5 steps"
-        );
-        assert!(
-            mean.abs() < 0.02,
-            "at {level} steps, the mean error is {mean}"
-        );
-        assert!(
-            (0.23..0.27).contains(&variance),
-            "at {level} steps, the error's variance is {variance}"
-        );
-    }
+    assert_dithered(&samples[..48_000], 8_192.0);
+    assert_dithered(&samples[48_000..96_000], 8_192.5);
+}
+
+/// Checks that `samples`, of a level of `level` steps of their integer format, are dithered
+/// with TPDF dither: rounded after triangular dither of up to one step either way, they are
+/// off by at most 1.5 steps, by 0 on average and with a variance of 1/4 step², whatever the
+/// level. Without dither they would all be the same; with rectangular dither, those of a
+/// whole step would too.
+fn assert_dithered(samples: &[i32], level: f64) {
+    let errors: Vec<f64> = samples.iter().map(|&s| f64::from(s) - level).collect();
+    let count = errors.len() as f64;
+    let mean = errors.iter().sum::<f64>() / count;
+    let variance = errors.iter().map(|e| (e - mean).powi(2)).sum::<f64>() / count;
+    assert!(
+        errors.iter().all(|error| error.abs() <= 1.5),
+        "at {level} steps, every sample is within 1.5 steps"
+    );
+    assert!(
+        mean.abs() < 0.02,
+        "at {level} steps, the mean error is {mean}"
+    );
+    assert!(
+        (0.23..0.27).contains(&variance),
+        "at {level} steps, the error's variance is {variance}"
+    );
 }
 
 #[test]
 fn m3_ac_05_24_bit_and_float_mixdowns_are_not_dithered() {
     let (open, sources) = one_shot_at(&dither_chop(), 0);
 
-    let samples = int_mixdown(&open, &sources, WavFormat::Int24, 24);
-    let floats = float_mixdown(&open, &sources);
+    let samples = int_mixdown(&open, &sources, first_pattern(&open), WavFormat::Int24, 24);
+    let floats = float_mixdown(&open, &sources, first_pattern(&open));
 
     // A step of a 24-bit file is 2^-23: 0.25 is 2 097 152 steps and 0.25 + 2^-16 is
     // 2 097 280. The pass of 96 000 frames ends quiet, so 4 800 frames of tail follow.
@@ -685,4 +702,130 @@ fn m3_ac_03_a_song_mixdown_before_the_tail_lasts_its_entries_times_their_repeats
         (song as f64 - 799_146.21).abs() <= 1.0,
         "the Song lasts {song} frames, not 799 146.21"
     );
+}
+
+/// A Project at 120 BPM whose Pad A1, a One-shot Pad with default Pad Settings, holds the whole
+/// of `chop`, and whose Song plays one bar of 4/4 twice, then one bar of 3/4: passes of 96 000,
+/// 96 000 and 72 000 frames at 48 kHz, 264 000 in all. A1 plays at full velocity at the ticks
+/// `four_four` of the 4/4 Pattern and `three_four` of the 3/4 Pattern. With the Source's audio.
+fn one_shot_song(
+    chop: &[[f32; 2]],
+    four_four: &[u32],
+    three_four: &[u32],
+) -> (OpenProject, SourceAudio) {
+    let pad = TestPad {
+        number: 1,
+        chop: 0..chop.len(),
+        settings: PadSettings::default(),
+        engine: engine::PadSettings::default(),
+    };
+    let hits =
+        |ticks: &[u32]| -> Vec<TestHit> { ticks.iter().map(|&tick| (1, tick, 127, 240)).collect() };
+    let (mut open, sources, _) = project(chop, &[pad], Vec::new(), &hits(four_four));
+    let first = open.project().patterns()[0].id;
+    let second = add_pattern(&mut open, TimeSignature::ThreeFour, 1, &hits(three_four));
+    set_song(&mut open, &[(first, 2), (second, 1)]);
+    (open, sources)
+}
+
+#[test]
+fn m3_ac_02_a_song_mixdown_plays_on_after_its_last_entry_as_the_song_ends_by_itself() {
+    let (mut open, sources, pads, seven_eight) = swung_seven_eight();
+    let first = open.project().patterns()[0].id;
+    // Two bars of 3/4 with Swing 58 % at 1/16, where A2 is held to the end.
+    let hits = [
+        (1, 0, 100, 240),
+        (4, 1_680, 90, 240),
+        (2, 4_320, 120, 1_440),
+    ];
+    let second = add_pattern(&mut open, TimeSignature::ThreeFour, 2, &hits);
+    let swing = Swing {
+        amount: SwingAmount::new(58).expect("50 to 75"),
+        resolution: SwingResolution::Sixteenth,
+    };
+    open.apply(Edit::SetSwing {
+        pattern: second,
+        swing,
+    })
+    .expect("set Swing");
+    set_song(&mut open, &[(first, 2), (second, 1), (first, 1)]);
+
+    let file = float_mixdown(&open, &sources, Exported::Song);
+
+    // The Song lasts 3.5 + 3.5 + 6 + 3.5 = 16.5 quarter notes, 507 150.48 frames at 93.7 BPM.
+    // From its end A2, held past it, and the loop of A3 fade out over their release, and A4
+    // plays to the end of its Chop.
+    let tail = file.len() - 507_150;
+    assert!(
+        (4_800..=480_000).contains(&tail),
+        "the tail lasts {tail} frames, from 100 ms to 10 s"
+    );
+    let bars = engine::Bars::new(2).expect("1 to 4");
+    let three_four =
+        engine::Pattern::new(bars, engine::TimeSignature::ThreeFour, engine_hits(&hits))
+            .expect("the Hits fit")
+            .with_swing(engine::Swing {
+                amount: engine::SwingAmount::new(58).expect("50 to 75"),
+                resolution: engine::SwingResolution::Sixteenth,
+            });
+    let entry = |pattern: &engine::Pattern, repeats| engine::SongEntry {
+        pattern: pattern.clone(),
+        repeats: engine::Repeats::new(repeats).expect("1 to 99"),
+    };
+    let song = engine::Song {
+        entries: vec![
+            entry(&seven_eight, 2),
+            entry(&three_four, 1),
+            entry(&seven_eight, 1),
+        ],
+    };
+    let play = engine::PadEvent::PlaySong {
+        song,
+        from: 0,
+        tempo: engine::ProjectTempo::from_tenths(937).expect("93.7 BPM"),
+        at: engine::OutputFrame(0),
+    };
+    let oracle = engine::render_offline(render_settings(file.len()), &pads, &[play])
+        .expect("rates match")
+        .audio;
+    assert_eq!(first_difference(&file, oracle.frames()), None);
+    let quiet = 10_f32.powf(-90.0 / 20.0);
+    let last = &file[file.len() - 4_800..];
+    assert!(
+        last.iter().flatten().all(|sample| sample.abs() < quiet),
+        "the last 100 ms are below −90 dBFS"
+    );
+}
+
+#[test]
+fn m3_ac_02_a_song_mixdown_tail_ends_once_the_output_stayed_below_minus_90_dbfs_for_100_ms() {
+    // Beat 3 of the 3/4 Pattern starts at frame 192 000 + 48 000, so the Chop sounds 24 000
+    // frames into the tail, which starts at the end of the Song, frame 264 000.
+    let (open, sources) = one_shot_song(&fading_chop(), &[], &[1_920]);
+
+    let file = float_mixdown(&open, &sources, Exported::Song);
+
+    assert_eq!(
+        level_changes(&file),
+        [
+            (240_000, 0.5),
+            (264_000, 0.0),
+            (268_799, 3.3e-5),
+            (280_000, 3.0e-5),
+        ]
+    );
+    // Below −90 dBFS from frame 280 000, for 4 800 frames, while the Chop still sounds.
+    assert_eq!(file.len(), 284_800);
+}
+
+#[test]
+fn m3_ac_02_a_song_mixdown_tail_lasts_at_most_10_s() {
+    // The Chop starts with the 3/4 Pattern, at frame 192 000, and lasts 12 s, 10.5 s past the
+    // end of the Song.
+    let (open, sources) = one_shot_song(&level(0.5, 576_000), &[], &[0]);
+
+    let file = float_mixdown(&open, &sources, Exported::Song);
+
+    assert_eq!(level_changes(&file), [(192_000, 0.5)]);
+    assert_eq!(file.len(), 264_000 + 480_000);
 }
