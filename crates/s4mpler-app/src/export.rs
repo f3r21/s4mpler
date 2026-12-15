@@ -1,16 +1,19 @@
 //! Exports of the open Project. The Export window comes with its UI ticket.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use s4mpler_engine::{MAX_MIXDOWN_TAIL, SampleRate, Song, SongEntry};
+use s4mpler_engine::{
+    FrameCount, MAX_MIXDOWN_TAIL, OutputFrame, PadEvent, Pads, ProjectTempo, RenderSettings,
+    SampleRate, Song, SongEntry,
+};
 use s4mpler_media::WavFormat;
-use s4mpler_project::{Pattern, Project, Repeats};
+use s4mpler_project::{PadId, Pattern, Project, Repeats};
 
 use crate::engine_mapping::{
-    engine_hit, engine_pads_at, engine_pattern, engine_repeats, engine_tempo,
+    engine_hit, engine_pad, engine_pads_at, engine_pattern, engine_repeats, engine_tempo,
 };
 use crate::{LoadedSource, SourceAudio};
 
@@ -80,7 +83,122 @@ pub fn export_mixdown(
     format: WavFormat,
     folder: &Path,
 ) -> io::Result<PathBuf> {
+    let Render { pads, song, tempo } = render_of(
+        project,
+        sources,
+        entries_of(project, exported),
+        rate,
+        format,
+    )?;
+    let audio = s4mpler_engine::render_mixdown(rate, &pads, song, tempo)
+        .expect("the Chops are cut at the rate of the render");
+    let name = match exported {
+        Exported::Pattern(pattern) => pattern.name.as_str(),
+        Exported::Song => "Song",
+    };
+    let path = folder.join(mixdown_file_name(name));
+    s4mpler_media::write_wav(&path, &audio, format, 0)?;
+    Ok(path)
+}
+
+/// Writes `exported` of `project` as Stems in `format` into `folder`, and returns the paths of
+/// the files in Pad order, in place of any files there: one for each Pad with at least one Hit
+/// in `exported`, named after the Pad and its Chop, `A07-chop-07.wav` for Pad A7.
+///
+/// Each Stem is its Pad alone in the Mixdown with Master FX bypassed, and as long as that
+/// Mixdown, tail included: every Pad plays as there, so Choke Groups and Voice stealing cut the
+/// Pad's Voices as they do in the Mixdown, but only the Pad's own Voices sound. A Pad with Hits
+/// but no Chop gets a silent Stem. The engine renders them as [`export_mixdown`] does. Takes
+/// time and allocates: never on the audio thread.
+///
+/// # Errors
+///
+/// As [`export_mixdown`], before it renders; otherwise, the error of writing a file.
+pub fn export_stems(
+    project: &Project,
+    sources: &SourceAudio,
+    exported: Exported<'_>,
+    rate: SampleRate,
+    format: WavFormat,
+    folder: &Path,
+) -> io::Result<Vec<PathBuf>> {
     let entries = entries_of(project, exported);
+    let played: BTreeSet<PadId> = entries
+        .iter()
+        .flat_map(|(pattern, _)| &pattern.hits)
+        .map(|hit| hit.pad)
+        .collect();
+    let Render {
+        mut pads,
+        song,
+        tempo,
+    } = render_of(project, sources, entries, rate, format)?;
+    // Until M6 the Master FX chain is empty, so this Mixdown is the one with Master FX bypassed.
+    let length = s4mpler_engine::render_mixdown(rate, &pads, song.clone(), tempo)
+        .expect("the Chops are cut at the rate of the render")
+        .frames()
+        .len();
+    let settings = RenderSettings {
+        sample_rate: rate,
+        buffer_size: STEM_BUFFER,
+        length: FrameCount(length),
+    };
+    let play = [PadEvent::PlaySong {
+        song,
+        from: 0,
+        tempo,
+        at: OutputFrame(0),
+    }];
+    // A Pad at −∞ dB still starts Voices that choke and steal others, but they are not heard.
+    let volumes: Vec<_> = played
+        .into_iter()
+        .map(|pad| (pad, pads[engine_pad(pad)].settings.volume))
+        .collect();
+    for pad in s4mpler_engine::PadId::all() {
+        pads[pad].settings.volume = f32::NEG_INFINITY;
+    }
+    let mut paths = Vec::with_capacity(volumes.len());
+    // Each Stem draws dither of its own, so that summed they add it as independent noise.
+    for (dither, (pad, volume)) in (0..).zip(volumes) {
+        let id = engine_pad(pad);
+        pads[id].settings.volume = volume;
+        let audio = s4mpler_engine::render_offline(settings, &pads, &play)
+            .expect("the Chops are cut at the rate of the render")
+            .audio;
+        pads[id].settings.volume = f32::NEG_INFINITY;
+        let path = folder.join(stem_file_name(pad));
+        s4mpler_media::write_wav(&path, &audio, format, dither)?;
+        paths.push(path);
+    }
+    Ok(paths)
+}
+
+/// Frames per call to the engine in a Stem. The audio is the same at any buffer size.
+const STEM_BUFFER: FrameCount = FrameCount(1_024);
+
+/// What the engine renders for an Export: the Pads, with their Chops at the render rate, and the
+/// Song that plays them at its tempo.
+struct Render {
+    pads: Pads,
+    song: Song,
+    tempo: ProjectTempo,
+}
+
+/// What the engine renders at `rate` for an Export of `entries` of `project` in `format`, with
+/// the Chops cut from `sources`, the audio of the Project's Sources at their own rates.
+///
+/// # Errors
+///
+/// [`io::ErrorKind::InvalidInput`] for a Song without Song Entries, and
+/// [`io::ErrorKind::FileTooLarge`] when the audio with the longest tail would be longer than a
+/// WAV file in `format` holds.
+fn render_of(
+    project: &Project,
+    sources: &SourceAudio,
+    entries: Vec<(&Pattern, Repeats)>,
+    rate: SampleRate,
+    format: WavFormat,
+) -> io::Result<Render> {
     if entries.is_empty() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
@@ -98,7 +216,7 @@ pub fn export_mixdown(
         return Err(io::Error::new(
             io::ErrorKind::FileTooLarge,
             format!(
-                "the Mixdown, with a tail of up to {} s, would last longer than the {minutes:.0} \
+                "the audio, with a tail of up to {} s, would last longer than the {minutes:.0} \
                  minutes a WAV file in this format holds",
                 MAX_MIXDOWN_TAIL.as_secs()
             ),
@@ -126,16 +244,19 @@ pub fn export_mixdown(
             repeats: engine_repeats(repeats),
         })
         .collect();
-    let song = Song { entries };
-    let audio = s4mpler_engine::render_mixdown(rate, &pads, song, tempo)
-        .expect("the Chops are cut at the rate of the render");
-    let name = match exported {
-        Exported::Pattern(pattern) => pattern.name.as_str(),
-        Exported::Song => "Song",
-    };
-    let path = folder.join(mixdown_file_name(name));
-    s4mpler_media::write_wav(&path, &audio, format)?;
-    Ok(path)
+    Ok(Render {
+        pads,
+        song: Song { entries },
+        tempo,
+    })
+}
+
+/// The file name of the Stem of `pad`: the Pad and the name of its Chop, `chop-` and the Pad's
+/// number in its Bank, with that number in two digits both times, so that the Stems sort in Pad
+/// order: `A07-chop-07.wav` for Pad A7.
+fn stem_file_name(pad: PadId) -> String {
+    let number = pad.number();
+    format!("{:?}{number:02}-chop-{number:02}.wav", pad.bank())
 }
 
 /// The longest file name macOS takes, in bytes of UTF-8.
