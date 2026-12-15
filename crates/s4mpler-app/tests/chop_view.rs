@@ -6,7 +6,7 @@
 mod support;
 
 use eframe::egui::accesskit::{Role, Toggled};
-use eframe::egui::{Color32, Key, Pos2, Rect, epaint::Primitive};
+use eframe::egui::{Color32, Event, Key, Modifiers, Pos2, Rect, epaint::Primitive};
 use egui_kittest::Harness;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use s4mpler_app::{App, SourceAudio};
@@ -868,6 +868,48 @@ fn m1_ac_31_dragging_a_large_pad_onto_a_pad_with_a_chop_swaps_them_in_one_undoab
     assert!(
         plays_from(&play(&mut harness, &device, Key::Num2), second(1) / 2),
         "key 2 plays its own Chop again"
+    );
+}
+
+/// ⌘Z and key 2 in one frame of the app (#156): the undo gives Pad A2 its own Chop back, then
+/// key 2 presses it. Pressed with the Chop the undo takes away, A5's, it would play from 3 s
+/// and end within 2 ms.
+#[test]
+fn issue_156_a_pad_pressed_in_the_frame_that_gives_it_a_chop_plays_that_chop() {
+    let device = SimulatedDevice::new();
+    let (project, sources) = project();
+    let mut harness = start_app_with_project(&device, project, sources);
+    let (from, to) = (
+        pad_centre(&harness, "Pad A2, key 2"),
+        pad_centre(&harness, "Pad A5, key Q"),
+    );
+    drag(&mut harness, from, to);
+    let a2_chop = chop_on(&harness, pad(Bank::A, 2)).expect("A2 holds A5's Chop");
+    assert_eq!(a2_chop.start, SourceFrames(3 * RATE), "A2 holds A5's Chop");
+    // The pointer press that started the drag played A2; stop it before listening.
+    harness.key_press_modifiers(Modifiers::SHIFT, Key::Num2);
+    harness.run();
+    for _ in 0..2 {
+        device.render_buffer();
+    }
+
+    // Straight into the input of the next frame: queued, each event would get a frame.
+    let pressed = |key, modifiers| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    };
+    harness.input_mut().events.extend([
+        pressed(Key::Z, Modifiers::COMMAND),
+        pressed(Key::Num2, Modifiers::NONE),
+    ]);
+    harness.step();
+
+    assert!(
+        plays_from(&at_full_velocity(&device.render_buffer()), RATE / 2),
+        "key 2 plays A2's own Chop, from 0.5 s, for the whole buffer"
     );
 }
 
