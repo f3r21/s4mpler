@@ -24,3 +24,5 @@ The M2 mockups the maintainer approved on 2026-12-13 (spec #78), exported as ima
 - They were drawn in HTML, so text metrics and antialiasing differ from egui. Match structure, grouping and spacing, not pixels; approved snapshots are the pixel reference.
 
 The images were exported from the private design canvas named in `design/README.md`. When a screen changes there, the images here are replaced in the same commit as any spec change.
+
+Throwaway line for #165: never merged.

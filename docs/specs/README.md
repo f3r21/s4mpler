@@ -24,3 +24,5 @@ Drafts of the milestone spec issues, in the `to-spec` template plus an Acceptanc
 - IDs are stable: `M<milestone>-AC-<nn>`. Never renumber; retire an ID by striking it through in the issue with a reason.
 - Every criterion is checkable by a test at one of the seams of ADR-0010, by a benchmark, or, for spikes, by a note.
 - Each milestone ends with a verification ticket whose agent works from the spec alone and writes scenarios that combine features (ADR-0011).
+
+Throwaway line for #165: never merged.
