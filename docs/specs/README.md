@@ -7,7 +7,7 @@ Drafts of the milestone spec issues, in the `to-spec` template plus an Acceptanc
 | `m0-walking-skeleton.md` | Spec: M0 Walking skeleton | Published as #1; tickets M0-01 to M0-08 are its sub-issues |
 | `m1-chops.md` | Spec: M1 Chops | Published as #22 |
 | `m2-sequencer.md` | Spec: M2 Sequencer | Published as #78; needs approved mockups before UI tickets |
-| `m3-export.md` | Spec: M3 Export | Ready to publish; needs approved mockups before UI tickets |
+| `m3-export.md` | Spec: M3 Export | Published as #161; needs approved mockups before UI tickets |
 | `m4-recording.md` | Spec: M4 Recording | Ready to publish; system-audio spike GO (#6) |
 | `m5-analysis-and-stretch.md` | Spec: M5 Analysis and stretch | Ready to publish; Signalsmith spike GO (#7) |
 | `m6-master-fx.md` | Spec: M6 Master FX | Ready to publish; needs approved mockups before UI tickets |
