@@ -1,0 +1,39 @@
+name: flow-dryrun
+
+# Throwaway for #165: the fetch and report of flow-report, with its permissions, on a
+# pull request; posts nothing. Never merged.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+  checks: read
+  statuses: read
+  pull-requests: read
+  issues: write
+
+jobs:
+  flow-dryrun:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+      - name: Fetch the last five weeks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          now="$(date -u +%s)"
+          at() { date -u -d "@$((now - $1 * 7 * 86400))" +%Y-%m-%dT%H:%M:%SZ; }
+          merged() { echo "repo:$GITHUB_REPOSITORY is:pr is:merged $2 merged:$(at $(($1 + 1)))..$(at "$1")"; }
+          gh api graphql -F query=@xtask/src/flow.graphql \
+            -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" \
+            -f week0="$(merged 0 linked:issue)" -f week1="$(merged 1 linked:issue)" \
+            -f week2="$(merged 2 linked:issue)" -f week3="$(merged 3 linked:issue)" \
+            -f week4="$(merged 4 linked:issue)" -f merges="$(merged 0)" \
+            >"$RUNNER_TEMP/flow.json"
+      - name: Write the report
+        run: |
+          set -o pipefail
+          cargo xtask flow "$RUNNER_TEMP/flow.json" | tee "$RUNNER_TEMP/flow.md"
