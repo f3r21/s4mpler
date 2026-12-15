@@ -9,7 +9,7 @@ One ticket per branch; the branch is done and committed. Run each `gh` and `git 
 
 ## 1. Check it is ready
 
-- The ticket is labelled `ready-for-agent`: `gh issue view <N> --json labels --jq '[.labels[].name]'`. If it is still `needs-triage`, raise a `needs-decision` issue.
+- The ticket is labelled `ready-for-agent`: `gh issue view <N> --json labels --jq '[.labels[].name]'`. If it is still `needs-triage`, triage it against the Definition of Ready (`docs/agents/issue-tracker.md`); if it does not meet it, raise a `needs-decision` issue. If it carries `needs-decision`, stop: the maintainer has not decided yet.
 - The local check passes (AGENTS.md, Commands).
 - The branch has had its bug review (AGENTS.md, Review; `/code-review` in Claude Code) and every finding is fixed, or answered in the PR body.
 
@@ -42,6 +42,8 @@ Fix the findings that are right, in one push; after that, only a blocking findin
 Done when every required check is green and you have acted on the review.
 
 ## 4. Merge
+
+If the PR changes files under `design/screens/` and has no `design-approved` label, raise a `needs-decision` issue instead of merging. Otherwise:
 
 `gh pr merge <PR> --merge`
 

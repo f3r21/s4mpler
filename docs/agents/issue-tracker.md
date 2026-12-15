@@ -4,7 +4,7 @@ Issues and specs for this repo live as GitHub issues in `f3r21/s4mpler`. Use the
 
 ## Project conventions (read first)
 
-- **Specs**: one issue per milestone, titled `Spec: M<n> <name>`. The maintainer approves it by labelling it `ready-for-agent` (ADR-0014). Its body follows the `to-spec` template plus an Acceptance Criteria section in EARS form with stable IDs (`M1-AC-07`). Notes that settle what the spec left open go into its body too, not only into a comment.
+- **Specs**: one issue per milestone, titled `Spec: M<n> <name>`. Publish it with no triage label, even where `to-spec` says to add `ready-for-agent`: the maintainer approves it by adding that label (ADR-0014). Its body follows the `to-spec` template plus an Acceptance Criteria section in EARS form with stable IDs (`M1-AC-07`). Notes that settle what the spec left open go into its body too, not only into a comment.
 - **Tickets**: publish every ticket with `needs-triage`, not `ready-for-agent`. An agent triages it and approves its acceptance criteria by relabelling it `ready-for-agent` once it meets the Definition of Ready below; until then no agent starts it. The criteria must follow from the approved spec. Write what triage decides (criteria added or changed, questions settled) into the issue body before that, not only into a comment or an agent brief: the label approves the body, and the CI review reads only the bodies of the ticket and its spec.
 - **In progress**: the agent that starts a ticket labels it `in-progress`. At most 3 tickets carry it at once, and at most one per UI view.
 - **Mockups**: a PR that adds or changes files under `design/screens/<milestone>/` needs the `design-approved` label, which only the maintainer adds.
