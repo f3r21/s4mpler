@@ -1,7 +1,6 @@
 ---
 name: dispatch
-description: One dispatcher pass, from GitHub alone - triage new tickets, launch ticket-implementer on the next ones, trip the circuit breaker. `--dry-run` only reports.
-disable-model-invocation: true
+description: One dispatcher pass, from GitHub alone - triage new tickets, launch ticket-implementer on the next ones, trip the circuit breaker; `--dry-run` only reports. Use on a `/dispatch` prompt, including one that `/loop` sends, or when asked for a dispatch pass.
 ---
 
 # Dispatch
