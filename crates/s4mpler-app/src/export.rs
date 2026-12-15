@@ -69,7 +69,8 @@ fn entries_of<'a>(project: &'a Project, exported: Exported<'a>) -> Vec<(&'a Patt
 ///
 /// # Errors
 ///
-/// The error of writing the file.
+/// [`io::ErrorKind::FileTooLarge`], before it renders, when the Mixdown with the longest tail
+/// would be longer than a WAV file in `format` holds; otherwise the error of writing the file.
 pub fn export_mixdown(
     project: &Project,
     sources: &SourceAudio,
@@ -78,6 +79,23 @@ pub fn export_mixdown(
     format: WavFormat,
     folder: &Path,
 ) -> io::Result<PathBuf> {
+    let entries = entries_of(project, exported);
+    let tempo = engine_tempo(project.tempo());
+    let ticks: u64 = entries
+        .iter()
+        .map(|(pattern, repeats)| u64::from(pattern.length().0) * u64::from(repeats.get()))
+        .sum();
+    let seconds = ticks as f64 / tempo.ticks_per_second() + MAX_TAIL_SECONDS;
+    if seconds * f64::from(rate.hz()) > format.max_frames() as f64 {
+        let minutes = format.max_frames() as f64 / f64::from(rate.hz()) / 60.0;
+        return Err(io::Error::new(
+            io::ErrorKind::FileTooLarge,
+            format!(
+                "the Mixdown, with a tail of up to {MAX_TAIL_SECONDS} s, would last longer than \
+                 the {minutes:.0} minutes a WAV file in this format holds"
+            ),
+        ));
+    }
     let mut loaded = sources
         .iter()
         .map(|(&id, audio)| {
@@ -93,7 +111,7 @@ pub fn export_mixdown(
         })
         .collect();
     let pads = engine_pads_at(project, &mut loaded, rate);
-    let entries = entries_of(project, exported)
+    let entries = entries
         .into_iter()
         .map(|(pattern, repeats)| SongEntry {
             pattern: engine_pattern(pattern),
@@ -101,7 +119,7 @@ pub fn export_mixdown(
         })
         .collect();
     let song = Song { entries };
-    let audio = s4mpler_engine::render_mixdown(rate, &pads, song, engine_tempo(project.tempo()))
+    let audio = s4mpler_engine::render_mixdown(rate, &pads, song, tempo)
         .expect("the Chops are cut at the rate of the render");
     let name = match exported {
         Exported::Pattern(pattern) => pattern.name.as_str(),
@@ -111,6 +129,9 @@ pub fn export_mixdown(
     s4mpler_media::write_wav(&path, &audio, format)?;
     Ok(path)
 }
+
+/// The longest tail of a Mixdown, in seconds (M3-AC-02).
+const MAX_TAIL_SECONDS: f64 = 10.0;
 
 /// The longest file name macOS takes, in bytes of UTF-8.
 const MAX_FILE_NAME: usize = 255;

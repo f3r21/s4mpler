@@ -3,6 +3,7 @@
 //! and levels worked out by hand.
 
 use std::collections::HashMap;
+use std::io;
 use std::ops::Range;
 use std::path::Path;
 use std::time::Duration;
@@ -883,4 +884,33 @@ fn m3_ac_05_24_bit_and_float_song_mixdowns_are_not_dithered() {
         ]
     );
     assert_eq!(floats.len(), 268_800);
+}
+
+#[test]
+fn issue_174_a_song_mixdown_longer_than_a_wav_file_holds_is_refused() {
+    let (mut open, sources) = one_shot_at(&level(0.5, 4_800), 0);
+    let pattern = open.project().patterns()[0].id;
+    let tempo = ProjectTempo::from_tenths(400).expect("40 BPM");
+    open.apply(Edit::SetProjectTempo(tempo))
+        .expect("set the tempo");
+    set_meter(&mut open, pattern, TimeSignature::FiveFour, 4);
+    set_song(&mut open, &[(pattern, 99); 4]);
+    let folder = tempfile::tempdir().expect("a temporary folder");
+
+    // Four bars of 5/4 at 40 BPM last 20 × 1.5 s = 30 s, so four entries of 99 repeats last
+    // 11 880 s: 570 240 000 frames at 48 kHz, 4 561 920 000 bytes of 32-bit float stereo. The
+    // sizes in a WAV file's header are 32-bit, so it holds less than 4 GiB, 4 294 967 296 bytes.
+    let error = export_mixdown(
+        open.project(),
+        &sources,
+        Exported::Song,
+        RATE,
+        WavFormat::Float32,
+        folder.path(),
+    )
+    .expect_err("the Mixdown is refused");
+
+    assert_eq!(error.kind(), io::ErrorKind::FileTooLarge);
+    let files = std::fs::read_dir(folder.path()).expect("read the folder");
+    assert_eq!(files.count(), 0, "no file is written");
 }
