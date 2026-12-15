@@ -380,6 +380,13 @@ impl Pattern {
         FineTicks::of_ticks(hit.tick.0) + self.swing.delay(in_bar)
     }
 
+    /// Where `hit` plays, with this Pattern's Swing, in ticks from the start of the pass:
+    /// between two ticks when Swing delays it by part of one. Playback starts it there too.
+    #[must_use]
+    pub fn swung_position(&self, hit: &Hit) -> PatternTime {
+        PatternTime(self.start_of(hit).0 as f64 / FineTicks::PER_TICK as f64)
+    }
+
     /// When `hit` ends, its length after it starts, from the start of the pass it plays in.
     pub(crate) fn end_of(&self, hit: &Hit) -> FineTicks {
         self.start_of(hit) + FineTicks::of_ticks(hit.length.0)

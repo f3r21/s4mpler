@@ -6,6 +6,7 @@ mod audio;
 mod chop_view;
 mod editing;
 mod engine_mapping;
+mod export;
 mod import;
 mod log_file;
 mod menu;
@@ -43,6 +44,7 @@ use s4mpler_project::{
 
 use audio::{AudioOutput, OutputChoices};
 use engine_mapping::{chops_of, engine_pads_at, settings_of};
+pub use export::{Exported, export_midi};
 pub use import::IMPORT_EXTENSIONS;
 pub use log_file::{
     ShowInFinder, default_path as default_log_path, show_in_finder, subscriber as log_subscriber,
