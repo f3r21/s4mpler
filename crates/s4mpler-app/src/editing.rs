@@ -29,23 +29,47 @@ impl App {
     }
 
     /// Makes the engine play `settings` on `pad` from its next buffer, without editing
-    /// the Project.
-    pub(crate) fn play_settings(&mut self, pad: PadId, settings: &PadSettings) {
-        if self.engine_settings.get(&pad) != Some(settings) {
+    /// the Project. When its queue has no room for them, they wait for a later call, and
+    /// this returns `false`.
+    pub(crate) fn play_settings(&mut self, pad: PadId, settings: &PadSettings) -> bool {
+        if self.engine_settings.get(&pad) == Some(settings) {
+            return true;
+        }
+        let engine = engine_settings(settings);
+        let sent = self
+            .audio
+            .send(PadCommand::SetSettings(engine_pad(pad), engine));
+        if sent {
             self.engine_settings.insert(pad, *settings);
-            let engine = engine_settings(settings);
-            self.audio
-                .send(PadCommand::SetSettings(engine_pad(pad), engine));
+        }
+        sent
+    }
+
+    /// Makes the engine play the Pad Settings that every Pad shows: the Project's, or the
+    /// value of the Fader or Readout dragged on its Pad. Called after an edit, an undo or a
+    /// redo, and by [`App::play_pad_changes_again`]. Once the queue is full, the rest wait
+    /// with the Pad it had no room for, which logs it once.
+    pub(crate) fn play_project_settings(&mut self) {
+        for pad in PadId::all() {
+            let settings = match self.draft {
+                Some((dragged, settings)) if dragged == pad => settings,
+                _ => self.project.project().pad(pad).settings,
+            };
+            if !self.play_settings(pad, &settings) {
+                return;
+            }
         }
     }
 
-    /// Makes the engine play the Pad Settings of every Pad of the Project, after an
-    /// edit, an undo or a redo.
-    pub(crate) fn play_project_settings(&mut self) {
-        for pad in PadId::all() {
-            let settings = self.project.project().pad(pad).settings;
-            self.play_settings(pad, &settings);
+    /// Sends the engine the Pad Settings and the Chops that its queues had no room for when
+    /// they changed, once they have. Called at the start of every frame and before each
+    /// command of a Pad, so they go before the presses; it tries nothing while a queue is
+    /// full, which would only log each frame.
+    pub(crate) fn play_pad_changes_again(&mut self) {
+        if self.audio.has_pad_room() {
+            self.play_project_settings();
         }
+        self.send_project_chops();
     }
 
     /// Sets the Pad Settings of `pad` as one undoable edit.
@@ -130,18 +154,29 @@ impl App {
         }
     }
 
-    /// Gives the engine, and the Pads as they show, the audio of every Pad whose Chop
-    /// changed since the engine last got one, after an edit, an undo or a redo. A Chop
-    /// whose Source has no audio stays silent.
+    /// Gives the engine the audio of every Pad whose Chop changed since the engine last got
+    /// one, and shows every Pad's Chop as the Project holds it, after an edit, an undo or a
+    /// redo. Every Pad: the engine may still wait for the Chop a Pad showed before.
+    pub(crate) fn play_project_chops(&mut self) {
+        self.send_project_chops();
+        self.show_pad_chops(|_| true);
+    }
+
+    /// Gives the engine the audio of every Pad whose Chop changed since the engine last got
+    /// one, while its Chop queue has room; the others wait for a later call. A Chop whose
+    /// Source has no audio stays silent.
     ///
     /// Each changed Chop is cut here from its Source's copy at the engine rate and
     /// swapped into the running engine without stopping audio (ADR-0005).
-    pub(crate) fn play_project_chops(&mut self) {
-        let mut changed = Vec::new();
+    fn send_project_chops(&mut self) {
         for pad in PadId::all() {
             let chop = self.project.project().pad(pad).chop;
             if self.engine_chops.get(&pad).copied() == chop {
                 continue;
+            }
+            // Before the cut, which a full queue would throw away.
+            if !self.audio.has_chop_room() {
+                return;
             }
             let audio = chop.and_then(|chop| chop_audio(chop, &self.loaded));
             match chop {
@@ -149,9 +184,7 @@ impl App {
                 None => self.engine_chops.remove(&pad),
             };
             self.audio.set_chop(engine_pad(pad), audio);
-            changed.push(pad);
         }
-        self.show_pad_chops(|pad| changed.contains(&pad));
     }
 
     /// Shows on each Pad that `shown` accepts its Chop as the Project holds it: its
