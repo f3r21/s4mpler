@@ -1,7 +1,8 @@
 //! Seam 4 of ADR-0010: the real app, driven by egui_kittest, playing into a simulated device.
 //!
-//! Engine processing runs under `assert_no_alloc` in tests (ADR-0005): with the
-//! allocator below, a heap allocation or deallocation inside it aborts the test binary.
+//! The app's audio callbacks, as the simulated device runs them, and engine processing run
+//! under `assert_no_alloc` in tests (ADR-0005): with the allocator below, a heap allocation
+//! or deallocation inside them aborts the test binary.
 
 // Each test binary uses its own part of the support.
 #![allow(dead_code, unused_imports)]
