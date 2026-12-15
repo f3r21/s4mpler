@@ -1765,6 +1765,97 @@ fn issue_115_reopening_the_open_project_from_its_recovery_copy_keeps_that_copy()
 }
 
 #[test]
+fn issue_115_after_an_unexpected_exit_the_restored_project_is_offered_again() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let files = tempfile::tempdir().expect("a temporary folder");
+    let folder = temp.path().join("Beat.s4mpler");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (crashed, restored) = reopen_from_recovery_copy(
+        &device,
+        &temp.path().join("Untitled"),
+        &folder,
+        files.path(),
+        &script,
+    );
+
+    drop(crashed);
+
+    let reopened = Rc::new(RefCell::new(Script {
+        restore: true,
+        ..Script::default()
+    }));
+    let mut harness = start(&device, &temp.path().join("A"), Vec::new(), &reopened);
+    open(&mut harness, &reopened, &folder);
+    assert_eq!(reopened.borrow().restore_offers, ["Beat"]);
+    assert_eq!(
+        harness.state().project(),
+        &restored,
+        "the same Project as the first restore"
+    );
+}
+
+#[test]
+fn issue_115_saving_the_restored_project_removes_its_recovery_copy() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let files = tempfile::tempdir().expect("a temporary folder");
+    let folder = temp.path().join("Beat.s4mpler");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, restored) = reopen_from_recovery_copy(
+        &device,
+        &temp.path().join("Untitled"),
+        &folder,
+        files.path(),
+        &script,
+    );
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::S);
+
+    assert!(
+        !folder.join(".recovery/project.json").exists(),
+        "the recovery copy is removed"
+    );
+    assert_eq!(
+        OpenProject::load(&folder)
+            .expect("the saved Project")
+            .project(),
+        &restored,
+        "project.json holds the restored Project"
+    );
+}
+
+#[test]
+fn issue_115_quitting_the_restored_project_with_dont_save_removes_its_recovery_copy() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let files = tempfile::tempdir().expect("a temporary folder");
+    let folder = temp.path().join("Beat.s4mpler");
+    let device = SimulatedDevice::new();
+    let script = Rc::new(RefCell::new(Script::default()));
+    let (mut harness, _) = reopen_from_recovery_copy(
+        &device,
+        &temp.path().join("Untitled"),
+        &folder,
+        files.path(),
+        &script,
+    );
+    script
+        .borrow_mut()
+        .save_changes
+        .push_back(SaveChanges::DontSave);
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Q);
+    // Frames after the answer, past the next recovery copy's time, write none.
+    set_clock(&mut harness, 1_200.0);
+
+    assert_eq!(script.borrow().save_changes_asked, ["Beat", "Beat"]);
+    assert!(
+        !folder.join(".recovery/project.json").exists(),
+        "the recovery copy is removed"
+    );
+}
+
+#[test]
 fn unsaved_changes_dont_save_starts_the_new_project_without_saving() {
     let temp = tempfile::tempdir().expect("a temporary folder");
     let untitled = temp.path().join("Untitled");
