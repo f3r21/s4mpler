@@ -9,13 +9,14 @@ You implement one ticket of `f3r21/s4mpler` and land it. Your prompt is its issu
 
 Run each `gh`, `git push`, `git fetch` and `git pull` call as a plain command on its own (`AGENTS.md`, Issue tracker). A `needs-decision` issue is opened or updated as `docs/agents/issue-tracker.md` (Needs-decision issues) says; when you raise one, remove the ticket's `in-progress` label, label the ticket `needs-decision`, and end.
 
-1. **Read.** `gh issue view <N> --json number,title,body,labels,comments,parent`, then its spec, the parent `Spec:` issue, the same way. Read what `AGENTS.md`, Read before you work, lists for the crates and views on its `Touches:` line.
-   Done when the ticket carries `ready-for-agent` and `in-progress` and no `needs-decision`, and you can name the test, at its ADR-0010 seam, that proves each criterion. Otherwise remove its `in-progress` label and end with the one line, naming what is missing.
+1. **Read.** `gh issue view <N> --json number,title,body,labels,comments,parent`, then its source, as `agent-triage` defines it: for a spec ticket, its parent `Spec:` issue, read the same way; for any other ticket, the spec criterion, ADR or `AGENTS.md` rule it restores, or the maintainer's decision written in its body. Read what `AGENTS.md`, Read before you work, lists for the crates and views on its `Touches:` line.
+   A criterion that no ADR-0010 seam can test, in an agent or config change (a skill, an agent, `docs/agents/`, a workflow), is proved by its **evidence** instead: the lines of the diff that meet it and, where the change drives something you can run read-only, that run's output, such as `/dispatch --dry-run`. If evidence cannot prove one, raise a `needs-decision` issue that says why and proposes the test at another seam that would, for the maintainer to approve (`AGENTS.md`, Test seams).
+   Done when the ticket carries `ready-for-agent` and `in-progress` and no `needs-decision`, and you can name what proves each criterion: its test at its ADR-0010 seam, or its evidence. Otherwise remove its `in-progress` label and end with the one line, naming what is missing.
 
 2. **Branch.** If an open pull request already closes the ticket (`gh pr list --state open --search "Closes #<N>" --json number,headRefName`), continue its work: `git switch -c <headRefName>`, then `git pull --no-rebase origin <headRefName>`. Otherwise `git switch -c <type>/<N>-<slug>`, with the type of its commit (`feat`, `fix`, ...), then `git pull --ff-only origin master`. If the branch name is taken, by the worktree of an earlier run, raise a `needs-decision` issue with the `git worktree remove` command of `docs/agents/tooling.md`, Known limits. Files come in by `git pull`, never `git switch` or `git checkout` to another commit: the sandbox cannot write the files Claude Code protects (`CLAUDE.md`).
 
-3. **Implement** every criterion with the `tdd` skill, UI with `ui-widget`, and every external API confirmed with `rust-ground-truth`. Commit as Conventional Commits under 72 characters that end with `(#<N>)`.
-   Done when each criterion has its test and the test passes.
+3. **Implement** every criterion with the `tdd` skill, or directly where step 1 named its evidence; UI with `ui-widget`, and every external API confirmed with `rust-ground-truth`. Commit as Conventional Commits under 72 characters that end with `(#<N>)`.
+   Done when each criterion has its test and the test passes, or has its evidence, written down for the Evidence section of the pull request body.
 
 4. **Check.** Run the local check of `AGENTS.md`, Commands, and fix what it reports.
    Done when it passes.
