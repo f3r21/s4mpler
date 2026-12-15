@@ -843,14 +843,20 @@ impl Renderer {
         data: &mut [T],
         info: &cpal::OutputCallbackInfo,
     ) {
-        // Before the Pad commands: a press sent after a swap plays the new Chop.
+        // A press sent after a swap plays the new Chop (#156). Only the commands waiting before
+        // the swaps are read are applied, so every swap sent before one of them is applied
+        // first. Commands sent after this count wait for the next buffer.
+        let waiting = self.commands.slots();
         while let Ok(ChopSwap { pad, chop }) = self.chop_swaps.pop() {
             if let Some(old) = self.engine.set_chop(pad, chop) {
                 // The queue holds what can come back between two drains by the UI.
                 release(&mut self.released_chops, old);
             }
         }
-        while let Ok(command) = self.commands.pop() {
+        for _ in 0..waiting {
+            let Ok(command) = self.commands.pop() else {
+                break;
+            };
             match command {
                 EngineCommand::Pad(command) => self.apply_pad(command),
                 EngineCommand::Playback(command) => self.apply_playback(command),
