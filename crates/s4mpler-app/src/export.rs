@@ -103,12 +103,14 @@ const MAX_FILE_NAME: usize = 255;
 
 /// The file name of the Mixdown of the Pattern named `name`: the name with `.wav`, with `-` in
 /// place of `/`, which would name a folder, of `:`, which Finder shows as `/`, and of control
-/// characters, NUL among them, which a path can't hold; cut to [`MAX_FILE_NAME`] bytes, and
-/// `Pattern` for a name of blanks.
+/// characters, NUL among them, which a path can't hold; without the dots and blanks it starts
+/// with, since Finder hides a file whose name starts with a dot; cut to [`MAX_FILE_NAME`]
+/// bytes, and `Pattern` when nothing is left.
 fn mixdown_file_name(name: &str) -> String {
     const EXTENSION: &str = ".wav";
+    let name = name.trim_start_matches(|c: char| c == '.' || c.is_whitespace());
     let mut stem = String::new();
-    for c in name.trim().chars() {
+    for c in name.trim_end().chars() {
         let c = if c.is_control() || matches!(c, '/' | ':') {
             '-'
         } else {

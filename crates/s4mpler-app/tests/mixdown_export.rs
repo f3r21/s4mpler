@@ -557,9 +557,9 @@ fn issue_173_a_mixdown_is_named_after_its_pattern_in_the_chosen_folder() {
     let (mut open, sources) = one_shot_at(&level(0.5, 4_800), 0);
     let pattern = open.project().patterns()[0].id;
     let folder = tempfile::tempdir().expect("a temporary folder");
-    // A slash would name a folder, Finder shows a colon as a slash, and a path can't hold a
-    // NUL. A file name holds at most 255 bytes: 83 of these characters of 3 bytes each, and
-    // `.wav`.
+    // A slash would name a folder, Finder shows a colon as a slash and hides a file whose name
+    // starts with a dot, and a path can't hold a NUL. A file name holds at most 255 bytes: 83
+    // of these characters of 3 bytes each, and `.wav`.
     let long = "音".repeat(90);
     for (name, file) in [
         (
@@ -568,6 +568,7 @@ fn issue_173_a_mixdown_is_named_after_its_pattern_in_the_chosen_folder() {
         ),
         ("  ".to_owned(), "Pattern.wav".to_owned()),
         ("Take\u{0}2".to_owned(), "Take-2.wav".to_owned()),
+        (". .Intro".to_owned(), "Intro.wav".to_owned()),
         (long, format!("{}.wav", "音".repeat(83))),
     ] {
         open.apply(Edit::RenamePattern { pattern, name })

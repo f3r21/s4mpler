@@ -170,6 +170,10 @@ pub fn render_pattern_offline(
 /// Voices and those of Gate Pads enter release, and the other Voices play out. The tail goes
 /// on from there until the output has stayed below −90 dBFS on both channels for 100 ms, or
 /// for 10 s at most.
+///
+/// # Errors
+///
+/// [`EngineError::SampleRateMismatch`] when a Chop of `pads` is not at `sample_rate`.
 pub fn render_mixdown(
     sample_rate: SampleRate,
     pads: &Pads,
