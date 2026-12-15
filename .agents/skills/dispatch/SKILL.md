@@ -8,13 +8,13 @@ disable-model-invocation: true
 
 One pass over `f3r21/s4mpler`. The dispatcher keeps no state of its own: every pass reads labels, sub-issues, blockers and runs from GitHub again, so a pass can start at any time and pick up where the last one ended. `CLAUDE.md` (Dispatcher) says how passes repeat.
 
-With `--dry-run`, run only the commands that read; where a step would write to GitHub or launch a subagent, add a line to the report instead: the issue, what it would do, and why.
+With `--dry-run`, run only the commands that read; where a step would write to GitHub or launch a subagent, add a line to the report instead: the issue, what it would do, and why. An issue that step 1 would triage counts as startable in steps 2 and 3, marked `if triage approves`.
 
 Run each `gh` call as a plain command on its own (`AGENTS.md`, Issue tracker). Raise a `needs-decision` issue as `docs/agents/issue-tracker.md` (Needs-decision issues) says, without the ticket label of its step 4 unless this skill asks for it.
 
 ## Terms
 
-- **Active milestone**: the open `Spec: M<n>` issue labelled `ready-for-agent` with the lowest `<n>`: `gh issue list --state open --label ready-for-agent --search "Spec: in:title" --json number,title`.
+- **Active milestone**: the open `Spec: M<n>` issue labelled `ready-for-agent` with the lowest `<n>`: `gh issue list --state open --label ready-for-agent --search "Spec: in:title" --json number,title --jq '.[] | select(.title | startswith("Spec: M"))'`.
 - **Its tickets**: the spec's sub-issues: `gh api --paginate repos/f3r21/s4mpler/issues/<spec>/sub_issues --jq '.[] | {number, title, state, created_at, labels: [.labels[].name], blockers: .issue_dependencies_summary.blocked_by, body}'`.
 - **Startable**: open, labelled `ready-for-agent`, neither `in-progress` nor `needs-decision`, with 0 open blockers.
 - **Views of a ticket**: the views and windows its `Touches:` line names (`Play View`, `Export window`).
