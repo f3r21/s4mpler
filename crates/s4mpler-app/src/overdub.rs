@@ -118,6 +118,8 @@ impl App {
 
     /// Sends the engine a command of the Pads the user plays.
     pub(crate) fn play_pad(&mut self, command: PadCommand) {
+        // The device may have made room in the queues since the frame started.
+        self.play_pad_changes_again();
         if !self.audio.send(command) {
             return;
         }

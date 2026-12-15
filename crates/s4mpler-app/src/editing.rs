@@ -56,8 +56,9 @@ impl App {
     }
 
     /// Sends the engine the Pad Settings and the Chops that its queues had no room for when
-    /// they changed, once they have. Called at the start of every frame, so they go before
-    /// its presses; it tries nothing while a queue is full, which would only log each frame.
+    /// they changed, once they have. Called at the start of every frame and before each
+    /// command of a Pad, so they go before the presses; it tries nothing while a queue is
+    /// full, which would only log each frame.
     pub(crate) fn play_pad_changes_again(&mut self) {
         if self.audio.has_pad_room() {
             self.play_project_settings();
