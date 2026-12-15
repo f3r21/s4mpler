@@ -97,7 +97,7 @@ pub fn export_mixdown(
         Exported::Song => "Song",
     };
     let path = folder.join(mixdown_file_name(name));
-    s4mpler_media::write_wav(&path, &audio, format)?;
+    s4mpler_media::write_wav(&path, &audio, format, 0)?;
     Ok(path)
 }
 
@@ -158,7 +158,8 @@ pub fn export_stems(
         pads[pad].settings.volume = f32::NEG_INFINITY;
     }
     let mut paths = Vec::with_capacity(volumes.len());
-    for (pad, volume) in volumes {
+    // Each Stem draws dither of its own, so that summed they add it as independent noise.
+    for (dither, (pad, volume)) in (0..).zip(volumes) {
         let id = engine_pad(pad);
         pads[id].settings.volume = volume;
         let audio = s4mpler_engine::render_offline(settings, &pads, &play)
@@ -166,7 +167,7 @@ pub fn export_stems(
             .audio;
         pads[id].settings.volume = f32::NEG_INFINITY;
         let path = folder.join(stem_file_name(pad));
-        s4mpler_media::write_wav(&path, &audio, format)?;
+        s4mpler_media::write_wav(&path, &audio, format, dither)?;
         paths.push(path);
     }
     Ok(paths)

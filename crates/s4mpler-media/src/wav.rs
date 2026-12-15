@@ -40,11 +40,20 @@ impl WavFormat {
 /// replacing any file there. An integer format takes 1.0 to 2^(bits − 1) steps and clips
 /// what goes past full scale.
 ///
+/// A 16-bit file draws its dither from `dither_stream`: files written from different streams
+/// get independent dither, so that summed they add it as noise of their own, and the same audio
+/// from the same stream always makes the same file.
+///
 /// # Errors
 ///
 /// [`io::ErrorKind::FileTooLarge`], before any file is made, when `audio` has more than
 /// [`WavFormat::max_frames`] frames; otherwise the error of creating or writing the file.
-pub fn write_wav(path: &Path, audio: &StereoBuffer, format: WavFormat) -> io::Result<()> {
+pub fn write_wav(
+    path: &Path,
+    audio: &StereoBuffer,
+    format: WavFormat,
+    dither_stream: u64,
+) -> io::Result<()> {
     if audio.frames().len() > format.max_frames() {
         return Err(io::Error::new(
             io::ErrorKind::FileTooLarge,
@@ -63,7 +72,7 @@ pub fn write_wav(path: &Path, audio: &StereoBuffer, format: WavFormat) -> io::Re
         sample_format,
     };
     let mut writer = hound::WavWriter::create(path, spec).map_err(io_error)?;
-    let mut dither = Tpdf::default();
+    let mut dither = Tpdf::new(dither_stream);
     for &sample in audio.frames().as_flattened() {
         match format {
             WavFormat::Int24 => writer.write_sample(quantize(sample, 24, 0.0)),
@@ -85,17 +94,20 @@ fn quantize(sample: f32, bits: u32, dither: f64) -> i32 {
 }
 
 /// Triangular dither: the sum of two independent values spread evenly over one step, from
-/// −1 to 1 step. Drawn from xorshift64*, from the same seed for every file, so the same
-/// audio always makes the same file.
+/// −1 to 1 step. Drawn from xorshift64*, from a seed of its stream.
 struct Tpdf(u64);
 
-impl Default for Tpdf {
-    fn default() -> Self {
-        Self(0x9e37_79b9_7f4a_7c15)
-    }
-}
-
 impl Tpdf {
+    /// The dither of `stream`, from a seed that splitmix64 mixes out of it, so that every
+    /// stream starts from its own place and draws values of its own.
+    fn new(stream: u64) -> Self {
+        let mut seed = stream.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        seed = (seed ^ (seed >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        seed = (seed ^ (seed >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        // xorshift64* stays at zero from a seed of zero.
+        Self((seed ^ (seed >> 31)).max(1))
+    }
+
     /// The next dither value, in steps.
     fn next(&mut self) -> f64 {
         self.uniform() + self.uniform() - 1.0

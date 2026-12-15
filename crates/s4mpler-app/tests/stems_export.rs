@@ -735,3 +735,29 @@ fn m3_ac_05_24_bit_and_float_stems_are_not_dithered() {
     );
     assert_eq!(b16.len(), 100_800);
 }
+
+#[test]
+fn issue_175_16_bit_stems_have_independent_dither() {
+    let (open, sources) = dither_project();
+
+    let [a1, b16] = int_stems(&open, &sources, WavFormat::Int16, 16);
+
+    // Both Stems are silent through the tail, frames 96 000 to 100 800, so there their samples
+    // are their dither alone. Each draws its own: two Stems summed add their dither as
+    // independent noise, not as the same noise twice.
+    let (a1, b16) = (&a1[192_000..], &b16[192_000..]);
+    let mean = |samples: &[i32]| samples.iter().map(|&s| f64::from(s)).sum::<f64>() / 9_600.0;
+    let (mean_a1, mean_b16) = (mean(a1), mean(b16));
+    let (mut covariance, mut var_a1, mut var_b16) = (0.0, 0.0, 0.0);
+    for (&a, &b) in a1.iter().zip(b16) {
+        let (a, b) = (f64::from(a) - mean_a1, f64::from(b) - mean_b16);
+        covariance += a * b;
+        var_a1 += a * a;
+        var_b16 += b * b;
+    }
+    let correlation = covariance / (var_a1 * var_b16).sqrt();
+    assert!(
+        correlation.abs() < 0.05,
+        "the dither of A1 and B16 correlates by {correlation}"
+    );
+}
