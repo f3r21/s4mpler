@@ -741,13 +741,24 @@ fn m2_ac_05_a_press_right_before_space_or_return_is_recorded() {
         assert!(!take.overdub_on());
         assert_eq!(take.hits(), [(a(3), 480, 240)], "{stop:?}");
     }
-    // Both keys in one frame.
-    let mut take = Take::new(Vec::new());
+    // Both keys in one frame of the app, key 3 first (#198). Pad A2's Hit at the tick key 3
+    // lands on is kept.
+    let mut take = Take::new(vec![add_hit(PATTERN, a(2), 480)]);
     take.start(Key::Enter);
     take.play_to(BAR + 12_032);
-    take.harness.key_press(Key::Num3);
-    take.tap(Key::Space);
-    assert_eq!(take.hits(), [(a(3), 480, 240)]);
+    // Straight into the input of the next frame: queued, each event would get a frame.
+    let pressed = |key| Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    };
+    let events = &mut take.harness.input_mut().events;
+    events.extend([pressed(Key::Num3), pressed(Key::Space)]);
+    take.harness.step();
+    assert!(!take.plays(), "Space stopped playback in that frame");
+    assert_eq!(take.hits(), [(a(2), 480, 240), (a(3), 480, 240)]);
 }
 
 #[test]
