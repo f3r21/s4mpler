@@ -5,7 +5,7 @@ description: Bring the local clone back to a clean master after a pull request m
 
 # After a merge
 
-Run each command on its own, in order. Stop at the first one that fails and show its message to the maintainer; never get past it with `-D`, `--hard`, a stash or a discard. `<branch>` is the branch that just merged. If `git status --short` prints anything before you start, stop and say so.
+Run each command on its own, in order. Stop at the first one that fails and raise a `needs-decision` issue with its message (open or update one as `docs/agents/issue-tracker.md`, Needs-decision issues, says); never get past it with `-D`, `--hard`, a stash or a discard. `<branch>` is the branch that just merged. If `git status --short` prints anything before you start, stop and raise a `needs-decision` issue that lists it.
 
 1. `git fetch --prune`
 2. `git merge-base --is-ancestor <branch> origin/master`
@@ -16,7 +16,7 @@ Run each command on its own, in order. Stop at the first one that fails and show
    If the fetch refuses, local `master` has commits of its own or another worktree holds it.
    In a second worktree (`git rev-parse --git-dir` prints a path under `.git/worktrees/`): stay detached. Never switch it to `master`: only one worktree can hold a branch, and the main clone needs that one.
 5. `git worktree list`
-   If another worktree holds `<branch>`, Claude Code's sandbox cannot remove it: stop and give the maintainer the command from `docs/agents/tooling.md`, Known limits.
+   If another worktree holds `<branch>`, Claude Code's sandbox cannot remove it: stop and raise a `needs-decision` issue with the command from `docs/agents/tooling.md`, Known limits.
 6. `git branch -d <branch>`
    In the sandbox it prints `could not lock config file .git/config` and still deletes the branch.
 
