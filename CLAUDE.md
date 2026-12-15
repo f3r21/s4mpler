@@ -13,6 +13,10 @@
 
 Both need `jq`. They don't see files written by shell commands, so CI stays the enforcement point: `cargo fmt --check` for the format, and the compiler for `unsafe` (the `unsafe_code` lint). The exception is `s4mpler-app`, where a new `#[allow(unsafe_code)]` compiles: there only the hook and the CI review stop it.
 
+## Files Claude Code protects
+
+Claude Code protects `.claude/`, `.agents/skills/` (through the `.claude/skills` link) and `.mcp.json`. Change them only with the Edit and Write tools: never with a shell command, and never by another route around the block. Deleting a file there, or changing its mode, is the maintainer's: finish the rest of the work, then give the exact command in your `needs-decision` issue or pull request body.
+
 ## /code-review before every pull request
 
 Run Claude Code's built-in `/code-review` on the branch before `land-ticket` opens the PR:

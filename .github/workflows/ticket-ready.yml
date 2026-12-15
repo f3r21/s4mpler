@@ -1,0 +1,30 @@
+name: ticket-ready
+
+# Every pull request closes a ticket that meets the Definition of Ready
+# (docs/agents/issue-tracker.md, ADR-0014). `edited` re-runs the check when the body's
+# closing references change.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  ticket-ready:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Require ready tickets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: scripts/ticket-ready.sh "$PR_NUMBER" "$BASE_SHA" "$HEAD_SHA"

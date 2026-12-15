@@ -1,0 +1,99 @@
+name: flow-report
+
+# Every Monday, the flow of the week before (ADR-0014): `cargo xtask flow` reads what
+# xtask/src/flow.graphql returns and the report goes, as a comment, to the pinned issue
+# "Flow". A line of the report that starts with `Alarm:` opens a needs-decision issue,
+# or comments on the one still open. workflow_dispatch runs it on demand.
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  # The checks of the pull requests and of master, read by the query.
+  checks: read
+  statuses: read
+  pull-requests: read
+  # The comment on "Flow" and the needs-decision issue.
+  issues: write
+
+concurrency:
+  group: flow-report
+  cancel-in-progress: false
+
+env:
+  # The maintainer's GitHub login, set here only: a needs-decision issue is assigned to them.
+  MAINTAINER: f3r21
+  TITLE: Flow
+  DECISION_TITLE: "Decision: the flow report raised an alarm"
+
+jobs:
+  flow-report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned toolchain
+        run: rustup toolchain install
+
+      - name: Fetch the last five weeks
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          now="$(date -u +%s)"
+          at() { date -u -d "@$((now - $1 * 7 * 86400))" +%Y-%m-%dT%H:%M:%SZ; }
+          merged() { echo "repo:$GITHUB_REPOSITORY is:pr is:merged $2 merged:$(at $(($1 + 1)))..$(at "$1")"; }
+          gh api graphql -F query=@xtask/src/flow.graphql \
+            -f owner="${GITHUB_REPOSITORY%/*}" -f name="${GITHUB_REPOSITORY#*/}" \
+            -f week0="$(merged 0 linked:issue)" -f week1="$(merged 1 linked:issue)" \
+            -f week2="$(merged 2 linked:issue)" -f week3="$(merged 3 linked:issue)" \
+            -f week4="$(merged 4 linked:issue)" -f merges="$(merged 0)" \
+            >"$RUNNER_TEMP/flow.json"
+
+      - name: Write the report
+        run: |
+          set -o pipefail
+          cargo xtask flow "$RUNNER_TEMP/flow.json" | tee "$RUNNER_TEMP/flow.md"
+
+      - name: Post the report to the Flow issue
+        id: post
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          number="$(gh issue list --state open --search "$TITLE in:title" --limit 200 --json number,title \
+            --jq "map(select(.title == \"$TITLE\")) | first | .number // empty")"
+          if [[ -z "$number" ]]; then
+            url="$(gh issue create --title "$TITLE" \
+              --body "The weekly flow report of the flow-report workflow (ADR-0014) is posted here as a comment.")"
+            number="${url##*/}"
+            # A failed pin must not lose the report or its alarms.
+            gh issue pin "$number" || echo "::warning::Could not pin #$number; pin it by hand."
+          fi
+          url="$(gh issue comment "$number" --body-file "$RUNNER_TEMP/flow.md")"
+          echo "url=$url" >>"$GITHUB_OUTPUT"
+
+      - name: Raise a needs-decision issue on an alarm
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPORT_URL: ${{ steps.post.outputs.url }}
+        run: |
+          if ! grep -q '^Alarm:' "$RUNNER_TEMP/flow.md"; then
+            echo "No alarm."
+            exit 0
+          fi
+          {
+            echo "The weekly flow report raised an alarm (ADR-0014):"
+            echo
+            grep '^Alarm:' "$RUNNER_TEMP/flow.md" | sed 's/^/- /'
+            echo
+            echo "Report: $REPORT_URL"
+          } >"$RUNNER_TEMP/decision.md"
+          number="$(gh issue list --label needs-decision --state open --json number,title \
+            --jq "map(select(.title == \"$DECISION_TITLE\")) | first | .number // empty")"
+          if [[ -n "$number" ]]; then
+            gh issue comment "$number" --body-file "$RUNNER_TEMP/decision.md"
+          else
+            gh issue create --title "$DECISION_TITLE" --label needs-decision \
+              --assignee "$MAINTAINER" --body-file "$RUNNER_TEMP/decision.md"
+          fi

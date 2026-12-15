@@ -4,6 +4,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
+mod flow;
+mod no_ai_credit;
+
 const HELP: &str = "\
 Usage: cargo xtask <command>
 
@@ -22,6 +25,17 @@ Commands:
   bundle  Build the release app, write an ad-hoc signed s4mpler.app to
           target/bundle/ with the licence of every bundled font, and verify
           its licences and signature.
+  flow <file.json>
+          Print the flow report of the week: throughput, cycle, lead and
+          triage times, tickets in progress, first CI runs and pushes to
+          master. <file.json> is what xtask/src/flow.graphql returns.
+  no-ai-credit check <file.json>
+          Fail when a pull request credits an AI. <file.json> is an object
+          with its title, body and commits: an array of objects with sha,
+          author and committer (their email addresses) and message.
+  no-ai-credit clean <file>
+          Print the text of <file> without the lines and markers that
+          credit an AI.
   help    Print this help.
 ";
 
@@ -34,6 +48,9 @@ fn main() -> ExitCode {
         ["bless"] => bless(false),
         ["bless", "--sandbox"] => bless(true),
         ["bundle"] => bundle(),
+        ["flow", file] => flow::run(Path::new(file)),
+        ["no-ai-credit", "check", file] => no_ai_credit::check(Path::new(file)),
+        ["no-ai-credit", "clean", file] => no_ai_credit::clean(Path::new(file)),
         [] | ["help" | "--help" | "-h"] => {
             print!("{HELP}");
             ExitCode::SUCCESS
