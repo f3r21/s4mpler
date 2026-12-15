@@ -5,7 +5,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use s4mpler_engine::{SampleRate, Song, SongEntry};
+use s4mpler_engine::{MAX_MIXDOWN_TAIL, SampleRate, Song, SongEntry};
 use s4mpler_media::WavFormat;
 use s4mpler_project::{Pattern, Project, Repeats};
 
@@ -85,14 +85,15 @@ pub fn export_mixdown(
         .iter()
         .map(|(pattern, repeats)| u64::from(pattern.length().0) * u64::from(repeats.get()))
         .sum();
-    let seconds = ticks as f64 / tempo.ticks_per_second() + MAX_TAIL_SECONDS;
+    let seconds = ticks as f64 / tempo.ticks_per_second() + MAX_MIXDOWN_TAIL.as_secs_f64();
     if seconds * f64::from(rate.hz()) > format.max_frames() as f64 {
         let minutes = format.max_frames() as f64 / f64::from(rate.hz()) / 60.0;
         return Err(io::Error::new(
             io::ErrorKind::FileTooLarge,
             format!(
-                "the Mixdown, with a tail of up to {MAX_TAIL_SECONDS} s, would last longer than \
-                 the {minutes:.0} minutes a WAV file in this format holds"
+                "the Mixdown, with a tail of up to {} s, would last longer than the {minutes:.0} \
+                 minutes a WAV file in this format holds",
+                MAX_MIXDOWN_TAIL.as_secs()
             ),
         ));
     }
@@ -129,9 +130,6 @@ pub fn export_mixdown(
     s4mpler_media::write_wav(&path, &audio, format)?;
     Ok(path)
 }
-
-/// The longest tail of a Mixdown, in seconds (M3-AC-02).
-const MAX_TAIL_SECONDS: f64 = 10.0;
 
 /// The longest file name macOS takes, in bytes of UTF-8.
 const MAX_FILE_NAME: usize = 255;
