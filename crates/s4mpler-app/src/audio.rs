@@ -31,8 +31,13 @@ const UNNAMED_DEVICE: &str = "Unnamed device";
 const ENGINE_CHANNELS: u16 = 2;
 /// How hard a key or a click plays a Pad: the app has no way to play softer or louder.
 const PLAYED_VELOCITY: Velocity = Velocity::new(100).expect("100 is from 1 to 127");
-/// Commands waiting for the audio thread; a full queue drops new ones.
-const COMMAND_QUEUE_CAPACITY: usize = 64;
+/// Pad and playback commands waiting for the audio thread; a full queue drops new ones.
+const COMMAND_QUEUE_CAPACITY: usize = 192;
+/// The room in that queue that Pad commands leave to playback commands: Pads played while the
+/// device stalls must not cost a Stop.
+const PLAYBACK_RESERVE: usize = 64;
+/// Source commands waiting for the audio thread; a full queue drops new ones.
+const SOURCE_QUEUE_CAPACITY: usize = 64;
 /// Chop swaps waiting for the audio thread: room for every Pad's Chop to change twice
 /// before the audio thread runs.
 const CHOP_QUEUE_CAPACITY: usize = 2 * PAD_COUNT;
@@ -51,7 +56,7 @@ const ERROR_QUEUE_CAPACITY: usize = 64;
 /// stack; a longer device buffer takes several steps.
 const RENDER_STEP_FRAMES: usize = 256;
 
-/// What the UI asks of the engine, sent through a lock-free queue (ADR-0005).
+/// What the UI asks of the engine's Pads, sent through a lock-free queue (ADR-0005).
 #[derive(Clone, Copy, Debug)]
 pub enum PadCommand {
     /// Starts a Voice of the Pad, at velocity 100.
@@ -97,6 +102,13 @@ enum PlaybackCommand {
     SetTempo(ProjectTempo),
     /// Turns the Metronome on or off and sets its volume.
     SetMetronome(Metronome),
+}
+
+/// A command for the Pads or the sequencer. Both kinds share one queue, so the engine applies
+/// them in the order they were sent: a press sent after a play is in what that play started.
+enum EngineCommand {
+    Pad(PadCommand),
+    Playback(PlaybackCommand),
 }
 
 /// What plays, as the last command sent says.
@@ -240,7 +252,7 @@ impl OutputChoices {
 /// engine and the queue its errors come back through.
 pub struct AudioOutput {
     config: OutputConfig,
-    commands: rtrb::Producer<PadCommand>,
+    commands: rtrb::Producer<EngineCommand>,
     source_commands: rtrb::Producer<SourceCommand>,
     /// Source commands sent, wrapping at [`COMMAND_COUNT_WRAP`].
     source_commands_sent: u32,
@@ -251,7 +263,6 @@ pub struct AudioOutput {
     source_origin: Arc<AtomicU64>,
     /// Sources the engine let go of, to drop here rather than on the audio thread.
     released_sources: rtrb::Consumer<Arc<StereoBuffer>>,
-    playback_commands: rtrb::Producer<PlaybackCommand>,
     /// Plays, queued Patterns and Songs, and stops sent, wrapping, as
     /// [`s4mpler_engine::PlaybackReport::commands`] counts them.
     playbacks_sent: u32,
@@ -309,13 +320,12 @@ impl AudioOutput {
         let sample_rate = SampleRate::from_hz(config.sample_rate);
         let engine = Engine::new(sample_rate, pads_at(sample_rate))?;
         let (commands, queue) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
-        let (source_commands, source_queue) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
+        let (source_commands, source_queue) = rtrb::RingBuffer::new(SOURCE_QUEUE_CAPACITY);
         // Each Play command releases at most one Source, so this never fills while the
         // UI drains it.
-        let (released_sources_in, released_sources) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
+        let (released_sources_in, released_sources) = rtrb::RingBuffer::new(SOURCE_QUEUE_CAPACITY);
         let source_report = Arc::new(AtomicU64::new(0));
         let source_origin = Arc::new(AtomicU64::new(0));
-        let (playback_commands, playback_queue) = rtrb::RingBuffer::new(COMMAND_QUEUE_CAPACITY);
         // Every Pattern sent comes back once, so this never fills while the UI drains it.
         let (released_patterns_in, released_patterns) =
             rtrb::RingBuffer::new(RELEASED_PATTERN_QUEUE_CAPACITY);
@@ -340,7 +350,6 @@ impl AudioOutput {
             source_report: Arc::clone(&source_report),
             source_origin: Arc::clone(&source_origin),
             released_sources: released_sources_in,
-            playback_commands: playback_queue,
             released_patterns: released_patterns_in,
             released_songs: released_songs_in,
             monitor: engine_monitor,
@@ -385,7 +394,6 @@ impl AudioOutput {
             source_report,
             source_origin,
             released_sources,
-            playback_commands,
             playbacks_sent: 0,
             playback_changed: 0,
             playing: Playing::Nothing,
@@ -432,9 +440,10 @@ impl AudioOutput {
     }
 
     /// Sends `command` to the engine, which applies it before the next buffer it
-    /// renders. Returns whether the queue had room for it.
+    /// renders. Returns whether the queue had room for it beside [`PLAYBACK_RESERVE`].
     pub fn send(&mut self, command: PadCommand) -> bool {
-        let sent = self.commands.push(command).is_ok();
+        let sent = self.commands.slots() > PLAYBACK_RESERVE
+            && self.commands.push(EngineCommand::Pad(command)).is_ok();
         if !sent {
             tracing::warn!("engine command queue full; {command:?} dropped");
         }
@@ -676,9 +685,9 @@ impl AudioOutput {
     /// Sends `command` and returns whether the queue had room for it.
     fn send_playback(&mut self, command: PlaybackCommand) -> bool {
         self.drop_released();
-        let sent = self.playback_commands.push(command).is_ok();
+        let sent = self.commands.push(EngineCommand::Playback(command)).is_ok();
         if !sent {
-            tracing::warn!("engine playback queue full; command dropped");
+            tracing::warn!("engine command queue full; playback command dropped");
         }
         sent
     }
@@ -802,14 +811,13 @@ struct Renderer {
     engine: Engine,
     chop_swaps: rtrb::Consumer<ChopSwap>,
     released_chops: rtrb::Producer<StereoBuffer>,
-    commands: rtrb::Consumer<PadCommand>,
+    commands: rtrb::Consumer<EngineCommand>,
     source_commands: rtrb::Consumer<SourceCommand>,
     /// Source commands applied, wrapping at [`COMMAND_COUNT_WRAP`].
     source_commands_applied: u32,
     source_report: Arc<AtomicU64>,
     source_origin: Arc<AtomicU64>,
     released_sources: rtrb::Producer<Arc<StereoBuffer>>,
-    playback_commands: rtrb::Consumer<PlaybackCommand>,
     released_patterns: rtrb::Producer<Pattern>,
     released_songs: rtrb::Producer<Song>,
     monitor: EngineMonitor,
@@ -842,47 +850,10 @@ impl Renderer {
                 release(&mut self.released_chops, old);
             }
         }
-        while let Ok(command) = self.playback_commands.pop() {
-            match command {
-                PlaybackCommand::PlayPattern(pattern, tempo) => {
-                    if let Some(old) = self.engine.play_pattern(pattern, tempo) {
-                        // The queue holds more than the UI ever leaves in it.
-                        release(&mut self.released_patterns, old);
-                    }
-                }
-                PlaybackCommand::CountInPattern(pattern, tempo) => {
-                    if let Some(old) = self.engine.count_in_pattern(pattern, tempo) {
-                        release(&mut self.released_patterns, old);
-                    }
-                }
-                PlaybackCommand::QueuePattern(pattern) => {
-                    if let Some(old) = self.engine.queue_pattern(pattern) {
-                        release(&mut self.released_patterns, old);
-                    }
-                }
-                PlaybackCommand::PlaySong(song, from, tempo) => {
-                    if let Some(old) = self.engine.play_song(song, from, tempo) {
-                        release(&mut self.released_songs, old);
-                    }
-                }
-                PlaybackCommand::QueueSong(song) => {
-                    if let Some(old) = self.engine.queue_song(song) {
-                        release(&mut self.released_songs, old);
-                    }
-                }
-                PlaybackCommand::Stop => self.engine.stop_playback(),
-                PlaybackCommand::SetTempo(tempo) => self.engine.set_tempo(tempo),
-                PlaybackCommand::SetMetronome(metronome) => self.engine.set_metronome(metronome),
-            }
-        }
         while let Ok(command) = self.commands.pop() {
             match command {
-                PadCommand::Press(pad) => self.engine.press_pad(pad, PLAYED_VELOCITY),
-                PadCommand::Release(pad) => self.engine.release_pad(pad),
-                PadCommand::Stop(pad) => self.engine.stop_pad(pad),
-                PadCommand::SetSettings(pad, settings) => {
-                    self.engine.set_pad_settings(pad, settings);
-                }
+                EngineCommand::Pad(command) => self.apply_pad(command),
+                EngineCommand::Playback(command) => self.apply_playback(command),
             }
         }
         while let Ok(command) = self.source_commands.pop() {
@@ -939,6 +910,49 @@ impl Renderer {
             }
         }
         self.report_source();
+    }
+
+    fn apply_pad(&mut self, command: PadCommand) {
+        match command {
+            PadCommand::Press(pad) => self.engine.press_pad(pad, PLAYED_VELOCITY),
+            PadCommand::Release(pad) => self.engine.release_pad(pad),
+            PadCommand::Stop(pad) => self.engine.stop_pad(pad),
+            PadCommand::SetSettings(pad, settings) => self.engine.set_pad_settings(pad, settings),
+        }
+    }
+
+    fn apply_playback(&mut self, command: PlaybackCommand) {
+        match command {
+            PlaybackCommand::PlayPattern(pattern, tempo) => {
+                if let Some(old) = self.engine.play_pattern(pattern, tempo) {
+                    // The queue holds more than the UI ever leaves in it.
+                    release(&mut self.released_patterns, old);
+                }
+            }
+            PlaybackCommand::CountInPattern(pattern, tempo) => {
+                if let Some(old) = self.engine.count_in_pattern(pattern, tempo) {
+                    release(&mut self.released_patterns, old);
+                }
+            }
+            PlaybackCommand::QueuePattern(pattern) => {
+                if let Some(old) = self.engine.queue_pattern(pattern) {
+                    release(&mut self.released_patterns, old);
+                }
+            }
+            PlaybackCommand::PlaySong(song, from, tempo) => {
+                if let Some(old) = self.engine.play_song(song, from, tempo) {
+                    release(&mut self.released_songs, old);
+                }
+            }
+            PlaybackCommand::QueueSong(song) => {
+                if let Some(old) = self.engine.queue_song(song) {
+                    release(&mut self.released_songs, old);
+                }
+            }
+            PlaybackCommand::Stop => self.engine.stop_playback(),
+            PlaybackCommand::SetTempo(tempo) => self.engine.set_tempo(tempo),
+            PlaybackCommand::SetMetronome(metronome) => self.engine.set_metronome(metronome),
+        }
     }
 
     /// Publishes which Pattern or Song plays, for [`AudioOutput::started`]: the
