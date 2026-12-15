@@ -59,7 +59,9 @@ for number in $closed; do
   fi
   spec=""
   if [ -n "$parent" ]; then
-    parent_title="$(gh api "$parent" --jq '.title')"
+    if ! parent_title="$(gh api "$parent" --jq '.title')"; then
+      problem "$number" "names a parent issue that cannot be read: ${parent#repos/}."
+    fi
     case "$parent_title" in Spec:*) spec=yes ;; esac
   fi
   if [ -z "$criteria" ]; then
