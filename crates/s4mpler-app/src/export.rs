@@ -69,8 +69,9 @@ fn entries_of<'a>(project: &'a Project, exported: Exported<'a>) -> Vec<(&'a Patt
 ///
 /// # Errors
 ///
-/// [`io::ErrorKind::FileTooLarge`], before it renders, when the Mixdown with the longest tail
-/// would be longer than a WAV file in `format` holds; otherwise the error of writing the file.
+/// Before it renders: [`io::ErrorKind::InvalidInput`] for a Song without Song Entries, and
+/// [`io::ErrorKind::FileTooLarge`] when the Mixdown with the longest tail would be longer than a
+/// WAV file in `format` holds. Otherwise, the error of writing the file.
 pub fn export_mixdown(
     project: &Project,
     sources: &SourceAudio,
@@ -80,6 +81,12 @@ pub fn export_mixdown(
     folder: &Path,
 ) -> io::Result<PathBuf> {
     let entries = entries_of(project, exported);
+    if entries.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the Song has no Song Entries",
+        ));
+    }
     let tempo = engine_tempo(project.tempo());
     let ticks: u64 = entries
         .iter()

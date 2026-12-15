@@ -914,3 +914,24 @@ fn issue_174_a_song_mixdown_longer_than_a_wav_file_holds_is_refused() {
     let files = std::fs::read_dir(folder.path()).expect("read the folder");
     assert_eq!(files.count(), 0, "no file is written");
 }
+
+#[test]
+fn issue_174_an_empty_song_is_not_exported_as_a_mixdown() {
+    let (open, sources) = one_shot_at(&level(0.5, 4_800), 0);
+    assert_eq!(open.project().song(), [], "a new Project's Song is empty");
+    let folder = tempfile::tempdir().expect("a temporary folder");
+
+    let error = export_mixdown(
+        open.project(),
+        &sources,
+        Exported::Song,
+        RATE,
+        WavFormat::default(),
+        folder.path(),
+    )
+    .expect_err("the Mixdown is refused");
+
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+    let files = std::fs::read_dir(folder.path()).expect("read the folder");
+    assert_eq!(files.count(), 0, "no file is written");
+}
