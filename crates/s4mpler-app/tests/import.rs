@@ -9,23 +9,9 @@ use eframe::egui;
 use egui_kittest::kittest::{NodeT as _, Queryable as _};
 use s4mpler_project::{Channels, SourceFrames};
 use support::{
-    SimulatedDevice, start_app_in, start_app_in_drawing_missing_glyphs, untitled_folder,
+    Dropped, SimulatedDevice, start_app_in, start_app_in_drawing_missing_glyphs, untitled_folder,
     untitled_folders,
 };
-
-/// A file dropped on the window, as eframe hands it to egui.
-#[derive(Debug)]
-struct Dropped(PathBuf);
-
-impl egui::DroppedFile for Dropped {
-    fn path(&self) -> &Path {
-        &self.0
-    }
-
-    fn bytes(&self) -> Result<Vec<u8>, String> {
-        std::fs::read(&self.0).map_err(|err| err.to_string())
-    }
-}
 
 /// Writes a 16-bit WAV file of `frames` frames of `channels` channels at `sample_rate`,
 /// holding a 441 Hz sine on every channel, into `folder`.
