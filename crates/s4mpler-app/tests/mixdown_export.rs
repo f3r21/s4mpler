@@ -551,3 +551,33 @@ fn m3_ac_05_24_bit_and_float_mixdowns_are_not_dithered() {
     );
     assert_eq!(floats.len(), 100_800);
 }
+
+#[test]
+fn issue_173_a_mixdown_is_named_after_its_pattern_in_the_chosen_folder() {
+    let (mut open, sources) = one_shot_at(&level(0.5, 4_800), 0);
+    let pattern = open.project().patterns()[0].id;
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    // A slash would name a folder, and Finder shows a colon as a slash.
+    for (name, file) in [
+        ("Verse/Chorus: B", "Verse-Chorus- B.wav"),
+        ("  ", "Pattern.wav"),
+    ] {
+        let name = name.to_owned();
+        open.apply(Edit::RenamePattern { pattern, name })
+            .expect("rename the Pattern");
+        let current = &open.project().patterns()[0];
+
+        let path = export_mixdown(
+            open.project(),
+            &sources,
+            current,
+            RATE,
+            WavFormat::default(),
+            folder.path(),
+        )
+        .expect("export the Mixdown");
+
+        assert_eq!(path, folder.path().join(file));
+        assert!(path.is_file(), "{file} is written");
+    }
+}
