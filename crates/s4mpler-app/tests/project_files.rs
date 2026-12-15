@@ -2880,4 +2880,93 @@ fn untitled_restore_cancelled_by_the_question_before_it_is_kept_until_the_change
 
     assert_eq!(script.borrow().restore_offers, ["Untitled"]);
     assert_eq!(harness.state().project(), &crashed, "the offer restores it");
+    set_clock(&mut harness, 1_000.0);
+    assert_eq!(script.borrow().restore_offers, ["Untitled"], "offered once");
+}
+
+#[test]
+fn untitled_restore_waiting_doesnt_ask_again_about_the_unsaved_changes() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let script = restoring(true);
+    let (mut harness, _, folder) =
+        launch_with_the_restore_cancelled(&untitled, temp.path(), &script);
+
+    // Minutes of frames, a recovery copy of the import among them.
+    set_clock(&mut harness, 1_000.0);
+    set_clock(&mut harness, 1_060.0);
+    set_clock(&mut harness, 1_200.0);
+
+    assert_eq!(
+        script.borrow().save_changes_asked,
+        ["Untitled"],
+        "asked once"
+    );
+    assert!(script.borrow().restore_offers.is_empty(), "no offer yet");
+    assert_eq!(harness.state().project().sources().len(), 1);
+    assert!(
+        folder.join(".recovery/project.json").exists(),
+        "the offered Project is kept"
+    );
+}
+
+#[test]
+fn untitled_restore_waiting_is_offered_once_the_project_is_saved() {
+    let temp = tempfile::tempdir().expect("a temporary folder");
+    let untitled = temp.path().join("Untitled");
+    let target = temp.path().join("Kicks.s4mpler");
+    let script = restoring(false);
+    let (mut harness, _, folder) =
+        launch_with_the_restore_cancelled(&untitled, temp.path(), &script);
+    script
+        .borrow_mut()
+        .save_locations
+        .push_back(Some(target.clone()));
+
+    press(&mut harness, egui::Modifiers::COMMAND, egui::Key::S);
+
+    assert_eq!(script.borrow().restore_offers, ["Untitled"]);
+    assert!(!folder.exists(), "the declined Project is deleted");
+    let saved = OpenProject::load(&target).expect("the saved Project loads");
+    assert_eq!(
+        harness.state().project(),
+        saved.project(),
+        "the saved one stays"
+    );
+    set_clock(&mut harness, 1_000.0);
+    assert_eq!(script.borrow().restore_offers, ["Untitled"], "offered once");
+}
+
+#[test]
+fn untitled_restore_waiting_is_left_for_the_next_launch_when_the_app_quits() {
+    for answer in [SaveChanges::Save, SaveChanges::DontSave] {
+        let temp = tempfile::tempdir().expect("a temporary folder");
+        let untitled = temp.path().join("Untitled");
+        let script = restoring(true);
+        let (mut harness, crashed, folder) =
+            launch_with_the_restore_cancelled(&untitled, temp.path(), &script);
+        {
+            let mut script = script.borrow_mut();
+            script.save_changes.push_back(answer);
+            script
+                .save_locations
+                .push_back(Some(temp.path().join("Kicks.s4mpler")));
+        }
+
+        press(&mut harness, egui::Modifiers::COMMAND, egui::Key::Q);
+        set_clock(&mut harness, 1_000.0);
+
+        assert!(harness.state().is_quitting(), "{answer:?}");
+        assert!(script.borrow().restore_offers.is_empty(), "{answer:?}");
+        assert!(
+            folder.join(".recovery/project.json").exists(),
+            "{answer:?}: the offered Project and its recovery copy stay"
+        );
+        drop(harness);
+
+        let next = restoring(true);
+        let harness = start(&SimulatedDevice::new(), &untitled, Vec::new(), &next);
+        assert_eq!(next.borrow().restore_offers, ["Untitled"], "{answer:?}");
+        assert_eq!(harness.state().project(), &crashed, "{answer:?}");
+    }
 }
