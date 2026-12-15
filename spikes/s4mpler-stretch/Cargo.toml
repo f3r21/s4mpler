@@ -1,5 +1,5 @@
 # PROTOTYPE (M0-06, #7): throwaway spike, not a workspace member and not part
-# of the release build. See docs/research/signalsmith-stretch-spike.md.
+# of the release build. Its results are in ADR-0007 and the M5 spec.
 [package]
 name = "s4mpler-stretch"
 version = "0.0.0"

@@ -28,7 +28,6 @@ Owned by this repository; edit them like code.
 - `skills/engineering/improve-codebase-architecture`
 - `skills/engineering/pr`
 - `skills/engineering/prototype`
-- `skills/engineering/research`
 - `skills/engineering/setup-matt-pocock-skills`
 - `skills/engineering/tdd`
 - `skills/engineering/to-spec`
