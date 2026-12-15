@@ -6,6 +6,10 @@
 //! [`SimulatedDevice::offering`], [`SimulatedDevice::offering_format`] or
 //! [`SimulatedDevice::named`] sets. [`SimulatedDevice::host_of`] puts several devices on
 //! one host.
+//!
+//! The device runs the app's audio callbacks, and none of its own code, under
+//! `assert_no_alloc` (ADR-0005): with the allocator of the test support, an allocation or
+//! a free inside one aborts the test binary.
 
 // The `unsafe` rule of `CONTRIBUTING.md` allows it in audio-device glue.
 #![allow(unsafe_code)]
@@ -38,11 +42,13 @@ const CHANNELS: u16 = 2;
 const NAME: &str = "Simulated output";
 
 type OutputCallback = Box<dyn FnMut(&mut Data, &OutputCallbackInfo) + Send>;
+type ErrorCallback = Box<dyn FnMut(Error) + Send>;
 
-/// The output stream built on the device: its callback, its frames per buffer, its
-/// sample rate, and which of the streams built on the device it is.
+/// The output stream built on the device: its data and error callbacks, its frames per
+/// buffer, its sample rate, and which of the streams built on the device it is.
 struct OpenStream {
     callback: OutputCallback,
+    error_callback: ErrorCallback,
     buffer_frames: usize,
     sample_rate: u32,
     generation: u64,
@@ -218,11 +224,26 @@ impl SimulatedDevice {
                 sample_rate,
             ),
         };
-        callback(&mut data, &OutputCallbackInfo::new(timestamp));
+        let info = OutputCallbackInfo::new(timestamp);
+        assert_no_alloc::assert_no_alloc(|| callback(&mut data, &info));
         *frames_rendered += buffer_frames as u64;
         *self.0.frames_since_buffer.lock().expect("clock lock") = 0;
 
         samples
+    }
+
+    /// Reports `error` to the app's stream through its error callback, as the device's
+    /// audio thread would.
+    ///
+    /// # Panics
+    ///
+    /// If no stream was built on the device.
+    pub fn report_error(&self, error: Error) {
+        let mut stream = self.0.stream.lock().expect("stream lock");
+        let OpenStream { error_callback, .. } = stream
+            .as_mut()
+            .expect("the app built no output stream on the simulated device");
+        assert_no_alloc::assert_no_alloc(|| error_callback(error));
     }
 }
 
@@ -323,7 +344,7 @@ impl DeviceTrait for SimulatedDevice {
         config: StreamConfig,
         sample_format: SampleFormat,
         data_callback: D,
-        _: E,
+        error_callback: E,
         _: Option<Duration>,
     ) -> Result<Self::Stream, Error>
     where
@@ -345,6 +366,7 @@ impl DeviceTrait for SimulatedDevice {
         let generation = self.0.streams_built.fetch_add(1, Ordering::SeqCst) + 1;
         *self.0.stream.lock().expect("stream lock") = Some(OpenStream {
             callback: Box::new(data_callback),
+            error_callback: Box::new(error_callback),
             buffer_frames: buffer_frames as usize,
             sample_rate: config.sample_rate,
             generation,
