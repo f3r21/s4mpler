@@ -9,7 +9,6 @@ s4mpler is an open-source sampler and beat-making app for macOS in the spirit of
 - `docs/specs/v1-overview.md`: v1 scope, milestones, non-functional targets and the module map.
 - The spec issue of the milestone you are working on, and its tickets (see Issue tracker below).
 - `CONTRIBUTING.md`: coding standards. The `ticket-review` skill checks changes against it.
-- `docs/research/`: cited background on the stack and on the process. Reach for it when a decision's rationale matters.
 - `docs/agents/tooling.md`: how Claude Code and Antigravity are set up here (skills, MCP servers, rust-analyzer). Reach for it when a tool or skill seems missing.
 - `design/`: the design system (tokens, one guideline per component, fonts). Read `design/README.md` before any UI work.
 

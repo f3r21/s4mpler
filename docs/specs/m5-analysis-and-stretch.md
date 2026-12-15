@@ -24,7 +24,7 @@ Mockups: the Source tempo/key display and the Sync to BPM control are approved b
 
 ## Implementation Decisions
 
-- New crates: `s4mpler-analysis` and `s4mpler-stretch` (FFI to Signalsmith Stretch at a pinned commit, per the M0 spike).
+- New crates: `s4mpler-analysis` and `s4mpler-stretch` (FFI to Signalsmith Stretch at a pinned commit, as the M0 spike built it: see Further Notes).
 - Analysis runs on a background thread when a Source is imported or recorded, and again only if the Source changes. Results are stored in the Project with the analysis algorithm version, so a newer version can re-analyse.
 - Source Tempo: onset-strength envelope (spectral flux on log magnitudes) → autocorrelation → tempo candidates in 60–200 BPM → the strongest candidate with a mild preference for 80–160 BPM. Shown with one decimal. The user can type a value or press ×2 or ÷2.
 - Source Key: chroma features over the whole Source → correlation with major and minor key profiles → the best of 24 keys, shown with a confidence (the correlation margin over the second best). Implemented in Rust from the published method; no GPL or AGPL code (ADR-0008).
@@ -55,7 +55,7 @@ Mockups: the Source tempo/key display and the Sync to BPM control are approved b
 - Engine offline render (seam 1): stretched lengths, pitch preservation (measured by a frequency estimator independent of the stretcher), fallback to unstretched audio while a render is pending.
 - Project (seam 3): round trip of the new fields.
 - App with simulated device (seam 4): Use Source Tempo, ×2/÷2, Sync toggle disabled state; snapshots for approval.
-- Rust port of Signalsmith Stretch, if attempted, is its own ticket and follows the differential method in `docs/research/state-of-the-art-2026-12.md`.
+- Rust port of Signalsmith Stretch, if attempted, is its own ticket and passes the differential gates in ADR-0007.
 - Verification ticket: from this spec only: import two generated loops at 90 and 128 BPM, set the Project Tempo from the second, sync Chops of both, build a Pattern and check onset alignment in the render.
 
 ## Out of Scope
@@ -65,3 +65,15 @@ Stretching whole Sources (only Chops), real-time stretching per Voice, beat-grid
 ## Further Notes
 
 Thresholds in M5-AC-03, -04, -09 and -11 are first estimates. If the first implementation can't reach one, the ticket reports the measured value and the maintainer decides whether to lower it.
+
+### Signalsmith Stretch spike (M0-06, #7)
+
+Go (ADR-0007). The throwaway prototype `spikes/s4mpler-stretch/` and its CI job `stretch-spike` showed what `s4mpler-stretch` builds on:
+
+- **Sources.** Signalsmith Stretch 1.3.2 at commit `88061fd4eda56a2353c5d65c74aa3f4ccf76f9da` and Signalsmith Linear at tag `0.6.6` (`7bb1c8f36794d6980080ce817c91f8da8fe56a66`), the tag Stretch's `CMakeLists.txt` pins. Both MIT. The library is header-only: five headers, no CMake.
+- **Build.** `cc` with `cpp(true)`, `std("c++17")` and `define("SIGNALSMITH_USE_ACCELERATE")`, linking the Accelerate framework, which Linear uses for its FFT. It built cold on the GitHub macOS runner in about 6 s with nothing beyond the Rust toolchain and Xcode.
+- **Call.** One `extern "C"` shim over `SignalsmithStretch<float>::exact()`, which stretches a whole buffer into an output of the length the caller allocates and compensates the latency itself (pre-roll and flush). M5-AC-08 is met by construction. The stretcher is seeded, so renders are deterministic: CI and a local Mac measured the same onsets to the frame.
+- **Speed.** 4 bars at 120 BPM, stereo, 48 kHz (384 000 frames) to 100 BPM (460 800 frames) took 56 ms median on the CI runner on one thread, against the 1 s of M5-AC-11.
+- **Onsets.** After the stretch, beats landed up to 334 frames (7 ms) early and never more than 10 frames late, without drift: the 120 ms analysis block smears each transient ahead of it. Whether that is audible is for M5 to judge.
+- **Not measured.** Only `presetDefault` (120 ms blocks, 30 ms interval) was run; `presetCheaper`, other block sizes and the pitch-shift path that tune needs were not.
+- **Then.** `s4mpler-stretch` vendors the same two pinned sources, wraps `exact()` behind a safe Rust function, seeds the stretcher, and deletes the spike with its CI job and its step in `spike-licenses`.
