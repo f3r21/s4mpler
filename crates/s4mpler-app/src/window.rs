@@ -22,6 +22,7 @@ impl eframe::App for App {
         self.audio.log_errors();
         self.audio.drop_released();
         self.convert_sources_to(self.audio.sample_rate());
+        self.play_pad_changes_again();
         let ready: Vec<SourceId> = self
             .loaded
             .iter_mut()

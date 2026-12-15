@@ -439,15 +439,26 @@ impl AudioOutput {
         self.config.sample_rate
     }
 
+    /// Whether the queue has room for a Pad command beside [`PLAYBACK_RESERVE`]. Only the UI
+    /// fills it, so [`AudioOutput::send`] still finds that room.
+    pub fn has_pad_room(&self) -> bool {
+        self.commands.slots() > PLAYBACK_RESERVE
+    }
+
     /// Sends `command` to the engine, which applies it before the next buffer it
     /// renders. Returns whether the queue had room for it beside [`PLAYBACK_RESERVE`].
     pub fn send(&mut self, command: PadCommand) -> bool {
-        let sent = self.commands.slots() > PLAYBACK_RESERVE
-            && self.commands.push(EngineCommand::Pad(command)).is_ok();
+        let sent = self.has_pad_room() && self.commands.push(EngineCommand::Pad(command)).is_ok();
         if !sent {
             tracing::warn!("engine command queue full; {command:?} dropped");
         }
         sent
+    }
+
+    /// Whether the Chop queue has room for a Chop. Only the UI fills it, so
+    /// [`AudioOutput::set_chop`] still finds that room.
+    pub fn has_chop_room(&self) -> bool {
+        !self.chop_swaps.is_full()
     }
 
     /// Gives `pad` the Chop `chop`, at the engine rate, or takes its Chop away with

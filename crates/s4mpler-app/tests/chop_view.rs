@@ -23,6 +23,9 @@ use support::{
 const RATE: u64 = 48_000;
 /// The shown Source lasts 6 s.
 const SOURCE_FRAMES: u64 = 6 * RATE;
+/// The Chop swaps the engine's queue takes while the device renders nothing:
+/// `CHOP_QUEUE_CAPACITY` in `src/audio.rs`.
+const CHOP_QUEUE_CAPACITY: usize = 128;
 
 const INSTRUMENT: &str = include_str!("../../../design/kits/instrument/kit.json");
 
@@ -905,6 +908,45 @@ fn m1_ac_21_delete_chop_in_the_selected_chop_panel_deletes_the_chop_in_one_undoa
     assert!(
         plays_from(&play(&mut harness, &device, Key::Q), 3 * RATE),
         "key Q plays A5's Chop again"
+    );
+}
+
+/// A Chop brought back while the device stalls, with the Chop queue full, is sent again once
+/// the device renders, and its Pad's next press plays it (#157).
+#[test]
+fn issue_157_a_chop_the_full_queue_had_no_room_for_plays_from_the_next_press() {
+    let device = SimulatedDevice::new();
+    let mut harness = chop_view(&device);
+    let a5 = pad(Bank::A, 5);
+    let chop = chop_on(&harness, a5);
+    for label in ["Chop A5, 1.00 s", "Chop A1, 1.00 s"] {
+        harness.get_by_label(label).click();
+        harness.run();
+        harness
+            .get_by_role_and_label(Role::Button, "DELETE CHOP")
+            .click();
+        harness.run();
+        device.render_buffer();
+    }
+    // Each undo and redo of A1's delete swaps its Chop, while the device renders nothing,
+    // until the queue is full.
+    for _ in 0..CHOP_QUEUE_CAPACITY / 2 {
+        undo(&mut harness);
+        harness.key_press_modifiers(
+            eframe::egui::Modifiers::COMMAND | eframe::egui::Modifiers::SHIFT,
+            Key::Z,
+        );
+        harness.run();
+    }
+    undo(&mut harness);
+    undo(&mut harness);
+    assert_eq!(chop_on(&harness, a5), chop, "A5's Chop is back");
+
+    device.render_buffer();
+
+    assert!(
+        plays_from(&play(&mut harness, &device, Key::Q), 3 * RATE),
+        "key Q plays A5's Chop"
     );
 }
 

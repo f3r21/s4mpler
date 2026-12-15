@@ -4,7 +4,7 @@ use eframe::egui;
 
 use crate::App;
 use crate::audio::{AudioOutput, OutputChoices};
-use crate::engine_mapping::{engine_pads_at, settings_of};
+use crate::engine_mapping::{chops_of, engine_pads_at, settings_of};
 use crate::settings_window::{self, Change};
 
 impl App {
@@ -30,6 +30,7 @@ impl App {
             Ok(audio) => {
                 self.record_held_presses();
                 self.audio = audio;
+                self.engine_chops = chops_of(self.project.project());
                 self.engine_settings = settings_of(self.project.project());
                 self.settings = settings;
                 self.settings_error = None;

@@ -20,6 +20,9 @@ use support::{
 };
 
 const SAMPLE_RATE: u32 = 48_000;
+/// The Pad commands the engine's queue takes while the device renders nothing:
+/// `COMMAND_QUEUE_CAPACITY` less `PLAYBACK_RESERVE` in `src/audio.rs`.
+const PAD_COMMAND_ROOM: usize = 192 - 64;
 
 fn pad(number: u8) -> PadId {
     PadId::new(Bank::A, number).expect("test Pads are 1 to 16")
@@ -527,6 +530,32 @@ fn m1_ac_21_a_dragged_fader_plays_at_once_and_is_one_undoable_edit() {
     );
     undo(&mut harness);
     assert_eq!(volume(&harness), 0.0, "one undo undoes the whole drag");
+}
+
+/// Pad Settings set while the device stalls, with the engine's queue full, are sent again
+/// once the device renders, and the Pad's next press plays with them (#157).
+#[test]
+fn issue_157_pad_settings_the_full_queue_had_no_room_for_play_from_the_next_press() {
+    let device = SimulatedDevice::new();
+    let (project, sources) = project_of(vec![constant(0.5, 4800)]);
+    let mut harness = start(&device, project, sources);
+    // ⇧1 stops the silent Pad A1: commands that fill the queue without a sound, while the
+    // device renders nothing.
+    for _ in 0..=PAD_COMMAND_ROOM {
+        harness.key_press_modifiers(Modifiers::SHIFT, Key::Num1);
+    }
+    harness.run();
+    set_fader(&mut harness, "VOLUME", -6.0);
+
+    device.render_buffer();
+
+    let gain = 10_f32.powf(-6.0 / 20.0);
+    assert_matches(
+        &play_a1(&mut harness, &device, BUFFER_FRAMES),
+        &constant(0.5 * gain, BUFFER_FRAMES),
+        1e-6,
+        "the volume set while the queue was full",
+    );
 }
 
 /// ⌥-click resets a Fader to its default, as one undoable edit.
