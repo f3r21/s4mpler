@@ -99,7 +99,8 @@ pub fn export_mixdown(
 }
 
 /// The file name of the Mixdown of the Pattern named `name`: the name with `.wav`, with `-` in
-/// place of the characters a macOS file name can't hold, and `Pattern` for a name of blanks.
+/// place of `/`, which would name a folder, and of `:`, which Finder shows as `/`; `Pattern`
+/// for a name of blanks.
 fn mixdown_file_name(name: &str) -> String {
     let name: String = name
         .trim()
