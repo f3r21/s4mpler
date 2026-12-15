@@ -148,15 +148,12 @@ impl App {
         }
     }
 
-    /// Gives the engine, and the Pads as they show, the audio of every Pad whose Chop
-    /// changed since the engine last got one, after an edit, an undo or a redo.
+    /// Gives the engine the audio of every Pad whose Chop changed since the engine last got
+    /// one, and shows every Pad's Chop as the Project holds it, after an edit, an undo or a
+    /// redo. Every Pad: the engine may still wait for the Chop a Pad showed before.
     pub(crate) fn play_project_chops(&mut self) {
-        let project = self.project.project();
-        let changed: Vec<PadId> = PadId::all()
-            .filter(|pad| self.engine_chops.get(pad) != project.pad(*pad).chop.as_ref())
-            .collect();
         self.send_project_chops();
-        self.show_pad_chops(|pad| changed.contains(&pad));
+        self.show_pad_chops(|_| true);
     }
 
     /// Gives the engine the audio of every Pad whose Chop changed since the engine last got

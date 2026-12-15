@@ -911,6 +911,31 @@ fn m1_ac_21_delete_chop_in_the_selected_chop_panel_deletes_the_chop_in_one_undoa
     );
 }
 
+/// Selects the Chop named `label` in the strip and deletes it with Delete Chop.
+fn delete_chop(harness: &mut Harness<'static, App>, label: &str) {
+    harness.get_by_label(label).click();
+    harness.run();
+    harness
+        .get_by_role_and_label(Role::Button, "DELETE CHOP")
+        .click();
+    harness.run();
+}
+
+/// Fills the Chop queue as a stalled device leaves it: A1's Chop deleted, then brought back
+/// and deleted again by undo and redo, each a swap, while the device renders nothing.
+fn fill_chop_queue(harness: &mut Harness<'static, App>, device: &SimulatedDevice) {
+    delete_chop(harness, "Chop A1, 1.00 s");
+    device.render_buffer();
+    for _ in 0..CHOP_QUEUE_CAPACITY / 2 {
+        undo(harness);
+        harness.key_press_modifiers(
+            eframe::egui::Modifiers::COMMAND | eframe::egui::Modifiers::SHIFT,
+            Key::Z,
+        );
+        harness.run();
+    }
+}
+
 /// A Chop brought back while the device stalls, with the Chop queue full, is sent again once
 /// the device renders, and its Pad's next press plays it (#157).
 #[test]
@@ -919,25 +944,9 @@ fn issue_157_a_chop_the_full_queue_had_no_room_for_plays_from_the_next_press() {
     let mut harness = chop_view(&device);
     let a5 = pad(Bank::A, 5);
     let chop = chop_on(&harness, a5);
-    for label in ["Chop A5, 1.00 s", "Chop A1, 1.00 s"] {
-        harness.get_by_label(label).click();
-        harness.run();
-        harness
-            .get_by_role_and_label(Role::Button, "DELETE CHOP")
-            .click();
-        harness.run();
-        device.render_buffer();
-    }
-    // Each undo and redo of A1's delete swaps its Chop, while the device renders nothing,
-    // until the queue is full.
-    for _ in 0..CHOP_QUEUE_CAPACITY / 2 {
-        undo(&mut harness);
-        harness.key_press_modifiers(
-            eframe::egui::Modifiers::COMMAND | eframe::egui::Modifiers::SHIFT,
-            Key::Z,
-        );
-        harness.run();
-    }
+    delete_chop(&mut harness, "Chop A5, 1.00 s");
+    fill_chop_queue(&mut harness, &device);
+    // A1's delete undone, then A5's.
     undo(&mut harness);
     undo(&mut harness);
     assert_eq!(chop_on(&harness, a5), chop, "A5's Chop is back");
@@ -947,6 +956,29 @@ fn issue_157_a_chop_the_full_queue_had_no_room_for_plays_from_the_next_press() {
     assert!(
         plays_from(&play(&mut harness, &device, Key::Q), 3 * RATE),
         "key Q plays A5's Chop"
+    );
+}
+
+/// A Pad shows the Chop the Project holds, also while the engine still has another: A5's
+/// Chop deleted and the delete undone with the Chop queue full (#157).
+#[test]
+fn issue_157_a_pad_shows_its_chop_again_when_its_delete_is_undone_with_the_queue_full() {
+    let device = SimulatedDevice::new();
+    let mut harness = chop_view(&device);
+    fill_chop_queue(&mut harness, &device);
+    delete_chop(&mut harness, "Chop A5, 1.00 s");
+    assert!(
+        harness.query_by_label("Pad A5, key Q").is_some(),
+        "Pad A5 shows empty"
+    );
+
+    undo(&mut harness);
+
+    assert!(
+        harness
+            .query_by_label("Pad A5, key Q, Chop 1.00 s")
+            .is_some(),
+        "Pad A5 shows its Chop again"
     );
 }
 
