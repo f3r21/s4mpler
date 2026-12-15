@@ -451,3 +451,103 @@ fn m3_ac_02_the_tail_lasts_at_most_10_s() {
     assert_eq!(level_changes(&file), [(0, 0.5)]);
     assert_eq!(file.len(), 96_000 + 480_000);
 }
+
+/// The Mixdown of the first Pattern of `open` with `sources` in `format`, an integer format of
+/// `bits` bits: its samples, interleaved, after checking that it is stereo at 48 kHz.
+fn int_mixdown(
+    open: &OpenProject,
+    sources: &SourceAudio,
+    format: WavFormat,
+    bits: u16,
+) -> Vec<i32> {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let current = &open.project().patterns()[0];
+    let path = export_mixdown(
+        open.project(),
+        sources,
+        current,
+        RATE,
+        format,
+        folder.path(),
+    )
+    .expect("export the Mixdown");
+    let mut reader = hound::WavReader::open(&path).expect("open the Mixdown");
+    assert_eq!(
+        reader.spec(),
+        hound::WavSpec {
+            channels: 2,
+            sample_rate: 48_000,
+            bits_per_sample: bits,
+            sample_format: hound::SampleFormat::Int,
+        }
+    );
+    reader
+        .samples()
+        .collect::<Result<_, _>>()
+        .expect("read the samples")
+}
+
+/// Half a second at 0.25, then half a second at 0.25 + 2^-16: a whole and a half step of a
+/// 16-bit file.
+fn dither_chop() -> Vec<[f32; 2]> {
+    [level(0.25, 24_000), level(0.25 + 1.0 / 65_536.0, 24_000)].concat()
+}
+
+#[test]
+fn m3_ac_05_a_16_bit_mixdown_has_tpdf_dither() {
+    let (open, sources) = one_shot_at(&dither_chop(), 0);
+
+    let samples = int_mixdown(&open, &sources, WavFormat::Int16, 16);
+
+    // A step of a 16-bit file is 2^-15: 0.25 is 8 192 steps and 0.25 + 2^-16 is 8 192.5.
+    // Rounded after triangular dither of up to one step either way, the samples are off by at
+    // most 1.5 steps, by 0 on average and with a variance of 1/4 step², whatever the level.
+    // Without dither the samples of each half would all be the same; with rectangular dither
+    // those of 8 192 would too.
+    for (samples, level) in [
+        (&samples[..48_000], 8_192.0),
+        (&samples[48_000..96_000], 8_192.5),
+    ] {
+        let errors: Vec<f64> = samples.iter().map(|&s| f64::from(s) - level).collect();
+        let count = errors.len() as f64;
+        let mean = errors.iter().sum::<f64>() / count;
+        let variance = errors.iter().map(|e| (e - mean).powi(2)).sum::<f64>() / count;
+        assert!(
+            errors.iter().all(|error| error.abs() <= 1.5),
+            "at {level} steps, every sample is within 1.5 steps"
+        );
+        assert!(
+            mean.abs() < 0.02,
+            "at {level} steps, the mean error is {mean}"
+        );
+        assert!(
+            (0.23..0.27).contains(&variance),
+            "at {level} steps, the error's variance is {variance}"
+        );
+    }
+}
+
+#[test]
+fn m3_ac_05_24_bit_and_float_mixdowns_are_not_dithered() {
+    let (open, sources) = one_shot_at(&dither_chop(), 0);
+
+    let samples = int_mixdown(&open, &sources, WavFormat::Int24, 24);
+    let floats = float_mixdown(&open, &sources);
+
+    // A step of a 24-bit file is 2^-23: 0.25 is 2 097 152 steps and 0.25 + 2^-16 is
+    // 2 097 280. The pass of 96 000 frames ends quiet, so 4 800 frames of tail follow.
+    let expected = [
+        vec![2_097_152; 48_000],
+        vec![2_097_280; 48_000],
+        vec![0; 105_600],
+    ]
+    .concat();
+    let difference = samples.iter().zip(&expected).position(|(s, e)| s != e);
+    assert_eq!(difference, None, "the first sample that differs");
+    assert_eq!(samples.len(), expected.len());
+    assert_eq!(
+        level_changes(&floats),
+        [(0, 0.25), (24_000, 0.25 + 1.0 / 65_536.0), (48_000, 0.0)]
+    );
+    assert_eq!(floats.len(), 100_800);
+}
