@@ -29,29 +29,35 @@ impl App {
     }
 
     /// Makes the engine play `settings` on `pad` from its next buffer, without editing
-    /// the Project. When its queue has no room for them, they wait for a later call.
-    pub(crate) fn play_settings(&mut self, pad: PadId, settings: &PadSettings) {
-        if self.engine_settings.get(&pad) != Some(settings) {
-            let engine = engine_settings(settings);
-            if self
-                .audio
-                .send(PadCommand::SetSettings(engine_pad(pad), engine))
-            {
-                self.engine_settings.insert(pad, *settings);
-            }
+    /// the Project. When its queue has no room for them, they wait for a later call, and
+    /// this returns `false`.
+    pub(crate) fn play_settings(&mut self, pad: PadId, settings: &PadSettings) -> bool {
+        if self.engine_settings.get(&pad) == Some(settings) {
+            return true;
         }
+        let engine = engine_settings(settings);
+        let sent = self
+            .audio
+            .send(PadCommand::SetSettings(engine_pad(pad), engine));
+        if sent {
+            self.engine_settings.insert(pad, *settings);
+        }
+        sent
     }
 
     /// Makes the engine play the Pad Settings that every Pad shows: the Project's, or the
     /// value of the Fader or Readout dragged on its Pad. Called after an edit, an undo or a
-    /// redo, and by [`App::play_pad_changes_again`].
+    /// redo, and by [`App::play_pad_changes_again`]. Once the queue is full, the rest wait
+    /// with the Pad it had no room for, which logs it once.
     pub(crate) fn play_project_settings(&mut self) {
         for pad in PadId::all() {
             let settings = match self.draft {
                 Some((dragged, settings)) if dragged == pad => settings,
                 _ => self.project.project().pad(pad).settings,
             };
-            self.play_settings(pad, &settings);
+            if !self.play_settings(pad, &settings) {
+                return;
+            }
         }
     }
 

@@ -450,7 +450,7 @@ impl AudioOutput {
     pub fn send(&mut self, command: PadCommand) -> bool {
         let sent = self.has_pad_room() && self.commands.push(EngineCommand::Pad(command)).is_ok();
         if !sent {
-            tracing::warn!("engine command queue full; {command:?} dropped");
+            tracing::warn!("engine command queue full; {command:?} not sent");
         }
         sent
     }
