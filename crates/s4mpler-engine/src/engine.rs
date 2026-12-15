@@ -1286,7 +1286,7 @@ impl Engine {
 }
 
 /// `duration` in whole frames at `sample_rate`, rounded down.
-fn frames_in(duration: Duration, sample_rate: SampleRate) -> usize {
+pub(crate) fn frames_in(duration: Duration, sample_rate: SampleRate) -> usize {
     (duration.as_secs_f64() * f64::from(sample_rate.hz())) as usize
 }
 

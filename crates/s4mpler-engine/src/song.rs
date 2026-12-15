@@ -1,6 +1,7 @@
 //! The Song and its Song Entries, as the engine plays them.
 
 use crate::Pattern;
+use crate::pattern::FineTicks;
 
 /// How many times a Song Entry plays its Pattern, from 1 to 99.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,6 +43,14 @@ impl Song {
             entry.repeats = other.repeats;
         }
         true
+    }
+
+    /// How long the Song plays: the Pattern of each entry as many times as it repeats.
+    pub(crate) fn length(&self) -> FineTicks {
+        self.entries
+            .iter()
+            .flat_map(|entry| std::iter::repeat_n(entry.pattern.length(), entry.repeats.0.into()))
+            .fold(FineTicks::ZERO, |length, pass| length + pass)
     }
 }
 

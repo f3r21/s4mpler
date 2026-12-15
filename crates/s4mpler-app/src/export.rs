@@ -2,11 +2,17 @@
 
 use std::collections::BTreeMap;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use s4mpler_engine::{SampleRate, Song, SongEntry};
+use s4mpler_media::WavFormat;
 use s4mpler_project::{Pattern, Project, Repeats};
 
-use crate::engine_mapping::{engine_hit, engine_pattern};
+use crate::engine_mapping::{
+    engine_hit, engine_pads_at, engine_pattern, engine_repeats, engine_tempo,
+};
+use crate::{LoadedSource, SourceAudio};
 
 /// What an Export writes out: one pass of a Pattern, or the Song.
 #[derive(Clone, Copy, Debug)]
@@ -43,4 +49,66 @@ pub fn export_midi(project: &Project, exported: Exported<'_>, path: &Path) -> io
         engine[&pattern.id].swung_position(&engine_hit(hit))
     });
     std::fs::write(path, file)
+}
+
+/// Writes one pass of `pattern` of `project` as a Mixdown in `format` into `folder`, and
+/// returns the path of the file: the Pattern's name with `.wav`, in place of any file there.
+///
+/// The engine renders it at `rate`, with the Chops cut from `sources`, the audio of the
+/// Project's Sources at their own rates: the pass ends as the Song ends by itself, and the
+/// tail follows until the output stays below −90 dBFS for 100 ms, at most 10 s. Takes time
+/// and allocates: never on the audio thread.
+///
+/// # Errors
+///
+/// The error of writing the file.
+pub fn export_mixdown(
+    project: &Project,
+    sources: &SourceAudio,
+    pattern: &Pattern,
+    rate: SampleRate,
+    format: WavFormat,
+    folder: &Path,
+) -> io::Result<PathBuf> {
+    let mut loaded = sources
+        .iter()
+        .map(|(&id, audio)| {
+            let audio = s4mpler_media::SourceAudio::from_stereo(audio);
+            let playback = audio.playback_copy(rate);
+            let source = LoadedSource {
+                audio: Arc::new(audio),
+                playback: Arc::new(playback),
+                peaks: None,
+                pending: None,
+            };
+            (id, source)
+        })
+        .collect();
+    let pads = engine_pads_at(project, &mut loaded, rate);
+    let song = Song {
+        entries: vec![SongEntry {
+            pattern: engine_pattern(pattern),
+            repeats: engine_repeats(Repeats::MIN),
+        }],
+    };
+    let audio = s4mpler_engine::render_mixdown(rate, &pads, song, engine_tempo(project.tempo()))
+        .expect("the Chops are cut at the rate of the render");
+    let path = folder.join(mixdown_file_name(&pattern.name));
+    s4mpler_media::write_wav(&path, &audio, format)?;
+    Ok(path)
+}
+
+/// The file name of the Mixdown of the Pattern named `name`: the name with `.wav`, with `-` in
+/// place of the characters a macOS file name can't hold, and `Pattern` for a name of blanks.
+fn mixdown_file_name(name: &str) -> String {
+    let name: String = name
+        .trim()
+        .chars()
+        .map(|c| if matches!(c, '/' | ':') { '-' } else { c })
+        .collect();
+    if name.is_empty() {
+        "Pattern.wav".to_owned()
+    } else {
+        format!("{name}.wav")
+    }
 }

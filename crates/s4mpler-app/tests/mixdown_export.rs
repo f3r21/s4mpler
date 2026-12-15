@@ -1,0 +1,312 @@
+//! Seam 3 of ADR-0010: the Mixdown Export of the current Pattern, read back as a WAV file and
+//! compared with the engine's offline render (seam 1), its oracle, and with lengths and levels
+//! worked out by hand.
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::path::Path;
+use std::time::Duration;
+
+use s4mpler_app::{SourceAudio, export_mixdown};
+use s4mpler_engine::{self as engine, FrameCount, RenderSettings, SampleRate, StereoBuffer};
+use s4mpler_media::WavFormat;
+use s4mpler_project::{
+    Bank, Cents, Channels, ChokeGroup, Chop, ContentHash, Cutoff, Edit, Filter, FilterType, Hit,
+    OpenProject, PadId, PadSettings, Pan, Project, ProjectTempo, Release, Resonance, Semitones,
+    Source, SourceFrames, SourceId, Swing, SwingAmount, SwingResolution, Ticks, TimeSignature,
+    TriggerMode, Velocity, VoiceMode, Volume,
+};
+
+const RATE: SampleRate = SampleRate::from_hz(48_000);
+
+/// A Pad of the tests: its number in Bank A, the frames of the Source its Chop holds, and its
+/// Pad Settings as the Project keeps them and as the engine plays them.
+struct TestPad {
+    number: u8,
+    chop: Range<usize>,
+    settings: PadSettings,
+    engine: engine::PadSettings,
+}
+
+/// A Hit of the tests: the Pad's number in Bank A, the tick, the velocity and the length.
+type TestHit = (u8, u32, u8, u32);
+
+fn a(number: u8) -> PadId {
+    PadId::new(Bank::A, number).expect("Pads 1 to 16")
+}
+
+fn engine_a(number: u8) -> engine::PadId {
+    engine::PadId::new(engine::Bank::A, number).expect("Pads 1 to 16")
+}
+
+/// A new Project whose one Source holds `source` at 48 kHz, with the Chops and Pad Settings of
+/// `pads` and `hits` in its first Pattern, edited first by `edits`; with the Source's audio and
+/// the Pads as the engine plays them.
+fn project(
+    source: &[[f32; 2]],
+    pads: &[TestPad],
+    edits: Vec<Edit>,
+    hits: &[TestHit],
+) -> (OpenProject, SourceAudio, engine::Pads) {
+    let id = SourceId(0);
+    let mut open = OpenProject::new(Project::new());
+    let pattern = open.project().patterns()[0].id;
+    let mut all = vec![Edit::AddSource(Source {
+        id,
+        file_name: "source.wav".to_owned(),
+        content_hash: ContentHash("sha256:test".to_owned()),
+        sample_rate: RATE.hz(),
+        channels: Channels::Stereo,
+        length: SourceFrames(source.len() as u64),
+    })];
+    let mut engine_pads = engine::Pads::new();
+    for pad in pads {
+        all.push(Edit::CreateChop {
+            chop: Chop {
+                source: id,
+                start: SourceFrames(pad.chop.start as u64),
+                end: SourceFrames(pad.chop.end as u64),
+            },
+            selected: a(pad.number),
+            bank: Bank::A,
+        });
+        all.push(Edit::SetPadSettings {
+            pad: a(pad.number),
+            settings: pad.settings,
+        });
+        let engine_pad = &mut engine_pads[engine_a(pad.number)];
+        engine_pad.chop = Some(StereoBuffer::new(RATE, source[pad.chop.clone()].to_vec()));
+        engine_pad.settings = pad.engine;
+    }
+    all.extend(edits);
+    for &(number, tick, velocity, length) in hits {
+        all.push(Edit::AddHit {
+            pattern,
+            hit: Hit {
+                tick: Ticks(tick),
+                pad: a(number),
+                velocity: Velocity::new(velocity).expect("1 to 127"),
+                length: Ticks(length),
+            },
+        });
+    }
+    for edit in all {
+        open.apply(edit).expect("the edit fits the Project");
+    }
+    let audio = HashMap::from([(id, StereoBuffer::new(RATE, source.to_vec()))]);
+    (open, audio, engine_pads)
+}
+
+/// A Source of 72 000 frames: a different tone on each channel.
+fn tones() -> Vec<[f32; 2]> {
+    (0..72_000)
+        .map(|frame| {
+            let t = f64::from(frame);
+            [
+                (0.6 * (t * 0.0287).sin()) as f32,
+                (0.4 * (t * 0.0431).cos()) as f32,
+            ]
+        })
+        .collect()
+}
+
+/// The Hits of the swung 7/8 Pattern. A2's second Hit is held past the Pattern's end and A3
+/// loops at it; A4's second Hit plays out after it.
+const SWUNG_HITS: [TestHit; 8] = [
+    (1, 0, 127, 240),
+    (1, 1_440, 90, 240),
+    (3, 480, 100, 240),
+    (3, 3_120, 110, 240),
+    (2, 960, 110, 1_200),
+    (2, 2_880, 80, 960),
+    (4, 2_400, 70, 240),
+    (4, 3_240, 120, 240),
+];
+
+/// A Project with one bar of 7/8 at 93.7 BPM, Swing 62 % at 1/8 and [`SWUNG_HITS`] on four
+/// Pads of [`tones`]: a One-shot Pad in Choke Group 1, a tuned and panned Gate Pad, a looping,
+/// filtered One-shot Pad in the same Choke Group, and a reversed Poly Pad. With the Sources'
+/// audio, the Pads as the engine plays them and the Pattern as the engine plays it.
+fn swung_seven_eight() -> (OpenProject, SourceAudio, engine::Pads, engine::Pattern) {
+    let group = Some(engine::ChokeGroup::new(1).expect("1 to 8"));
+    let pads = [
+        TestPad {
+            number: 1,
+            chop: 0..9_600,
+            settings: PadSettings {
+                volume: Volume::new(-3.0).expect("in range"),
+                choke_group: ChokeGroup::new(1).expect("in range"),
+                ..PadSettings::default()
+            },
+            engine: engine::PadSettings {
+                volume: -3.0,
+                choke_group: group,
+                ..engine::PadSettings::default()
+            },
+        },
+        TestPad {
+            number: 2,
+            chop: 9_600..57_600,
+            settings: PadSettings {
+                trigger_mode: TriggerMode::Gate,
+                release: Release::new(0.25).expect("in range"),
+                pan: Pan::new(-40).expect("in range"),
+                semitones: Semitones::new(3).expect("in range"),
+                ..PadSettings::default()
+            },
+            engine: engine::PadSettings {
+                trigger_mode: engine::TriggerMode::Gate,
+                release: Duration::from_millis(250),
+                pan: -40,
+                semitones: 3,
+                ..engine::PadSettings::default()
+            },
+        },
+        TestPad {
+            number: 3,
+            chop: 57_600..62_400,
+            settings: PadSettings {
+                looping: true,
+                cents: Cents::new(-30).expect("in range"),
+                filter: Filter {
+                    filter_type: FilterType::LowPass,
+                    cutoff: Cutoff::new(2_000.0).expect("in range"),
+                    resonance: Resonance::new(30.0).expect("in range"),
+                },
+                release: Release::new(0.1).expect("in range"),
+                choke_group: ChokeGroup::new(1).expect("in range"),
+                ..PadSettings::default()
+            },
+            engine: engine::PadSettings {
+                looping: true,
+                cents: -30,
+                filter: engine::Filter {
+                    filter_type: engine::FilterType::LowPass,
+                    cutoff: 2_000.0,
+                    resonance: 30.0,
+                },
+                release: Duration::from_millis(100),
+                choke_group: group,
+                ..engine::PadSettings::default()
+            },
+        },
+        TestPad {
+            number: 4,
+            chop: 62_400..72_000,
+            settings: PadSettings {
+                reverse: true,
+                voice_mode: VoiceMode::Poly,
+                ..PadSettings::default()
+            },
+            engine: engine::PadSettings {
+                reverse: true,
+                voice_mode: engine::VoiceMode::Poly,
+                ..engine::PadSettings::default()
+            },
+        },
+    ];
+    let pattern = Project::new().patterns()[0].id;
+    let edits = vec![
+        Edit::SetProjectTempo(ProjectTempo::from_tenths(937).expect("93.7 BPM")),
+        Edit::SetTimeSignature {
+            pattern,
+            time_signature: TimeSignature::SevenEight,
+        },
+        Edit::SetSwing {
+            pattern,
+            swing: Swing {
+                amount: SwingAmount::new(62).expect("50 to 75"),
+                resolution: SwingResolution::Eighth,
+            },
+        },
+    ];
+    let (open, sources, pads) = project(&tones(), &pads, edits, &SWUNG_HITS);
+    let hits = SWUNG_HITS
+        .iter()
+        .map(|&(number, tick, velocity, length)| engine::Hit {
+            tick: engine::Tick(tick),
+            pad: engine_a(number),
+            velocity: engine::Velocity::new(velocity).expect("1 to 127"),
+            length: engine::TickCount(length),
+        })
+        .collect();
+    let bars = engine::Bars::new(1).expect("1 to 4");
+    let pattern = engine::Pattern::new(bars, engine::TimeSignature::SevenEight, hits)
+        .expect("the Hits fit")
+        .with_swing(engine::Swing {
+            amount: engine::SwingAmount::new(62).expect("50 to 75"),
+            resolution: engine::SwingResolution::Eighth,
+        });
+    (open, sources, pads, pattern)
+}
+
+fn render_settings(length: usize) -> RenderSettings {
+    RenderSettings {
+        sample_rate: RATE,
+        buffer_size: FrameCount(128),
+        length: FrameCount(length),
+    }
+}
+
+/// The frames of the 32-bit float WAV file at `path`, after checking that it is stereo at
+/// 48 kHz.
+fn read_float(path: &Path) -> Vec<[f32; 2]> {
+    let mut reader = hound::WavReader::open(path).expect("open the Mixdown");
+    let spec = reader.spec();
+    assert_eq!(
+        spec,
+        hound::WavSpec {
+            channels: 2,
+            sample_rate: 48_000,
+            bits_per_sample: 32,
+            sample_format: hound::SampleFormat::Float,
+        }
+    );
+    let samples: Vec<f32> = reader
+        .samples()
+        .collect::<Result<_, _>>()
+        .expect("read the samples");
+    samples.as_chunks::<2>().0.to_vec()
+}
+
+/// The first frame where `actual` and `expected` differ, if any, or their lengths if those
+/// differ.
+fn first_difference(actual: &[[f32; 2]], expected: &[[f32; 2]]) -> Option<String> {
+    if let Some(frame) = (0..actual.len().min(expected.len())).find(|&f| actual[f] != expected[f]) {
+        return Some(format!(
+            "frame {frame} is {:?}, not {:?}",
+            actual[frame], expected[frame]
+        ));
+    }
+    (actual.len() != expected.len())
+        .then(|| format!("{} frames, not {}", actual.len(), expected.len()))
+}
+
+#[test]
+fn m3_ac_01_a_pattern_mixdown_before_the_tail_equals_one_pass_of_the_offline_render() {
+    let (open, sources, pads, pattern) = swung_seven_eight();
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let current = &open.project().patterns()[0];
+
+    let path = export_mixdown(
+        open.project(),
+        &sources,
+        current,
+        RATE,
+        WavFormat::Float32,
+        folder.path(),
+    )
+    .expect("export the Mixdown");
+
+    assert_eq!(path, folder.path().join("Pattern 1.wav"));
+    let file = read_float(&path);
+    // One bar of 7/8 is 3.5 quarter notes, which last 3.5 × 60 / 93.7 s at 93.7 BPM:
+    // 107 577.37 frames at 48 kHz, so the pass ends at frame 107 577.
+    let pass = 107_577;
+    assert!(file.len() > pass, "a tail follows the pass");
+    let tempo = engine::ProjectTempo::from_tenths(937).expect("93.7 BPM");
+    let oracle = engine::render_pattern_offline(render_settings(pass), &pads, &pattern, tempo, &[])
+        .expect("rates match")
+        .audio;
+    assert_eq!(first_difference(&file[..pass], oracle.frames()), None);
+}

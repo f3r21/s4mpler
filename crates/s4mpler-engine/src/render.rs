@@ -1,9 +1,21 @@
 //! Offline render: the engine driven by timed events instead of a device.
 
+use std::time::Duration;
+
 use crate::{
     Engine, EngineError, FrameCount, Metronome, OutputFrame, PadId, Pads, Pattern, ProjectTempo,
-    SampleRate, Song, StereoBuffer, Velocity,
+    SampleRate, Song, StereoBuffer, Velocity, audio::gain, engine::frames_in,
+    pattern::PatternPosition,
 };
+
+/// The level under which a Mixdown's tail is quiet, in dBFS.
+const QUIET_LEVEL: f32 = -90.0;
+/// How long the tail of a Mixdown stays quiet before it ends.
+const QUIET_TAIL_END: Duration = Duration::from_millis(100);
+/// The longest tail of a Mixdown.
+const MAX_TAIL: Duration = Duration::from_secs(10);
+/// Frames per call to the engine in a Mixdown. The audio is the same at any buffer size.
+const MIXDOWN_BUFFER: usize = 1_024;
 
 /// Something that happens to a Pad, to the playing Pattern or Song or to the Metronome, at a
 /// given output frame.
@@ -149,6 +161,49 @@ pub fn render_pattern_offline(
     events: &[PadEvent],
 ) -> Result<OfflineRender, EngineError> {
     render(settings, pads, Some((pattern, tempo)), events)
+}
+
+/// Renders the audio of a Mixdown of `pads` at `sample_rate`: `song` once at `tempo`, from its
+/// first Song Entry, as [`Engine::play_song`] plays it, then the tail.
+///
+/// The Song ends by itself after its last entry, at the frame nearest to its end: looping
+/// Voices and those of Gate Pads enter release, and the other Voices play out. The tail goes
+/// on from there until the output has stayed below −90 dBFS on both channels for 100 ms, or
+/// for 10 s at most.
+pub fn render_mixdown(
+    sample_rate: SampleRate,
+    pads: &Pads,
+    song: Song,
+    tempo: ProjectTempo,
+) -> Result<StereoBuffer, EngineError> {
+    let mut engine = Engine::new(sample_rate, pads.clone())?;
+    let end = PatternPosition::new(song.length(), sample_rate);
+    let frames = PatternPosition::ZERO.frames_until(end, tempo);
+    let frames = usize::try_from(frames).expect("a Song's frames fit in memory");
+    drop(engine.play_song(song, 0, tempo));
+    let mut out = vec![[0.0; 2]; frames];
+    for buffer in out.chunks_mut(MIXDOWN_BUFFER) {
+        engine.process(buffer);
+    }
+    let quiet_level = gain(QUIET_LEVEL);
+    let quiet_end = frames_in(QUIET_TAIL_END, sample_rate);
+    let max_tail = frames_in(MAX_TAIL, sample_rate);
+    let (mut tail, mut quiet) = (0, 0);
+    let mut buffer = [[0.0; 2]; MIXDOWN_BUFFER];
+    while tail < max_tail && quiet < quiet_end {
+        let buffer = &mut buffer[..MIXDOWN_BUFFER.min(max_tail - tail)];
+        engine.process(buffer);
+        for frame in buffer.iter() {
+            let is_quiet = frame.iter().all(|sample| sample.abs() < quiet_level);
+            quiet = if is_quiet { quiet + 1 } else { 0 };
+            out.push(*frame);
+            tail += 1;
+            if quiet == quiet_end {
+                break;
+            }
+        }
+    }
+    Ok(StereoBuffer::new(sample_rate, out))
 }
 
 fn render(
