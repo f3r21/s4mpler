@@ -98,18 +98,29 @@ pub fn export_mixdown(
     Ok(path)
 }
 
+/// The longest file name macOS takes, in bytes of UTF-8.
+const MAX_FILE_NAME: usize = 255;
+
 /// The file name of the Mixdown of the Pattern named `name`: the name with `.wav`, with `-` in
-/// place of `/`, which would name a folder, and of `:`, which Finder shows as `/`; `Pattern`
-/// for a name of blanks.
+/// place of `/`, which would name a folder, of `:`, which Finder shows as `/`, and of control
+/// characters, NUL among them, which a path can't hold; cut to [`MAX_FILE_NAME`] bytes, and
+/// `Pattern` for a name of blanks.
 fn mixdown_file_name(name: &str) -> String {
-    let name: String = name
-        .trim()
-        .chars()
-        .map(|c| if matches!(c, '/' | ':') { '-' } else { c })
-        .collect();
-    if name.is_empty() {
-        "Pattern.wav".to_owned()
-    } else {
-        format!("{name}.wav")
+    const EXTENSION: &str = ".wav";
+    let mut stem = String::new();
+    for c in name.trim().chars() {
+        let c = if c.is_control() || matches!(c, '/' | ':') {
+            '-'
+        } else {
+            c
+        };
+        if stem.len() + c.len_utf8() + EXTENSION.len() > MAX_FILE_NAME {
+            break;
+        }
+        stem.push(c);
     }
+    if stem.is_empty() {
+        stem.push_str("Pattern");
+    }
+    stem + EXTENSION
 }

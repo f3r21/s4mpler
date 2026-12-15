@@ -557,12 +557,19 @@ fn issue_173_a_mixdown_is_named_after_its_pattern_in_the_chosen_folder() {
     let (mut open, sources) = one_shot_at(&level(0.5, 4_800), 0);
     let pattern = open.project().patterns()[0].id;
     let folder = tempfile::tempdir().expect("a temporary folder");
-    // A slash would name a folder, and Finder shows a colon as a slash.
+    // A slash would name a folder, Finder shows a colon as a slash, and a path can't hold a
+    // NUL. A file name holds at most 255 bytes: 83 of these characters of 3 bytes each, and
+    // `.wav`.
+    let long = "音".repeat(90);
     for (name, file) in [
-        ("Verse/Chorus: B", "Verse-Chorus- B.wav"),
-        ("  ", "Pattern.wav"),
+        (
+            "Verse/Chorus: B".to_owned(),
+            "Verse-Chorus- B.wav".to_owned(),
+        ),
+        ("  ".to_owned(), "Pattern.wav".to_owned()),
+        ("Take\u{0}2".to_owned(), "Take-2.wav".to_owned()),
+        (long, format!("{}.wav", "音".repeat(83))),
     ] {
-        let name = name.to_owned();
         open.apply(Edit::RenamePattern { pattern, name })
             .expect("rename the Pattern");
         let current = &open.project().patterns()[0];
@@ -577,7 +584,7 @@ fn issue_173_a_mixdown_is_named_after_its_pattern_in_the_chosen_folder() {
         )
         .expect("export the Mixdown");
 
-        assert_eq!(path, folder.path().join(file));
+        assert_eq!(path, folder.path().join(&file));
         assert!(path.is_file(), "{file} is written");
     }
 }
