@@ -1,20 +1,20 @@
-//! Seam 3 of ADR-0010: the Mixdown Export of the current Pattern, read back as a WAV file and
-//! compared with the engine's offline render (seam 1), its oracle, and with lengths and levels
-//! worked out by hand.
+//! Seam 3 of ADR-0010: the Mixdown Export of the current Pattern and of the Song, read back as a
+//! WAV file and compared with the engine's offline render (seam 1), its oracle, and with lengths
+//! and levels worked out by hand.
 
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
 use std::time::Duration;
 
-use s4mpler_app::{SourceAudio, export_mixdown};
+use s4mpler_app::{Exported, SourceAudio, export_mixdown};
 use s4mpler_engine::{self as engine, FrameCount, RenderSettings, SampleRate, StereoBuffer};
 use s4mpler_media::WavFormat;
 use s4mpler_project::{
-    Bank, Cents, Channels, ChokeGroup, Chop, ContentHash, Cutoff, Edit, Filter, FilterType, Hit,
-    OpenProject, PadId, PadSettings, Pan, Project, ProjectTempo, Release, Resonance, Semitones,
-    Source, SourceFrames, SourceId, Swing, SwingAmount, SwingResolution, Ticks, TimeSignature,
-    TriggerMode, Velocity, VoiceMode, Volume,
+    Bank, Bars, Cents, Channels, ChokeGroup, Chop, ContentHash, Cutoff, Edit, Filter, FilterType,
+    Hit, OpenProject, PadId, PadSettings, Pan, PatternId, Project, ProjectTempo, Release, Repeats,
+    Resonance, Semitones, SongEntry, Source, SourceFrames, SourceId, Swing, SwingAmount,
+    SwingResolution, Ticks, TimeSignature, TriggerMode, Velocity, VoiceMode, Volume,
 };
 
 const RATE: SampleRate = SampleRate::from_hz(48_000);
@@ -79,22 +79,64 @@ fn project(
         engine_pad.settings = pad.engine;
     }
     all.extend(edits);
-    for &(number, tick, velocity, length) in hits {
-        all.push(Edit::AddHit {
-            pattern,
-            hit: Hit {
-                tick: Ticks(tick),
-                pad: a(number),
-                velocity: Velocity::new(velocity).expect("1 to 127"),
-                length: Ticks(length),
-            },
-        });
-    }
     for edit in all {
         open.apply(edit).expect("the edit fits the Project");
     }
+    add_hits(&mut open, pattern, hits);
     let audio = HashMap::from([(id, StereoBuffer::new(RATE, source.to_vec()))]);
     (open, audio, engine_pads)
+}
+
+/// Adds `hits` to `pattern` of `open`.
+fn add_hits(open: &mut OpenProject, pattern: PatternId, hits: &[TestHit]) {
+    for &(number, tick, velocity, length) in hits {
+        let hit = Hit {
+            tick: Ticks(tick),
+            pad: a(number),
+            velocity: Velocity::new(velocity).expect("1 to 127"),
+            length: Ticks(length),
+        };
+        open.apply(Edit::AddHit { pattern, hit })
+            .expect("the Hit fits the Pattern");
+    }
+}
+
+/// Gives `pattern` of `open` `bars` bars of `time_signature`.
+fn set_meter(open: &mut OpenProject, pattern: PatternId, time_signature: TimeSignature, bars: u8) {
+    let bars = Bars::new(bars).expect("1 to 4");
+    for edit in [
+        Edit::SetTimeSignature {
+            pattern,
+            time_signature,
+        },
+        Edit::SetPatternBars { pattern, bars },
+    ] {
+        open.apply(edit).expect("set the meter");
+    }
+}
+
+/// Adds to `open` a Pattern of `bars` bars of `time_signature` that holds `hits`, and returns
+/// its id.
+fn add_pattern(
+    open: &mut OpenProject,
+    time_signature: TimeSignature,
+    bars: u8,
+    hits: &[TestHit],
+) -> PatternId {
+    open.apply(Edit::CreatePattern).expect("room for a Pattern");
+    let pattern = open.project().patterns().last().expect("a Pattern").id;
+    set_meter(open, pattern, time_signature, bars);
+    add_hits(open, pattern, hits);
+    pattern
+}
+
+/// Makes `entries`, each a Pattern of `open` and how many times it repeats, the Song of `open`.
+fn set_song(open: &mut OpenProject, entries: &[(PatternId, u8)]) {
+    for &(pattern, repeats) in entries {
+        let repeats = Repeats::new(repeats).expect("1 to 99");
+        open.apply(Edit::AddSongEntry(SongEntry { pattern, repeats }))
+            .expect("room for a Song Entry");
+    }
 }
 
 /// A Source of 72 000 frames: a different tone on each channel.
@@ -291,7 +333,7 @@ fn m3_ac_01_a_pattern_mixdown_before_the_tail_equals_one_pass_of_the_offline_ren
     let path = export_mixdown(
         open.project(),
         &sources,
-        current,
+        Exported::Pattern(current),
         RATE,
         WavFormat::Float32,
         folder.path(),
@@ -332,7 +374,7 @@ fn float_mixdown(open: &OpenProject, sources: &SourceAudio) -> Vec<[f32; 2]> {
     let path = export_mixdown(
         open.project(),
         sources,
-        current,
+        Exported::Pattern(current),
         RATE,
         WavFormat::Float32,
         folder.path(),
@@ -465,7 +507,7 @@ fn int_mixdown(
     let path = export_mixdown(
         open.project(),
         sources,
-        current,
+        Exported::Pattern(current),
         RATE,
         format,
         folder.path(),
@@ -578,7 +620,7 @@ fn issue_173_a_mixdown_is_named_after_its_pattern_in_the_chosen_folder() {
         let path = export_mixdown(
             open.project(),
             &sources,
-            current,
+            Exported::Pattern(current),
             RATE,
             WavFormat::default(),
             folder.path(),
@@ -588,4 +630,59 @@ fn issue_173_a_mixdown_is_named_after_its_pattern_in_the_chosen_folder() {
         assert_eq!(path, folder.path().join(&file));
         assert!(path.is_file(), "{file} is written");
     }
+}
+
+#[test]
+fn m3_ac_03_a_song_mixdown_before_the_tail_lasts_its_entries_times_their_repeats() {
+    let pad = TestPad {
+        number: 1,
+        chop: 0..2_400,
+        settings: PadSettings::default(),
+        engine: engine::PadSettings::default(),
+    };
+    let tempo = Edit::SetProjectTempo(ProjectTempo::from_tenths(937).expect("93.7 BPM"));
+    let hits = [(1, 0, 127, 240)];
+    let (mut open, sources, _) = project(&level(0.5, 2_400), &[pad], vec![tempo], &hits);
+    let first = open.project().patterns()[0].id;
+    set_meter(&mut open, first, TimeSignature::SevenEight, 2);
+    let second = add_pattern(&mut open, TimeSignature::FourFour, 1, &hits);
+    set_song(&mut open, &[(first, 2), (second, 3)]);
+    let folder = tempfile::tempdir().expect("a temporary folder");
+
+    let path = export_mixdown(
+        open.project(),
+        &sources,
+        Exported::Song,
+        RATE,
+        WavFormat::Float32,
+        folder.path(),
+    )
+    .expect("export the Mixdown");
+
+    assert_eq!(path, folder.path().join("Song.wav"));
+    let file = read_float(&path);
+    // A quarter note lasts 60 / 93.7 s, 30 736.39 frames at 48 kHz. Two bars of 7/8 are 7
+    // quarter notes and one bar of 4/4 is 4: the passes start after 0, 7, 14, 18 and 22 quarter
+    // notes, A1 sounding for 2 400 frames at the start of each, and the Song ends after 26.
+    let starts = [0.0, 215_154.75, 430_309.50, 553_255.07, 676_200.64];
+    let changes = level_changes(&file);
+    assert_eq!(
+        changes.len(),
+        2 * starts.len(),
+        "A1 sounds once a pass: {changes:?}"
+    );
+    for (change, start) in changes.chunks(2).zip(starts) {
+        let (onset, level) = change[0];
+        assert!(
+            level == 0.5 && (onset as f64 - start).abs() <= 1.0,
+            "A1 sounds at frame {onset}, not {start}"
+        );
+        assert_eq!(change[1], (onset + 2_400, 0.0));
+    }
+    // The Song ends quiet, so the tail is the 100 ms of quiet that ends it (M3-AC-02).
+    let song = file.len() - 4_800;
+    assert!(
+        (song as f64 - 799_146.21).abs() <= 1.0,
+        "the Song lasts {song} frames, not 799 146.21"
+    );
 }
