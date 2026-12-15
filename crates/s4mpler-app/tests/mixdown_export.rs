@@ -829,3 +829,58 @@ fn m3_ac_02_a_song_mixdown_tail_lasts_at_most_10_s() {
     assert_eq!(level_changes(&file), [(192_000, 0.5)]);
     assert_eq!(file.len(), 264_000 + 480_000);
 }
+
+#[test]
+fn m3_ac_05_a_16_bit_song_mixdown_has_tpdf_dither() {
+    // A1 plays at the start of each of the three passes, at frames 0, 96 000 and 192 000.
+    let (open, sources) = one_shot_song(&dither_chop(), &[0], &[0]);
+
+    let samples = int_mixdown(&open, &sources, Exported::Song, WavFormat::Int16, 16);
+
+    // A step of a 16-bit file is 2^-15: 0.25 is 8 192 steps and 0.25 + 2^-16 is 8 192.5. Two
+    // samples a frame.
+    for pass in [0, 192_000, 384_000] {
+        assert_dithered(&samples[pass..pass + 48_000], 8_192.0);
+        assert_dithered(&samples[pass + 48_000..pass + 96_000], 8_192.5);
+    }
+}
+
+#[test]
+fn m3_ac_05_24_bit_and_float_song_mixdowns_are_not_dithered() {
+    let (open, sources) = one_shot_song(&dither_chop(), &[0], &[0]);
+
+    let samples = int_mixdown(&open, &sources, Exported::Song, WavFormat::Int24, 24);
+    let floats = float_mixdown(&open, &sources, Exported::Song);
+
+    // A step of a 24-bit file is 2^-23: 0.25 is 2 097 152 steps and 0.25 + 2^-16 is
+    // 2 097 280. A1 sounds for 48 000 frames at the start of each pass, two samples a frame,
+    // and the Song of 264 000 frames ends quiet, so 4 800 frames of tail follow.
+    let pass = |frames: usize| {
+        [
+            vec![2_097_152; 48_000],
+            vec![2_097_280; 48_000],
+            vec![0; 2 * (frames - 48_000)],
+        ]
+        .concat()
+    };
+    let expected = [pass(96_000), pass(96_000), pass(72_000), vec![0; 9_600]].concat();
+    let difference = samples.iter().zip(&expected).position(|(s, e)| s != e);
+    assert_eq!(difference, None, "the first sample that differs");
+    assert_eq!(samples.len(), expected.len());
+    let higher = 0.25 + 1.0 / 65_536.0;
+    assert_eq!(
+        level_changes(&floats),
+        [
+            (0, 0.25),
+            (24_000, higher),
+            (48_000, 0.0),
+            (96_000, 0.25),
+            (120_000, higher),
+            (144_000, 0.0),
+            (192_000, 0.25),
+            (216_000, higher),
+            (240_000, 0.0),
+        ]
+    );
+    assert_eq!(floats.len(), 268_800);
+}
