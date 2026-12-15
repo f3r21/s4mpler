@@ -10,7 +10,7 @@ One pass over `f3r21/s4mpler`. The dispatcher keeps no state of its own: every p
 
 With `--dry-run`, run only the commands that read; where a step would write to GitHub or launch a subagent, add a line to the report instead: the issue, what it would do, and why. An issue that step 1 would triage counts as startable in steps 2 and 3, marked `if triage approves`.
 
-Run each `gh` call as a plain command on its own (`AGENTS.md`, Issue tracker). Raise a `needs-decision` issue as `docs/agents/issue-tracker.md` (Needs-decision issues) says, without the ticket label of its step 4 unless this skill asks for it.
+Start each pass with `git pull --ff-only origin master`, so the screens, spec drafts and code that triage reads are those of `master`. Run each `gh` and `git` call as a plain command on its own (`AGENTS.md`, Issue tracker). Raise a `needs-decision` issue as `docs/agents/issue-tracker.md` (Needs-decision issues) says, without the ticket label of its step 4 unless this skill asks for it.
 
 ## Terms
 
@@ -28,7 +28,7 @@ Run the `agent-triage` skill on the open `needs-triage` issues. Dry run: list th
 
 Build one ordered list of startable issues, tier by tier, oldest first within a tier:
 
-1. **Red master or broken harness.** Take the latest run on `master` of each workflow that ended in `success` or `failure`: `gh run list --branch master --limit 50 --json workflowName,conclusion,url,createdAt`. For each whose latest is `failure`, its ticket is the open issue titled `<workflow> fails on master`. If there is none, open it with labels `bug` and `needs-triage`, the run link in the body, and the criterion `- [ ] <workflow> passes on master`; it enters the list once triaged.
+1. **Red master or broken harness.** Take the latest run on `master` of each workflow that ended in `success` or `failure`: `gh run list --branch master --limit 50 --json workflowName,conclusion,url,createdAt`. For each whose latest is `failure`, its ticket is the open issue titled `<workflow> fails on master`. If there is none, and no newer run of that workflow on `master` is queued or in progress (a fix may have just merged), open it with labels `bug` and `needs-triage`, the run link in the body, and the criterion `- [ ] <workflow> passes on master`; it enters the list once triaged.
 2. **Bugs** in the merged work of the active milestone: issues labelled `bug` that are its tickets or name one of its `M<n>-AC-` IDs.
 3. **Tickets** of the active milestone.
 4. **Next spec.** When the active milestone has 3 or fewer open tickets, or each open one is a UI ticket waiting for design (`agent-triage`, Which issues), and no open `needs-decision` issue is titled `Decision: approve the spec and screens of M<n+1>`: raise that one issue. Its body is the draft `docs/specs/m<n+1>-*.md`, followed by **Screens needed**: each view or window its UI criteria change, with the states to draw. It launches nothing.
@@ -40,7 +40,7 @@ Ready issues outside these tiers stay where they are; the report names them.
 While fewer than 3 issues are in progress, take the next issue of the list:
 
 - If a view of it is a view of an issue in progress, skip it and say so in the report.
-- If it belongs to a milestone with an open growth decision (step 4), skip it.
+- If its milestone trips the growth breaker of step 4, or has an open growth decision, skip it; step 4 raises the decision.
 - Otherwise `gh issue edit <N> --add-label in-progress`, count it as in progress, and launch the `ticket-implementer` subagent with `<N>` as its whole prompt.
 
 Done when 3 issues are in progress or the list is used up.
