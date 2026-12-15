@@ -26,6 +26,22 @@ Run Claude Code's built-in `/code-review` on the branch before `land-ticket` ope
 
 It hunts correctness bugs and, from `medium` up, broken rules of this file and `AGENTS.md`. Spec and `CONTRIBUTING.md` conformance are checked by `ticket-review` in CI, so there is no need to run that one locally too.
 
+## Dispatcher
+
+The dispatcher keeps tickets moving without the maintainer (ADR-0014). It is one background session that runs a `dispatch` pass every 20 minutes; start it from the repository folder:
+
+```
+claude --bg --name dispatcher "/loop 20m /dispatch"
+```
+
+Each pass reads GitHub, triages new tickets with `agent-triage`, and launches the `ticket-implementer` subagent (`.claude/agents/`) on each ticket it starts, in the background and in its own worktree. `/dispatch --dry-run` shows what a pass would do; `claude agents` lists the sessions, and `claude stop <id>` stops the dispatcher. A background subagent asks its permission prompts in the dispatcher's session, so the dispatcher runs unattended only as far as your own permissions let a ticket's commands run without a prompt.
+
+**Fallback: one session per ticket.** If background subagents cannot finish `land-ticket`, step 3 of `dispatch` launches each ticket as its own background session instead of a subagent, after labelling it `in-progress`; Claude Code moves the session into its own worktree:
+
+```
+claude --bg --name ticket-<N> --agent ticket-implementer "<N>"
+```
+
 ## /goal for tickets with a checkable end
 
 For a ticket whose acceptance criteria are tests, set the finish line with `/goal` instead of re-prompting. The evaluator only reads the conversation and runs nothing, so the condition asks for the output to be shown. For example:

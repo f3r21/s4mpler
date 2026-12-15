@@ -9,6 +9,7 @@ The repository carries everything both tools need, so a fresh clone plus `script
 | Project instructions | `CLAUDE.md`, which imports `AGENTS.md` with `@AGENTS.md` and adds only Claude Code specifics | `AGENTS.md` (always-on rule) |
 | Skills | `.claude/skills/`, a symlink to `.agents/skills/` | `.agents/skills/` |
 | MCP servers | `.mcp.json`, created from `config/claude/mcp.json` by the setup script (asks once before starting project servers) | `.agents/mcp_config.json` |
+| Subagents | `.claude/agents/`: `ticket-implementer`, which the `dispatch` skill launches (`CLAUDE.md`, Dispatcher) | none |
 | Hooks | `.claude/settings.json`: `block-unsafe.sh` before and `rustfmt-edited.sh` after every Edit, MultiEdit and Write (scripts in `.claude/hooks/`, need `jq`) | none |
 | Rust code intelligence | `rust-analyzer-lsp` plugin, enabled in `.claude/settings.json` (created from `config/claude/settings.json`) | `rust-analyzer` MCP server |
 | Rust crate docs | `rust-docs` MCP server (docsrs-mcp) | same |

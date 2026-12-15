@@ -11,6 +11,8 @@ Owned by this repository; edit them like code.
 - `ui-widget`: how to build UI from the design system in `design/` (ADR-0012).
 - `land-ticket`: open a ticket's pull request, wait for the required checks, merge when green.
 - `after-merge`: return the clone to a clean, current `master` after a merge.
+- `dispatch`: one dispatcher pass: triage new tickets, launch `ticket-implementer` (`.claude/agents/`) on the next ones, trip the circuit breaker (ADR-0014).
+- `agent-triage`: approve a `needs-triage` ticket's criteria from its spec, with a drafting and an independent checking subagent (ADR-0014).
 
 ## Vendored from mattpocock/skills
 
