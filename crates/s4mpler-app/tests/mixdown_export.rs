@@ -310,3 +310,144 @@ fn m3_ac_01_a_pattern_mixdown_before_the_tail_equals_one_pass_of_the_offline_ren
         .audio;
     assert_eq!(first_difference(&file[..pass], oracle.frames()), None);
 }
+
+/// A Project whose Pad A1, a One-shot Pad with default Pad Settings, holds the whole of
+/// `chop` and plays it at full velocity at `tick` of one bar of 4/4 at 120 BPM: a pass of
+/// 96 000 frames at 48 kHz. With the Source's audio.
+fn one_shot_at(chop: &[[f32; 2]], tick: u32) -> (OpenProject, SourceAudio) {
+    let pad = TestPad {
+        number: 1,
+        chop: 0..chop.len(),
+        settings: PadSettings::default(),
+        engine: engine::PadSettings::default(),
+    };
+    let (open, sources, _) = project(chop, &[pad], Vec::new(), &[(1, tick, 127, 240)]);
+    (open, sources)
+}
+
+/// The Mixdown of the first Pattern of `open` with `sources`, as 32-bit float.
+fn float_mixdown(open: &OpenProject, sources: &SourceAudio) -> Vec<[f32; 2]> {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let current = &open.project().patterns()[0];
+    let path = export_mixdown(
+        open.project(),
+        sources,
+        current,
+        RATE,
+        WavFormat::Float32,
+        folder.path(),
+    )
+    .expect("export the Mixdown");
+    read_float(&path)
+}
+
+/// `count` frames at `level` on both channels.
+fn level(level: f32, count: usize) -> Vec<[f32; 2]> {
+    vec![[level; 2]; count]
+}
+
+/// The frames at which the level of `frames`, the same on both channels, changes, each with
+/// its new level, from silence.
+fn level_changes(frames: &[[f32; 2]]) -> Vec<(usize, f32)> {
+    let mut current = 0.0;
+    frames
+        .iter()
+        .enumerate()
+        .filter_map(|(frame, &[left, right])| {
+            assert_eq!(
+                left, right,
+                "frame {frame} has the same level on both channels"
+            );
+            (std::mem::replace(&mut current, left) != left).then_some((frame, left))
+        })
+        .collect()
+}
+
+#[test]
+fn m3_ac_02_the_tail_plays_the_end_of_the_pass_as_the_song_ends_by_itself() {
+    let (open, sources, pads, pattern) = swung_seven_eight();
+
+    let file = float_mixdown(&open, &sources);
+
+    // The pass ends at frame 107 577 (see M3-AC-01). From there A2, held past the end, and the
+    // loop of A3 fade out over their release, and A4 plays to the end of its Chop.
+    let tail = file.len() - 107_577;
+    assert!(
+        (4_800..=480_000).contains(&tail),
+        "the tail lasts {tail} frames, from 100 ms to 10 s"
+    );
+    let tempo = engine::ProjectTempo::from_tenths(937).expect("93.7 BPM");
+    let song = engine::Song {
+        entries: vec![engine::SongEntry {
+            pattern,
+            repeats: engine::Repeats::new(1).expect("1 to 99"),
+        }],
+    };
+    let play = engine::PadEvent::PlaySong {
+        song,
+        from: 0,
+        tempo,
+        at: engine::OutputFrame(0),
+    };
+    let oracle = engine::render_offline(render_settings(file.len()), &pads, &[play])
+        .expect("rates match")
+        .audio;
+    assert_eq!(first_difference(&file, oracle.frames()), None);
+    let quiet = 10_f32.powf(-90.0 / 20.0);
+    let last = &file[file.len() - 4_800..];
+    assert!(
+        last.iter().flatten().all(|sample| sample.abs() < quiet),
+        "the last 100 ms are below −90 dBFS"
+    );
+}
+
+#[test]
+fn m3_ac_02_the_tail_ends_once_the_output_stayed_below_minus_90_dbfs_for_100_ms() {
+    // −90 dBFS is 3.162e-5: 3.3e-5 is above it and 3.0e-5 below. The silence lasts one frame
+    // less than 100 ms at 48 kHz.
+    let chop = [
+        level(0.5, 24_000),
+        level(0.0, 4_799),
+        level(3.3e-5, 11_201),
+        level(3.0e-5, 8_000),
+    ]
+    .concat();
+    // Beat 4 starts at 1.5 s, frame 72 000, so the Chop sounds 24 000 frames into the tail.
+    let (open, sources) = one_shot_at(&chop, 2_880);
+
+    let file = float_mixdown(&open, &sources);
+
+    assert_eq!(
+        level_changes(&file),
+        [
+            (72_000, 0.5),
+            (96_000, 0.0),
+            (100_799, 3.3e-5),
+            (112_000, 3.0e-5),
+        ]
+    );
+    // Below −90 dBFS from frame 112 000, for 4 800 frames, while the Chop still sounds.
+    assert_eq!(file.len(), 116_800);
+}
+
+#[test]
+fn m3_ac_02_a_pass_that_ends_quiet_gets_a_tail_of_100_ms() {
+    // The Chop ends 1 s before the pass does.
+    let (open, sources) = one_shot_at(&level(0.5, 48_000), 0);
+
+    let file = float_mixdown(&open, &sources);
+
+    assert_eq!(level_changes(&file), [(0, 0.5), (48_000, 0.0)]);
+    assert_eq!(file.len(), 96_000 + 4_800);
+}
+
+#[test]
+fn m3_ac_02_the_tail_lasts_at_most_10_s() {
+    // The Chop lasts 15 s from the start of the pass, 13 s past its end.
+    let (open, sources) = one_shot_at(&level(0.5, 720_000), 0);
+
+    let file = float_mixdown(&open, &sources);
+
+    assert_eq!(level_changes(&file), [(0, 0.5)]);
+    assert_eq!(file.len(), 96_000 + 480_000);
+}
