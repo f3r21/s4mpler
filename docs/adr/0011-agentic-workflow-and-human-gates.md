@@ -6,6 +6,8 @@ Besides the agents' own `code-review` step, every pull request gets an automated
 
 **Note (2026-12-13).** There is no integration branch any more: each ticket is one branch and one pull request into `master`, in up to two lanes that work in parallel. The two human gates stay as they are.
 
+**Note (2026-12-14).** ADR-0014 supersedes the acceptance-criteria gate: agents now triage tickets and approve their criteria. The snapshot gate stays as it is.
+
 ## Considered Options
 
 - Reviewing every PR by hand: the maintainer chose not to.

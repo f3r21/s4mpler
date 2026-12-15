@@ -15,8 +15,8 @@ Drafts of the milestone spec issues, in the `to-spec` template plus an Acceptanc
 
 ## Lifecycle
 
-1. Publish a spec as a GitHub issue labelled `ready-for-agent` (see `docs/agents/issue-tracker.md`), with the body of its file.
-2. Cut its tickets with `/to-tickets` when the milestone starts, not earlier, so they are written against the code that exists by then. Tickets are published `needs-triage`; the maintainer approves each one's acceptance criteria.
+1. Publish a spec as a GitHub issue (see `docs/agents/issue-tracker.md`), with the body of its file. The maintainer approves it by labelling it `ready-for-agent` (ADR-0014).
+2. Cut its tickets with `/to-tickets` when the milestone starts, not earlier, so they are written against the code that exists by then. Tickets are published `needs-triage`; an agent triages each one and approves its acceptance criteria (ADR-0014).
 3. Once a spec is published, the issue is the source of truth. Replace the draft file's content with a link to the issue in the next commit, and keep `v1-overview.md` up to date instead.
 
 ## Acceptance criteria

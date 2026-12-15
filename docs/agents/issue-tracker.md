@@ -4,10 +4,33 @@ Issues and specs for this repo live as GitHub issues in `f3r21/s4mpler`. Use the
 
 ## Project conventions (read first)
 
-- **Specs**: one issue per milestone, titled `Spec: M<n> <name>`, labelled `ready-for-agent`. Its body follows the `to-spec` template plus an Acceptance Criteria section in EARS form with stable IDs (`M1-AC-07`). Notes that settle what the spec left open go into its body too, not only into a comment.
-- **Tickets**: publish every ticket with `needs-triage`, not `ready-for-agent`. The maintainer approves its acceptance criteria by relabelling it `ready-for-agent`; until then no agent starts it. Write what triage decides (criteria added or changed, questions settled) into the issue body before that, not only into a comment or an agent brief: the label approves the body, and the CI review reads only the bodies of the ticket and its spec.
+- **Specs**: one issue per milestone, titled `Spec: M<n> <name>`. Publish it with no triage label, even where `to-spec` says to add `ready-for-agent`: the maintainer approves it by adding that label (ADR-0014). Its body follows the `to-spec` template plus an Acceptance Criteria section in EARS form with stable IDs (`M1-AC-07`). Notes that settle what the spec left open go into its body too, not only into a comment.
+- **Tickets**: publish every ticket with `needs-triage`, not `ready-for-agent`. An agent triages it and approves its acceptance criteria by relabelling it `ready-for-agent` once it meets the Definition of Ready below; until then no agent starts it. The criteria must follow from the approved spec. Write what triage decides (criteria added or changed, questions settled) into the issue body before that, not only into a comment or an agent brief: the label approves the body, and the CI review reads only the bodies of the ticket and its spec.
+- **In progress**: the agent that starts a ticket labels it `in-progress`. At most 3 tickets carry it at once, and at most one per UI view.
+- **Mockups**: a PR that adds or changes files under `design/screens/<milestone>/` needs the `design-approved` label, which only the maintainer adds.
 - **UI snapshots**: a PR that adds or changes files under a `snapshots/` directory needs the `snapshots-approved` label, which only the maintainer adds. CI fails without it.
 - **Milestones**: tickets of a milestone are sub-issues of its spec issue.
+
+## Definition of Ready
+
+A ticket is ready, and may become `ready-for-agent`, when:
+
+- its acceptance criteria have IDs (`M<n>-AC-<nn>` for spec tickets), each naming its ADR-0010 seam;
+- its blockers are closed (**Count open blockers** below prints 0);
+- for a UI ticket, approved screens for it exist in `design/screens/<milestone>/`;
+- it carries no `needs-decision`;
+- its body has a `Touches:` line naming the crates and views it changes.
+
+The `ticket-ready` check will apply this list.
+
+## Needs-decision issues
+
+An exception reaches the maintainer only as a `needs-decision` issue assigned to them (ADR-0014). Open one when a skill says so or the circuit breaker trips (`AGENTS.md`, Exceptions). To open or update one:
+
+1. Look for an open one on the same ticket or PR: `gh issue list --label needs-decision --state open --json number,title,body`. If there is one, add a comment to it instead of a new issue.
+2. Otherwise write the body to `.scratch/decision.md`: what happened, the options, and links to the ticket, PR or run. A few lines; the maintainer decides from it.
+3. `gh issue create --title "Decision: <what to decide>" --label needs-decision --assignee f3r21 --body-file .scratch/decision.md`
+4. If the decision blocks a ticket, label that ticket `needs-decision` too, so no agent starts or lands it until the maintainer removes it.
 
 ## Conventions
 
