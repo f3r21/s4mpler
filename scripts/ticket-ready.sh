@@ -5,10 +5,12 @@
 #   - be labelled `ready-for-agent` and not `needs-decision`;
 #   - have no open blocker (GitHub's issue dependencies);
 #   - meet the Definition of Ready of docs/agents/issue-tracker.md: a `Touches:` line;
-#     acceptance criteria, the `- [ ]` items of its body, each with an ID such as
-#     `M3-AC-07` and naming its seam (`seam 1` to `seam 5`, ADR-0010); and, for a UI
-#     ticket (its `Touches:` line names `s4mpler-ui` or a View), screens in
-#     `design/screens/m<n>/` for the milestone of its first `M<n>-AC-` ID.
+#     acceptance criteria, the `- [ ]` items of its body, at least one; for a spec ticket,
+#     each with an ID such as `M3-AC-07` and naming its seam (`seam 1` to `seam 5`,
+#     ADR-0010); and, for a UI ticket (its `Touches:` line names `s4mpler-ui` or a View),
+#     screens in `design/screens/m<n>/` for the milestone of its first `M<n>-AC-` ID.
+#     A spec ticket is one whose parent is a `Spec:` issue: its GitHub parent issue or,
+#     failing that, the issue named by a `Part of #<n>` line at the top of its body.
 # A pull request that closes no issue passes only if it changes nothing outside
 # `docs/specs/` and `design/screens/`.
 # Needs GH_TOKEN (issues: read, pull-requests: read) and GH_REPO (owner/name).
@@ -49,10 +51,23 @@ for number in $closed; do
   touches="$(grep -m 1 -E '^[[:space:]]*[*_]*Touches[*_]*:' <<<"$body" || true)"
   if [ -z "$touches" ]; then problem "$number" "has no \`Touches:\` line naming the crates and views it changes."; fi
   criteria="$(grep -E '^[-*] \[[ xX]\] ' <<<"$body" || true)"
+  parent="$(jq -r '.parent_issue_url // ""' <<<"$issue")"
+  parent="${parent#https://api.github.com/}"
+  if [ -z "$parent" ]; then
+    part_of="$(grep -m 1 -v -E '^[[:space:]]*$' <<<"$body" | grep -o -E '^[[:space:]]*Part of #[0-9]+' | tr -dc '0-9' || true)"
+    if [ -n "$part_of" ]; then parent="repos/$repo/issues/$part_of"; fi
+  fi
+  spec=""
+  if [ -n "$parent" ]; then
+    if ! parent_title="$(gh api "$parent" --jq '.title')"; then
+      problem "$number" "names a parent issue that cannot be read: ${parent#repos/}."
+    fi
+    case "$parent_title" in Spec:*) spec=yes ;; esac
+  fi
   if [ -z "$criteria" ]; then
     problem "$number" "has no acceptance criteria: no \`- [ ]\` items in its body."
-  else
-    no_id="$(grep -c -v -E '\b[A-Z][A-Z0-9]*-AC-[0-9]+\b' <<<"$criteria" || true)"
+  elif [ -n "$spec" ]; then
+    no_id="$(grep -c -v -E '\bM[0-9]+-AC-[0-9]+\b' <<<"$criteria" || true)"
     no_seam="$(grep -c -v -i -E '\bseam [1-5]\b' <<<"$criteria" || true)"
     if [ "$no_id" != 0 ]; then problem "$number" "has $no_id acceptance criteria without an ID such as \`M3-AC-07\`."; fi
     if [ "$no_seam" != 0 ]; then problem "$number" "has $no_seam acceptance criteria that name no seam (\`seam 1\` to \`seam 5\`, ADR-0010)."; fi

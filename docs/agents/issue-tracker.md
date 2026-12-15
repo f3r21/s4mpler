@@ -15,13 +15,14 @@ Issues and specs for this repo live as GitHub issues in `f3r21/s4mpler`. Use the
 
 A ticket is ready, and may become `ready-for-agent`, when:
 
-- its acceptance criteria have IDs (`M<n>-AC-<nn>` for spec tickets), each naming its ADR-0010 seam;
+- it has acceptance criteria, at least one `- [ ]` item;
+- for a spec ticket, one whose parent is a `Spec:` issue (its GitHub parent issue or, without one, the `Part of #<n>` line at the top of its body), every criterion has an `M<n>-AC-<nn>` ID and names its ADR-0010 seam; other tickets (harness, docs, bugs outside a spec) need neither;
 - its blockers are closed (**Count open blockers** below prints 0);
 - for a UI ticket, approved screens for it exist in `design/screens/<milestone>/`;
 - it carries no `needs-decision`;
 - its body has a `Touches:` line naming the crates and views it changes.
 
-The `ticket-ready` check applies this list to every issue a pull request closes; `scripts/ticket-ready.sh` says how it reads each item. Write each criterion as one `- [ ]` item with its ID and its seam (`- [ ] M3-AC-07 … (seam 3)`).
+Every other condition applies to both kinds of ticket. The `ticket-ready` check applies this list to every issue a pull request closes; `scripts/ticket-ready.sh` says how it reads each item. Write each criterion as one `- [ ]` item; in a spec ticket, with its ID and its seam (`- [ ] M3-AC-07 … (seam 3)`).
 
 ## Needs-decision issues
 
