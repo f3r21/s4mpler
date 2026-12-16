@@ -284,6 +284,8 @@ pub struct AudioOutput {
     /// Which Pattern or Song the engine plays and since which pass, packed by
     /// [`Renderer::report_started`].
     started: Arc<AtomicU64>,
+    /// The pass that `started` is up to date with, packed by [`Renderer::report_started`].
+    started_through: Arc<AtomicU64>,
     /// Which Song Entry plays, packed by [`Renderer::report_song`].
     song_report: Arc<AtomicU64>,
     /// The output frame by which the Song ended, when the report says that it did: the end of
@@ -333,6 +335,7 @@ impl AudioOutput {
             rtrb::RingBuffer::new(RELEASED_SONG_QUEUE_CAPACITY);
         let monitor = engine.monitor();
         let started = Arc::new(AtomicU64::new(0));
+        let started_through = Arc::new(AtomicU64::new(0));
         let song_report = Arc::new(AtomicU64::new(0));
         let song_ended_at = Arc::new(AtomicU64::new(0));
         let output_origin = Arc::new(AtomicU64::new(0));
@@ -354,6 +357,7 @@ impl AudioOutput {
             released_songs: released_songs_in,
             monitor: engine_monitor,
             started: Arc::clone(&started),
+            started_through: Arc::clone(&started_through),
             song_report: Arc::clone(&song_report),
             song_ended_at: Arc::clone(&song_ended_at),
             frames_rendered: 0,
@@ -403,6 +407,7 @@ impl AudioOutput {
             released_songs,
             monitor,
             started,
+            started_through,
             song_report,
             song_ended_at,
             output_origin,
@@ -587,6 +592,18 @@ impl AudioOutput {
                 heard,
             },
         )
+    }
+
+    /// The last pass of what plays that [`AudioOutput::started`] is up to date with, when read
+    /// after this: a queued Pattern or Song that started in that pass or before is in what it
+    /// says, unless one started since. `None` until the engine has rendered what plays.
+    ///
+    /// [`AudioOutput::rendered`] can be ahead: the engine reports a pass before the audio
+    /// thread publishes what started in it.
+    pub fn started_through(&self) -> Option<u32> {
+        let through = self.started_through.load(Ordering::Acquire);
+        let (commands, pass) = ((through >> u32::BITS) as u32, through as u32);
+        self.is_of_this_playback(commands).then_some(pass)
     }
 
     /// Where playback was at the last frame the engine rendered, heard or not; `None` until it
@@ -833,6 +850,7 @@ struct Renderer {
     released_songs: rtrb::Producer<Song>,
     monitor: EngineMonitor,
     started: Arc<AtomicU64>,
+    started_through: Arc<AtomicU64>,
     song_report: Arc<AtomicU64>,
     song_ended_at: Arc<AtomicU64>,
     /// Frames the engine rendered, as [`s4mpler_engine::OutputFrame`] counts them.
@@ -973,19 +991,25 @@ impl Renderer {
     }
 
     /// Publishes which Pattern or Song plays, for [`AudioOutput::started`]: the
-    /// number of the command that played or queued it, above the pass it started in. Called after
-    /// every step, so one queued later never hides that this one started.
+    /// number of the command that played or queued it, above the pass it started in. Then the
+    /// pass that is up to date with, for [`AudioOutput::started_through`]: the count of applied
+    /// playback commands above the pass of the report. Called after every step, so one queued
+    /// later never hides that this one started.
     fn report_started(&self) {
         let report = self.monitor.playback();
-        let Some(position) = report.position.filter(|position| !position.queued) else {
+        let Some(position) = report.position else {
             return;
         };
-        // Nothing waits, so the last command applied is the one that plays.
         let number = u64::from(report.commands);
-        if self.started.load(Ordering::Relaxed) >> u32::BITS != number {
+        // Nothing waits, so the last command applied is the one that plays.
+        if !position.queued && self.started.load(Ordering::Relaxed) >> u32::BITS != number {
             let started = number << u32::BITS | u64::from(position.pass);
             self.started.store(started, Ordering::Release);
         }
+        // A pass starts with nothing queued, so `started` tells of this one also while one is
+        // queued. After it, so that what reads this first reads it at least as new.
+        let through = number << u32::BITS | u64::from(position.pass);
+        self.started_through.store(through, Ordering::Release);
     }
 
     /// Publishes where the Song is, for [`AudioOutput::song_progress`]: the count of applied

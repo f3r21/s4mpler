@@ -2,7 +2,7 @@
 //! undoable edit.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::iter;
 
 use s4mpler_engine::{PressAction, PressReport, TickCount};
@@ -21,6 +21,9 @@ pub(crate) struct Overdub {
     recording: bool,
     /// The presses sent to the engine that it has not reported yet, oldest first.
     sent: Vec<SentPress>,
+    /// The presses and releases the engine reported that the app has not followed yet, oldest
+    /// first: those from a press in a pass whose Pattern the app doesn't know yet on.
+    reported: VecDeque<Reported>,
     /// The Gate Pads pressed while it recorded and not released yet.
     held: BTreeMap<PadId, RecordedPress>,
     /// The Hits the engine doesn't have yet.
@@ -36,6 +39,13 @@ struct SentPress {
     recording: bool,
     quantize: Quantize,
     trigger_mode: TriggerMode,
+}
+
+/// A press or a release as the engine reported it.
+#[derive(Clone, Copy, Debug)]
+enum Reported {
+    Pressed(SentPress, PressReport),
+    Released(PressReport),
 }
 
 /// A press to record, once its Pad is released if it is a Gate Pad.
@@ -60,7 +70,30 @@ struct EarlyHit {
 impl Overdub {
     /// Whether a press waits to become a Hit.
     pub(crate) fn has_unrecorded(&self) -> bool {
-        !self.held.is_empty() || self.sent.iter().any(|sent| sent.recording)
+        let reported =
+            |reported: &Reported| matches!(reported, Reported::Pressed(sent, _) if sent.recording);
+        !self.held.is_empty()
+            || self.sent.iter().any(|sent| sent.recording)
+            || self.reported.iter().any(reported)
+    }
+
+    /// Takes the report of a press or a release, to follow after those before it. A press
+    /// that was not sent while a Pattern played is left out.
+    fn receive(&mut self, press: PressReport) {
+        let reported = match press.action {
+            PressAction::Released => Reported::Released(press),
+            PressAction::Pressed => {
+                let mut sent = self.sent.iter();
+                let Some(index) = sent.position(|sent| sent.pad == press.pad) else {
+                    return;
+                };
+                let sent = self.sent[index];
+                // Reports come in the order of the presses: earlier ones have none.
+                self.sent.drain(..=index);
+                Reported::Pressed(sent, press)
+            }
+        };
+        self.reported.push_back(reported);
     }
 
     /// Forgets the presses in Patterns that `project` has no more: a new one can get the id.
@@ -139,33 +172,47 @@ impl App {
     /// Records the Pads pressed and released since the last call. Called every frame.
     pub(crate) fn follow_overdub(&mut self) {
         let presses: Vec<PressReport> = iter::from_fn(|| self.audio.next_press()).collect();
-        // After the presses, so it knows of every pass they were in.
-        if let Some(started) = self.audio.started() {
+        // Read before `started`, which then tells of every pass up to that one (#158).
+        let through = self.audio.started_through();
+        let started = self.audio.started();
+        if let Some(started) = started {
             self.patterns.pass_started(started);
         }
-        for press in presses {
-            match press.action {
-                PressAction::Released => self.release_held(project_pad(press.pad), &press),
-                PressAction::Pressed => {
-                    let Some(overdub) = self.patterns.overdub_mut() else {
-                        return;
-                    };
-                    let mut sent = overdub.sent.iter();
-                    if let Some(index) = sent.position(|sent| sent.pad == press.pad) {
-                        let sent = overdub.sent[index];
-                        // Reports come in the order of the presses: earlier ones have none.
-                        overdub.sent.drain(..=index);
-                        self.follow_press(sent, press);
-                    }
-                }
+        // Only what `started` said is known.
+        let known = through.filter(|_| started.is_some()).unwrap_or(0);
+        if let Some(overdub) = self.patterns.overdub_mut() {
+            for press in presses {
+                overdub.receive(press);
             }
         }
+        self.follow_reported(known);
         let busy = |overdub: &Overdub| {
             overdub.recording || overdub.has_unrecorded() || !overdub.early.is_empty()
         };
         if self.patterns.overdub().is_some_and(busy) {
             // In the Chop View too, where nothing else may ask for a frame.
             self.egui_ctx.request_repaint_after(PLAYHEAD_REFRESH);
+        }
+    }
+
+    /// Follows the presses and releases reported, oldest first, up to a press in a pass after
+    /// `known`, the last one whose Pattern the app knows: the engine reports a press at the
+    /// first frame of a pass before what plays in that pass, and a Pattern queued after the
+    /// press can still play it.
+    fn follow_reported(&mut self, known: u32) {
+        while let Some(overdub) = self.patterns.overdub_mut()
+            && let Some(&reported) = overdub.reported.front()
+        {
+            if let Reported::Pressed(_, press) = reported
+                && press.pass > known
+            {
+                return;
+            }
+            overdub.reported.pop_front();
+            match reported {
+                Reported::Pressed(sent, press) => self.follow_press(sent, press),
+                Reported::Released(press) => self.release_held(project_pad(press.pad), &press),
+            }
         }
     }
 
@@ -229,6 +276,8 @@ impl App {
     /// buffer off: what comes next must not wait for it.
     fn settle_presses(&mut self) {
         self.follow_overdub();
+        // Those that wait for the Pattern of their pass go to the one the app knows of.
+        self.follow_reported(u32::MAX);
         let Some(overdub) = self.patterns.overdub_mut() else {
             return;
         };

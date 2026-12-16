@@ -192,6 +192,22 @@ impl SimulatedDevice {
     /// If `T` isn't the device's sample format, no stream was built on the device or
     /// the stream isn't playing.
     pub fn render_samples<T: SizedSample>(&self) -> Vec<T> {
+        self.render_frames(None)
+    }
+
+    /// Asks the app's stream for a buffer of no frames, as the device's audio thread may: the
+    /// app applies what it was sent, and renders nothing.
+    ///
+    /// # Panics
+    ///
+    /// If the device isn't `f32`, no stream was built on it or the stream isn't playing.
+    pub fn render_empty_buffer(&self) {
+        self.render_frames::<f32>(Some(0));
+    }
+
+    /// Asks the app's stream for a buffer of `frames`, or of the stream's buffer size when it
+    /// is `None`, and returns the interleaved samples it played.
+    fn render_frames<T: SizedSample>(&self, frames: Option<usize>) -> Vec<T> {
         assert_eq!(
             T::FORMAT,
             self.0.sample_format,
@@ -207,7 +223,7 @@ impl SimulatedDevice {
         } = stream
             .as_mut()
             .expect("the app built no output stream on the simulated device");
-        let buffer_frames = *buffer_frames;
+        let buffer_frames = frames.unwrap_or(*buffer_frames);
         let sample_rate = *sample_rate;
 
         let mut samples = vec![T::EQUILIBRIUM; buffer_frames * usize::from(self.0.channels)];

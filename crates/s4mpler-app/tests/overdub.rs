@@ -651,6 +651,69 @@ fn m2_ac_05_a_press_is_recorded_into_the_pattern_whose_pass_it_sounded_in() {
     assert_eq!(take.hits_of(OTHER), [(a(4), 240, 240)]);
 }
 
+/// The press is applied in a buffer of no frames at the end of the Count-in or of the first
+/// pass, and the app reads it before the engine renders a frame of the next pass (#158).
+/// Pattern 02 plays that pass whether it was chosen before the press or after it, before the
+/// next buffer.
+#[test]
+fn m2_ac_05_m2_ac_14_a_press_on_the_first_frame_of_a_pass_goes_to_the_pattern_starting_there() {
+    for count_in in [true, false] {
+        for chosen_after_the_press in [false, true] {
+            let case = format!("Count-in {count_in}, chosen after {chosen_after_the_press}");
+            let mut take = Take::new(vec![Edit::CreatePattern]);
+            if count_in {
+                take.start(Key::Enter);
+            } else {
+                take.start(Key::Space);
+                take.tap(Key::Enter);
+            }
+            take.play_to(24_064);
+            if !chosen_after_the_press {
+                take.choose_pattern("Pattern 02");
+            }
+            take.play_to(BAR);
+            take.down(Key::Num3);
+            take.device.render_empty_buffer();
+            if chosen_after_the_press {
+                take.choose_pattern("Pattern 02");
+            } else {
+                take.frames();
+            }
+            take.play_to(BAR + BUFFER_FRAMES);
+            take.up(Key::Num3);
+            take.play_to(BAR + 2 * BUFFER_FRAMES);
+            assert_eq!(take.hits_of(OTHER), [(a(3), 0, 240)], "{case}");
+            assert_eq!(take.hits(), [], "{case}");
+        }
+    }
+}
+
+/// As above, with nothing queued for the second pass. Pattern 02, chosen once the first frame of
+/// that pass has sounded, starts only at its end (M2-AC-14).
+#[test]
+fn m2_ac_05_m2_ac_14_a_press_on_the_first_frame_of_a_pass_goes_to_the_pattern_playing_on() {
+    for chosen in [false, true] {
+        let mut take = Take::new(vec![Edit::CreatePattern]);
+        take.start(Key::Space);
+        take.tap(Key::Enter);
+        take.play_to(BAR);
+        take.down(Key::Num3);
+        take.device.render_empty_buffer();
+        take.frames();
+        take.buffer();
+        if chosen {
+            take.choose_pattern("Pattern 02");
+            take.harness
+                .get_by_label("Pattern 02 starts at the end of this pass.");
+        }
+        take.play_to(BAR + 2 * BUFFER_FRAMES);
+        take.up(Key::Num3);
+        take.play_to(BAR + 3 * BUFFER_FRAMES);
+        assert_eq!(take.hits(), [(a(3), 0, 240)], "chosen {chosen}");
+        assert_eq!(take.hits_of(OTHER), [], "chosen {chosen}");
+    }
+}
+
 /// The pass that sounds keeps its two bars, 192 000 frames, when the Pattern becomes one bar.
 #[test]
 fn m2_ac_06_a_press_is_measured_against_the_pass_that_sounds_after_the_pattern_is_shortened() {
