@@ -1,6 +1,6 @@
 //! Media for s4mpler: decoding Source files through Symphonia, the converted copy at the
 //! engine rate through rubato, the content hash a Project keeps for each Source, the
-//! peak pyramid every waveform view draws from, and the MIDI and WAV files of an Export.
+//! peak pyramid every waveform view draws from, and the MIDI, SFZ and WAV files of an Export.
 //!
 //! No UI lives here. Every position and length inside a Source is a [`SourceFrames`]
 //! (see `docs/specs/v1-overview.md`).
@@ -8,6 +8,7 @@
 mod convert;
 mod midi;
 mod peaks;
+mod sfz;
 mod wav;
 
 use std::time::Duration;
@@ -27,6 +28,7 @@ use symphonia::core::packet::Packet;
 
 pub use midi::midi_file;
 pub use peaks::{BUCKET_FRAMES, PeakPyramid, PendingPeaks};
+pub use sfz::sfz_file;
 pub use wav::{WavFormat, write_wav};
 
 /// The longest Source s4mpler takes (`docs/specs/v1-overview.md`, Limits).
