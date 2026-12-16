@@ -23,7 +23,9 @@ const MIN_VOLUME: f32 = -144.0;
 /// - `direction=reverse` for a reversed Pad, `group` and `off_by` with the Choke Group's number
 ///   for a Pad in one, and `polyphony=1` for a Mono Pad.
 ///
-/// `direction` and `off_by` are SFZ v2 and ARIA opcodes, which some players ignore.
+/// `direction` and `off_by` are SFZ v2 and ARIA opcodes, which some players ignore. A region with
+/// `off_by` its own `group` also cuts its own Voices, which SFZ has no way to leave out, so a
+/// Poly Pad in a Choke Group plays as a Mono one in an SFZ player.
 pub fn sfz_file(regions: impl IntoIterator<Item = (PadId, PadSettings, String)>) -> String {
     let mut file = String::new();
     for (pad, settings, sample) in regions {

@@ -180,8 +180,9 @@ pub fn export_stems(
 ///
 /// Each WAV file holds its Chop's frames as `sources`, the audio of the Project's Sources at
 /// their own rates, holds them, before any Pad Setting: at its Source's rate, with its Source's
-/// channels. A Chop whose Source has no audio in `sources`, a missing Source, gets neither a
-/// file nor a region, as it plays nothing in a Mixdown. Allocates: never on the audio thread.
+/// channels. A Chop with no audio in `sources`, because its Source is missing or ends before the
+/// Chop starts, gets neither a file nor a region, as it plays nothing in a Mixdown. Allocates:
+/// never on the audio thread.
 ///
 /// # Errors
 ///
@@ -207,6 +208,9 @@ pub fn export_chop_files(
         let length = audio.frames().len();
         let at = |frame: SourceFrames| usize::try_from(frame.0).map_or(length, |f| f.min(length));
         let frames = audio.frames()[at(chop.start)..at(chop.end)].to_vec();
+        if frames.is_empty() {
+            continue;
+        }
         let file = pad_file_name(pad);
         let path = folder.join(&file);
         // Each Chop File draws dither of its own, as each Stem does.

@@ -645,24 +645,32 @@ fn m3_ac_07_the_sfz_maps_each_chop_file_with_its_pad_settings() {
 }
 
 #[test]
-fn issue_176_a_chop_of_a_missing_source_gets_no_chop_file_and_no_region() {
+fn issue_176_a_chop_without_audio_gets_no_chop_file_and_no_region() {
     let source = || TestSource {
         rate: 48_000,
         channels: Channels::Stereo,
         frames: stereo_tones(4_800),
     };
-    let chop = |pad, source| TestChop {
+    let chop = |pad, source, frames| TestChop {
         pad,
         source,
-        frames: 0..4_800,
+        frames,
         settings: PadSettings::default(),
     };
     let (open, mut audio) = project(
-        &[source(), source()],
-        &[chop(pad(Bank::A, 1), 0), chop(pad(Bank::A, 2), 1)],
+        &[source(), source(), source()],
+        &[
+            chop(pad(Bank::A, 1), 0, 0..4_800),
+            chop(pad(Bank::A, 2), 1, 0..4_800),
+            chop(pad(Bank::A, 3), 2, 2_000..4_800),
+        ],
     );
-    // The second Source's file is missing from the Project, so the app has no audio of it.
+    // The second Source's file is missing from the Project, so the app has no audio of it. The
+    // third one decodes shorter than the Project records it, as a new decoder might, and ends
+    // before A3's Chop starts.
     audio.remove(&SourceId(1));
+    let short = StereoBuffer::new(SampleRate::from_hz(48_000), stereo_tones(1_000));
+    audio.insert(SourceId(2), short);
     let folder = tempfile::tempdir().expect("a temporary folder");
 
     let files = export_chop_files(
