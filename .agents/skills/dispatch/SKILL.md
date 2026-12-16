@@ -23,9 +23,15 @@ Start each pass with `git pull --ff-only origin master`, so the screens, spec dr
 
 Remove the worktrees finished agents leave behind. `git worktree list --porcelain` prints one block per worktree; a candidate is a block whose `worktree` path ends in `/.claude/worktrees/agent-<id>`, with a `detached` line and no `locked` line. A worktree on a branch is never removed, so a running agent's is safe: an agent stays on its branch until `after-merge`, its last step, and while it runs Claude Code locks its worktree (`locked claude agent agent-<id> ...`), which covers `after-merge` too.
 
-Remove a candidate only when `git -C <path> status --porcelain` prints nothing, `git merge-base --is-ancestor <HEAD> origin/master` exits 0, with `<HEAD>` from its block, and `test -w <gitdir>` exits 0, with `<gitdir>` from `git -C <path> rev-parse --absolute-git-dir`. Claude Code's sandbox lets a session write only the admin folders of its own worktrees, and without that check `git worktree remove` deletes the files and then fails on the admin folder, halfway. Then `git worktree remove <path>`, without `--force`. After the last one, `git worktree prune`, then `git branch -d worktree-agent-<id>` for each removed worktree whose branch `git branch --list worktree-agent-<id>` shows, never `-D`; in the sandbox it prints `could not lock config file .git/config` and still deletes the branch.
+Remove a candidate only when `git -C <path> status --porcelain` prints nothing, `git merge-base --is-ancestor <HEAD> origin/master` exits 0, with `<HEAD>` from its block, and the sandbox check passes. `git worktree remove` deletes the worktree folder `<path>` and its git folder `<gitdir>`, from `git -C <path> rev-parse --absolute-git-dir`, each with everything in it, entry by entry, and gives up on a folder at the first entry it cannot delete: a removal the sandbox refuses leaves the worktree half deleted (#206). The sandbox check shows that the sandbox lets the removal delete all of it; run its parts in this order and stop at the first that fails: `test -w` exits 0 on the folder that holds `<path>` (`.claude/worktrees`), then on the folder that holds `<gitdir>` (`.git/worktrees`), then this exits 0 and prints nothing; each line it prints is an entry the sandbox keeps read-only, and an error is a folder it cannot read:
 
-When the sandbox (`test -w`) or git refuses a removal, skip that worktree and name it in the report, with no `needs-decision` issue. Dry run: list the worktrees a pass would remove, and remove none.
+```
+find <path> <gitdir> -exec sh -c 'for f do test -w "$f" || echo "$f"; done' sh {} +
+```
+
+Then `git worktree remove <path>`, without `--force`. After the last one, `git worktree prune`, then `git branch -d worktree-agent-<id>` for each removed worktree whose branch `git branch --list worktree-agent-<id>` shows, never `-D`; in the sandbox it prints `could not lock config file .git/config` and still deletes the branch.
+
+A candidate that fails the sandbox check is skipped: run no `git worktree remove` on it, and name it in the report with the first path the check found read-only. When git refuses a removal, skip that worktree and name it in the report too. Neither raises a `needs-decision` issue. Dry run: list the worktrees a pass would remove, and remove none.
 
 ## 1. Triage
 
