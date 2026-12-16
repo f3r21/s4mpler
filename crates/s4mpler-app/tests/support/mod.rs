@@ -281,9 +281,10 @@ pub fn start_app_with_project_rendered(
     )
 }
 
-/// Steps the app until it has built the peaks of every Source. Each peak thread asks for
-/// a repaint when it finishes, and those that do so during one `Harness::run` can take it
-/// past its step limit (#60, #63).
+/// Steps the app until it has built the peaks of every Source and their threads have
+/// ended. Each peak thread asks for a repaint after its peaks are ready to take, and one
+/// that does so during a later `Harness::run` can take it past its step limit (#60, #63,
+/// #207).
 fn wait_for_waveforms(harness: &mut Harness<'static, App>) {
     let deadline = Instant::now() + Duration::from_secs(30);
     while !harness.state().waveforms_ready() {
