@@ -116,7 +116,8 @@ struct LoadedSource {
     playback: Arc<StereoBuffer>,
     /// The peak pyramid, once built.
     peaks: Option<PeakPyramid>,
-    /// The peak pyramid while it is being built in the background.
+    /// The peak pyramid while it is being built in the background, kept until its thread
+    /// ends: that thread asks for a frame after the pyramid is ready to take.
     pending: Option<PendingPeaks>,
 }
 
@@ -138,13 +139,19 @@ impl LoadedSource {
     }
 
     /// Takes the peaks if they were built since the last call; returns whether they were.
+    /// Lets go of their thread once it has ended, after they were taken.
     fn collect_peaks(&mut self) -> bool {
-        let Some(peaks) = self.pending.as_ref().and_then(PendingPeaks::try_take) else {
+        let Some(pending) = &self.pending else {
             return false;
         };
-        self.peaks = Some(peaks);
-        self.pending = None;
-        true
+        if let Some(peaks) = pending.try_take() {
+            self.peaks = Some(peaks);
+            return true;
+        }
+        if self.peaks.is_some() && pending.is_finished() {
+            self.pending = None;
+        }
+        false
     }
 
     /// Rebuilds the copy at the engine rate if it is not at `rate`, after the device rate
@@ -479,9 +486,13 @@ impl App {
         self.quitting
     }
 
-    /// Whether the peaks of every loaded Source are built, so every waveform is drawn.
+    /// Whether the peaks of every loaded Source are built, so every waveform is drawn, and
+    /// a frame has seen the threads that built them end, so none of them asks for another
+    /// frame.
     pub fn waveforms_ready(&self) -> bool {
-        self.loaded.values().all(|loaded| loaded.peaks.is_some())
+        self.loaded
+            .values()
+            .all(|loaded| loaded.peaks.is_some() && loaded.pending.is_none())
     }
 
     /// Whether the Source `id` is ready to play: its copy at the output device's rate is

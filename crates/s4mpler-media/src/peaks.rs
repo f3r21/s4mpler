@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 use std::sync::mpsc;
+use std::thread::JoinHandle;
 
 use crate::SourceAudio;
 
@@ -59,12 +60,12 @@ impl PeakPyramid {
         done: impl FnOnce() + Send + 'static,
     ) -> PendingPeaks {
         let (sender, receiver) = mpsc::channel();
-        std::thread::spawn(move || {
+        let thread = std::thread::spawn(move || {
             // The receiver may be gone if the Source was removed meanwhile; nothing to do.
             let _ = sender.send(Self::new(&audio));
             done();
         });
-        PendingPeaks(receiver)
+        PendingPeaks { receiver, thread }
     }
 
     /// Fills each of `columns` with the lowest and highest sample of its share of the
@@ -115,12 +116,22 @@ impl PeakPyramid {
 
 /// A [`PeakPyramid`] being built in the background.
 #[derive(Debug)]
-pub struct PendingPeaks(mpsc::Receiver<PeakPyramid>);
+pub struct PendingPeaks {
+    receiver: mpsc::Receiver<PeakPyramid>,
+    thread: JoinHandle<()>,
+}
 
 impl PendingPeaks {
     /// The pyramid, once it is built; `None` until then, and after it was taken.
     #[must_use]
     pub fn try_take(&self) -> Option<PeakPyramid> {
-        self.0.try_recv().ok()
+        self.receiver.try_recv().ok()
+    }
+
+    /// Whether the thread has ended: `done` has returned, after the pyramid was ready to
+    /// take.
+    #[must_use]
+    pub fn is_finished(&self) -> bool {
+        self.thread.is_finished()
     }
 }
