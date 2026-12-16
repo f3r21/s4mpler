@@ -487,7 +487,8 @@ impl App {
     }
 
     /// Whether the peaks of every loaded Source are built, so every waveform is drawn, and
-    /// the threads that built them have ended, so none of them asks for another frame.
+    /// a frame has seen the threads that built them end, so none of them asks for another
+    /// frame.
     pub fn waveforms_ready(&self) -> bool {
         self.loaded
             .values()
