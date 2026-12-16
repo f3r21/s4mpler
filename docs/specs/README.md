@@ -8,7 +8,7 @@ Drafts of the milestone spec issues, in the `to-spec` template plus an Acceptanc
 | `m1-chops.md` | Spec: M1 Chops | Published as #22 |
 | `m2-sequencer.md` | Spec: M2 Sequencer | Published as #78; needs approved mockups before UI tickets |
 | `m3-export.md` | Spec: M3 Export | Published as #161; needs approved mockups before UI tickets |
-| `m4-recording.md` | Spec: M4 Recording | Ready to publish; system-audio spike GO (#6) |
+| `m4-recording.md` | Spec: M4 Recording | Published as #214; needs approved mockups before UI tickets |
 | `m5-analysis-and-stretch.md` | Spec: M5 Analysis and stretch | Ready to publish; Signalsmith spike GO (#7) |
 | `m6-master-fx.md` | Spec: M6 Master FX | Ready to publish; needs approved mockups before UI tickets |
 | `m7-kits.md` | Spec: M7 Kits | Ready to publish; needs approved mockups before UI tickets |
