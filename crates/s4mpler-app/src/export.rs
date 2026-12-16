@@ -178,8 +178,8 @@ pub fn export_stems(
 /// its Stem is, `A07-chop-07.wav` for Pad A7, then `<name>.sfz`, the SFZ file that maps them to
 /// MIDI notes with their Pad Settings.
 ///
-/// Each WAV file holds its Chop's frames as `sources`, the audio of the Project's Sources at
-/// their own rates, holds them, before any Pad Setting: at its Source's rate, with its Source's
+/// `sources` is the audio of the Project's Sources, each at its own rate. Each WAV file holds its
+/// Chop's frames from there, before any Pad Setting, at its Source's rate and with its Source's
 /// channels. A Chop with no audio in `sources`, because its Source is missing or ends before the
 /// Chop starts, gets neither a file nor a region, as it plays nothing in a Mixdown. Allocates:
 /// never on the audio thread.
