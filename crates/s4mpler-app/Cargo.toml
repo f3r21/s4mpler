@@ -35,6 +35,8 @@ egui_kittest = { version = "0.38.0", features = ["wgpu", "snapshot", "eframe"] }
 hound.workspace = true
 # Tests log as the dependencies that use it do.
 log = "0.4.35"
+# Parses the SFZ of the Chop Files Export (M3-AC-07): it reads every opcode the Export writes.
+manguebyte-sampler = "0.2.0"
 # Tests run engine processing under the allocation guard (ADR-0005).
 s4mpler-engine = { workspace = true, features = ["alloc-guard"] }
 tempfile = "3.27.0"

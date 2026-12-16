@@ -7,13 +7,13 @@ use std::sync::Arc;
 
 use s4mpler_engine::{
     FrameCount, MAX_MIXDOWN_TAIL, OutputFrame, PadEvent, Pads, ProjectTempo, RenderSettings,
-    SampleRate, Song, SongEntry,
+    SampleRate, Song, SongEntry, StereoBuffer,
 };
 use s4mpler_media::WavFormat;
-use s4mpler_project::{PadId, Pattern, Project, Repeats};
+use s4mpler_project::{Channels, PadId, Pattern, Project, Repeats, SourceFrames, UNTITLED};
 
 use crate::engine_mapping::{
-    engine_hit, engine_pad, engine_pads_at, engine_pattern, engine_repeats, engine_tempo,
+    chops_of, engine_hit, engine_pad, engine_pads_at, engine_pattern, engine_repeats, engine_tempo,
 };
 use crate::{LoadedSource, SourceAudio};
 
@@ -96,8 +96,8 @@ pub fn export_mixdown(
         Exported::Pattern(pattern) => pattern.name.as_str(),
         Exported::Song => "Song",
     };
-    let path = folder.join(mixdown_file_name(name));
-    s4mpler_media::write_wav(&path, &audio, format, 0)?;
+    let path = folder.join(file_name(name, ".wav", "Pattern"));
+    s4mpler_media::write_wav(&path, &audio, Channels::Stereo, format, 0)?;
     Ok(path)
 }
 
@@ -166,10 +166,64 @@ pub fn export_stems(
             .expect("the Chops are cut at the rate of the render")
             .audio;
         pads[id].settings.volume = f32::NEG_INFINITY;
-        let path = folder.join(stem_file_name(pad));
-        s4mpler_media::write_wav(&path, &audio, format, dither)?;
+        let path = folder.join(pad_file_name(pad));
+        s4mpler_media::write_wav(&path, &audio, Channels::Stereo, format, dither)?;
         paths.push(path);
     }
+    Ok(paths)
+}
+
+/// Writes the Chop Files of `project` in `format` into `folder`, and returns their paths, in
+/// place of any files there: a WAV file for each Pad that holds a Chop, in Pad order, named as
+/// its Stem is, `A07-chop-07.wav` for Pad A7, then `<name>.sfz`, the SFZ file that maps them to
+/// MIDI notes with their Pad Settings.
+///
+/// `sources` is the audio of the Project's Sources, each at its own rate. Each WAV file holds its
+/// Chop's frames from there, before any Pad Setting, at its Source's rate and with its Source's
+/// channels. A Chop with no audio in `sources`, because its Source is missing or ends before the
+/// Chop starts, gets neither a file nor a region, as it plays nothing in a Mixdown. Allocates:
+/// never on the audio thread.
+///
+/// # Errors
+///
+/// The error of writing a file.
+pub fn export_chop_files(
+    project: &Project,
+    sources: &SourceAudio,
+    name: &str,
+    format: WavFormat,
+    folder: &Path,
+) -> io::Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    let mut regions = Vec::new();
+    for (pad, chop) in chops_of(project) {
+        let Some(audio) = sources.get(&chop.source) else {
+            continue;
+        };
+        let channels = project
+            .source(chop.source)
+            .expect("a Chop's Source is in its Project")
+            .channels;
+        // Within the audio, should a decoder ever make a Source shorter than its Project records.
+        let length = audio.frames().len();
+        let at = |frame: SourceFrames| usize::try_from(frame.0).map_or(length, |f| f.min(length));
+        let frames = audio.frames()[at(chop.start)..at(chop.end)].to_vec();
+        if frames.is_empty() {
+            continue;
+        }
+        let file = pad_file_name(pad);
+        let path = folder.join(&file);
+        // Each Chop File draws dither of its own, as each Stem does.
+        let dither = paths.len() as u64;
+        let chop = StereoBuffer::new(audio.sample_rate(), frames);
+        s4mpler_media::write_wav(&path, &chop, channels, format, dither)?;
+        paths.push(path);
+        regions.push((pad, project.pad(pad).settings, file));
+    }
+    let sfz = s4mpler_media::sfz_file(regions);
+    let path = folder.join(file_name(name, ".sfz", UNTITLED));
+    std::fs::write(&path, sfz)?;
+    paths.push(path);
     Ok(paths)
 }
 
@@ -251,10 +305,10 @@ fn render_of(
     })
 }
 
-/// The file name of the Stem of `pad`: the Pad and the name of its Chop, `chop-` and the Pad's
-/// number in its Bank, with that number in two digits both times, so that the Stems sort in Pad
-/// order: `A07-chop-07.wav` for Pad A7.
-fn stem_file_name(pad: PadId) -> String {
+/// The file name of the Stem and of the Chop File of `pad`: the Pad and the name of its Chop,
+/// `chop-` and the Pad's number in its Bank, with that number in two digits both times, so that
+/// the files sort in Pad order: `A07-chop-07.wav` for Pad A7.
+fn pad_file_name(pad: PadId) -> String {
     let number = pad.number();
     format!("{:?}{number:02}-chop-{number:02}.wav", pad.bank())
 }
@@ -262,13 +316,12 @@ fn stem_file_name(pad: PadId) -> String {
 /// The longest file name macOS takes, in bytes of UTF-8.
 const MAX_FILE_NAME: usize = 255;
 
-/// The file name of the Mixdown named `name`: the name with `.wav`, with `-` in place of `/`,
-/// which would name a folder, of `:`, which Finder shows as `/`, and of control characters,
-/// NUL among them, which a path can't hold; without the dots and blanks it starts with, since
-/// Finder hides a file whose name starts with a dot; cut to [`MAX_FILE_NAME`] bytes, and
-/// `Pattern` when nothing is left.
-fn mixdown_file_name(name: &str) -> String {
-    const EXTENSION: &str = ".wav";
+/// The file name of the file named `name`, a Mixdown or an SFZ file: the name with `extension`,
+/// with `-` in place of `/`, which would name a folder, of `:`, which Finder shows as `/`, and
+/// of control characters, NUL among them, which a path can't hold; without the dots and blanks
+/// it starts with, since Finder hides a file whose name starts with a dot; cut to
+/// [`MAX_FILE_NAME`] bytes, and `fallback` when nothing is left.
+fn file_name(name: &str, extension: &str, fallback: &str) -> String {
     let name = name.trim_start_matches(|c: char| c == '.' || c.is_whitespace());
     let mut stem = String::new();
     for c in name.trim_end().chars() {
@@ -277,13 +330,13 @@ fn mixdown_file_name(name: &str) -> String {
         } else {
             c
         };
-        if stem.len() + c.len_utf8() + EXTENSION.len() > MAX_FILE_NAME {
+        if stem.len() + c.len_utf8() + extension.len() > MAX_FILE_NAME {
             break;
         }
         stem.push(c);
     }
     if stem.is_empty() {
-        stem.push_str("Pattern");
+        stem.push_str(fallback);
     }
-    stem + EXTENSION
+    stem + extension
 }

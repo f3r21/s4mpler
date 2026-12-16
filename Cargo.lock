@@ -1785,6 +1785,49 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
 
 [[package]]
+name = "manguebyte-core"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c931d451061c6f0edfc0eff5bb71bc4fc98658f07d57f3fabfd7e7edfa3f9c3e"
+
+[[package]]
+name = "manguebyte-dsp"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "954b2fd22c0f8c6edc47a59cb5a1f74bd7f6eb8dde4df27c590e5feb2f31dc9c"
+dependencies = [
+ "manguebyte-core",
+ "manguebyte-midi",
+]
+
+[[package]]
+name = "manguebyte-formats"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d976f613cb1f2e75aa6fc29f18389e07897dd22a8a7348284e2d68e322313499"
+dependencies = [
+ "manguebyte-core",
+]
+
+[[package]]
+name = "manguebyte-midi"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "587e12267c8755f31eed405e6e92e8d164be612b2b7922bf40efdea5d0ee0cfd"
+
+[[package]]
+name = "manguebyte-sampler"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "174d33c7118b8728e8b407b8b0fbd6200c8ea18a9340a2dcb564e8d8500d260a"
+dependencies = [
+ "manguebyte-core",
+ "manguebyte-dsp",
+ "manguebyte-formats",
+ "manguebyte-midi",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2976,6 +3019,7 @@ dependencies = [
  "egui_kittest",
  "hound",
  "log",
+ "manguebyte-sampler",
  "muda",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",

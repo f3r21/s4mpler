@@ -5,6 +5,7 @@ use std::io;
 use std::path::Path;
 
 use s4mpler_engine::StereoBuffer;
+use s4mpler_project::Channels;
 
 /// The sample format of an exported WAV file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,9 +37,10 @@ impl WavFormat {
     }
 }
 
-/// Writes `audio` to `path` as a stereo WAV file in `format` at the audio's sample rate,
-/// replacing any file there. An integer format takes 1.0 to 2^(bits − 1) steps and clips
-/// what goes past full scale.
+/// Writes `audio` to `path` as a WAV file of `channels` in `format` at the audio's sample rate,
+/// replacing any file there: both channels of `audio` in a stereo file, and its left channel,
+/// where `audio` holds a mono Source on both, in a mono one. An integer format takes 1.0 to
+/// 2^(bits − 1) steps and clips what goes past full scale.
 ///
 /// A 16-bit file draws its dither from `dither_stream`: files written from different streams
 /// get independent dither, so that summed they add it as noise of their own, and the same audio
@@ -46,15 +48,18 @@ impl WavFormat {
 ///
 /// # Errors
 ///
-/// [`io::ErrorKind::FileTooLarge`], before any file is made, when `audio` has more than
-/// [`WavFormat::max_frames`] frames; otherwise the error of creating or writing the file.
+/// [`io::ErrorKind::FileTooLarge`], before any file is made, when `audio` has more frames than
+/// a WAV file of `channels` in `format` holds, twice [`WavFormat::max_frames`] for mono;
+/// otherwise the error of creating or writing the file.
 pub fn write_wav(
     path: &Path,
     audio: &StereoBuffer,
+    channels: Channels,
     format: WavFormat,
     dither_stream: u64,
 ) -> io::Result<()> {
-    if audio.frames().len() > format.max_frames() {
+    let count = u16::from(channels);
+    if audio.frames().len() * usize::from(count) > 2 * format.max_frames() {
         return Err(io::Error::new(
             io::ErrorKind::FileTooLarge,
             "the audio is longer than a WAV file holds",
@@ -66,14 +71,18 @@ pub fn write_wav(
         WavFormat::Float32 => (32, hound::SampleFormat::Float),
     };
     let spec = hound::WavSpec {
-        channels: 2,
+        channels: count,
         sample_rate: audio.sample_rate().hz(),
         bits_per_sample,
         sample_format,
     };
     let mut writer = hound::WavWriter::create(path, spec).map_err(io_error)?;
     let mut dither = Tpdf::new(dither_stream);
-    for &sample in audio.frames().as_flattened() {
+    let samples = audio
+        .frames()
+        .iter()
+        .flat_map(|frame| &frame[..usize::from(count)]);
+    for &sample in samples {
         match format {
             WavFormat::Int24 => writer.write_sample(quantize(sample, 24, 0.0)),
             WavFormat::Int16 => writer.write_sample(quantize(sample, 16, dither.next())),
