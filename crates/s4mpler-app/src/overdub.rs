@@ -173,10 +173,13 @@ impl App {
     pub(crate) fn follow_overdub(&mut self) {
         let presses: Vec<PressReport> = iter::from_fn(|| self.audio.next_press()).collect();
         // Read before `started`, which then tells of every pass up to that one (#158).
-        let known = self.audio.started_through().unwrap_or(0);
-        if let Some(started) = self.audio.started() {
+        let through = self.audio.started_through();
+        let started = self.audio.started();
+        if let Some(started) = started {
             self.patterns.pass_started(started);
         }
+        // Only what `started` said is known.
+        let known = through.filter(|_| started.is_some()).unwrap_or(0);
         if let Some(overdub) = self.patterns.overdub_mut() {
             for press in presses {
                 overdub.receive(press);
