@@ -16,8 +16,8 @@ const CHANNEL: u8 = 9;
 const FIRST_KEY: u8 = 36;
 
 /// The MIDI note number of `pad`: 36 for Bank A Pad 1, then one more per Pad, Bank after
-/// Bank, up to 99 for Bank D Pad 16.
-fn midi_key(pad: PadId) -> u8 {
+/// Bank, up to 99 for Bank D Pad 16. The SFZ file of Chop Files maps the Pads to the same.
+pub(crate) fn midi_key(pad: PadId) -> u8 {
     let bank = match pad.bank() {
         Bank::A => 0,
         Bank::B => 1,

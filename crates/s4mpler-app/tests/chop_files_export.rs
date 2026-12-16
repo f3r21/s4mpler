@@ -1,10 +1,12 @@
 //! Seam 3 of ADR-0010: the Chop Files Export of a Project, its WAV files read back and compared
-//! with the generated Sources they were cut from.
+//! with the generated Sources they were cut from, and its SFZ file parsed by an SFZ parser,
+//! manguebyte-sampler, and compared region by region with hand-checked values.
 
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use manguebyte_sampler as sfz;
 use s4mpler_app::{SourceAudio, export_chop_files};
 use s4mpler_engine::{SampleRate, StereoBuffer};
 use s4mpler_media::WavFormat;
@@ -249,8 +251,8 @@ fn m3_ac_06_float_chop_files_hold_the_chops_frames_at_the_sources_rate_and_chann
     }
 }
 
-/// Half a second at 48 kHz at 0.25, then half a second at 0.25 + 2^-16: a whole and a half
-/// step of a 16-bit file.
+/// 24 000 frames at 0.25, then 24 000 at 0.25 + 2^-16: a whole and a half step of a 16-bit
+/// file.
 fn dither_source() -> Vec<[f32; 2]> {
     let higher = 0.25 + 1.0 / 65_536.0;
     [vec![[0.25; 2]; 24_000], vec![[higher; 2]; 24_000]].concat()
@@ -379,4 +381,304 @@ fn m3_ac_05_24_bit_and_float_chop_files_are_not_dithered() {
     };
     assert!(a1 == levels(2), "A1's float samples are the Source's");
     assert!(b16 == levels(1), "B16's float samples are the Source's");
+}
+
+/// What the region of a Chop File says, as an SFZ player reads it.
+#[derive(Debug, PartialEq)]
+struct ExpectedRegion {
+    sample: &'static str,
+    /// `key`, which is also `pitch_keycenter`.
+    key: i8,
+    volume: f64,
+    pan: f64,
+    transpose: i32,
+    tune: f64,
+    attack: f64,
+    release: f64,
+    /// `fil_type`, `cutoff` and `resonance` in dB, for a Pad whose filter is on.
+    filter: Option<(sfz::FilterType, f64, f64)>,
+    loop_mode: sfz::LoopMode,
+    /// The opcodes the parser does not play: `direction=reverse` for a reversed Pad.
+    unknown: Vec<(String, String)>,
+    /// `group` and `off_by`, for a Pad in a Choke Group.
+    choke_group: Option<i64>,
+    polyphony: Option<u32>,
+}
+
+impl ExpectedRegion {
+    /// `region` as an [`ExpectedRegion`], with its resonance to the nearest 1/1000 dB.
+    fn of(region: &sfz::Region) -> Self {
+        let key = region.lokey;
+        assert_eq!(region.hikey, key, "{} plays one key", region.sample);
+        assert_eq!(
+            region.pitch_keycenter,
+            sfz::KeyCenter::Key(key as u8),
+            "{} sounds unchanged on its key",
+            region.sample
+        );
+        let filter = region.cutoff.map(|cutoff| {
+            let fil_type = region.fil_type.expect("a filter of the SFZ format");
+            (
+                fil_type,
+                cutoff,
+                (region.resonance * 1_000.0).round() / 1_000.0,
+            )
+        });
+        let choke_group = (region.group != 0).then_some(region.group);
+        assert_eq!(
+            region.off_by, choke_group,
+            "{} is cut by its own Choke Group",
+            region.sample
+        );
+        Self {
+            sample: String::leak(region.sample.to_string()),
+            key,
+            volume: region.volume,
+            pan: region.pan,
+            transpose: region.transpose,
+            tune: region.tune,
+            attack: region.ampeg.attack,
+            release: region.ampeg.release,
+            filter,
+            loop_mode: region.loop_mode.expect("a loop_mode"),
+            unknown: region
+                .unknown
+                .iter()
+                .map(|opcode| (opcode.name.to_string(), opcode.value.to_string()))
+                .collect(),
+            choke_group,
+            polyphony: region.polyphony,
+        }
+    }
+}
+
+/// The region of `sample` on `key` of a Pad with default Pad Settings.
+fn default_region(sample: &'static str, key: i8) -> ExpectedRegion {
+    ExpectedRegion {
+        sample,
+        key,
+        volume: 0.0,
+        pan: 0.0,
+        transpose: 0,
+        tune: 0.0,
+        attack: 0.0,
+        release: 0.0,
+        filter: None,
+        loop_mode: sfz::LoopMode::OneShot,
+        unknown: Vec::new(),
+        choke_group: None,
+        polyphony: Some(1),
+    }
+}
+
+/// `direction=reverse`, which the parser keeps as an opcode it does not play.
+fn reverse() -> Vec<(String, String)> {
+    vec![("direction".to_owned(), "reverse".to_owned())]
+}
+
+#[test]
+fn m3_ac_07_the_sfz_maps_each_chop_file_with_its_pad_settings() {
+    let source = TestSource {
+        rate: 48_000,
+        channels: Channels::Stereo,
+        frames: stereo_tones(10_000),
+    };
+    let filter = |filter_type, cutoff, resonance| Filter {
+        filter_type,
+        cutoff: Cutoff::new(cutoff).expect("in range"),
+        resonance: Resonance::new(resonance).expect("in range"),
+    };
+    let chop = |pad, settings| TestChop {
+        pad,
+        source: 0,
+        frames: 1_000..2_000,
+        settings,
+    };
+    let chops = [
+        chop(pad(Bank::A, 1), PadSettings::default()),
+        chop(
+            pad(Bank::A, 7),
+            PadSettings {
+                volume: Volume::new(-6.5).expect("in range"),
+                pan: Pan::new(-40).expect("in range"),
+                semitones: Semitones::new(3).expect("in range"),
+                cents: Cents::new(-30).expect("in range"),
+                attack: Attack::new(0.05).expect("in range"),
+                release: Release::new(0.25).expect("in range"),
+                filter: filter(FilterType::LowPass, 2_000.0, 30.0),
+                reverse: true,
+                trigger_mode: TriggerMode::Gate,
+                voice_mode: VoiceMode::Poly,
+                choke_group: ChokeGroup::new(3).expect("in range"),
+                ..PadSettings::default()
+            },
+        ),
+        chop(
+            pad(Bank::B, 2),
+            PadSettings {
+                volume: Volume::SILENT,
+                pan: Pan::new(100).expect("in range"),
+                semitones: Semitones::new(-24).expect("in range"),
+                cents: Cents::new(100).expect("in range"),
+                attack: Attack::new(2.0).expect("in range"),
+                release: Release::new(5.0).expect("in range"),
+                filter: filter(FilterType::HighPass, 500.0, 100.0),
+                looping: true,
+                choke_group: ChokeGroup::new(8).expect("in range"),
+                ..PadSettings::default()
+            },
+        ),
+        chop(
+            pad(Bank::C, 16),
+            PadSettings {
+                volume: Volume::new(6.0).expect("in range"),
+                pan: Pan::new(-100).expect("in range"),
+                semitones: Semitones::new(24).expect("in range"),
+                cents: Cents::new(-100).expect("in range"),
+                attack: Attack::new(0.001).expect("in range"),
+                release: Release::new(0.01).expect("in range"),
+                filter: filter(FilterType::HighPass, 20_000.0, 0.0),
+                reverse: true,
+                looping: true,
+                trigger_mode: TriggerMode::Gate,
+                voice_mode: VoiceMode::Poly,
+                choke_group: ChokeGroup::new(1).expect("in range"),
+            },
+        ),
+        chop(
+            pad(Bank::D, 16),
+            PadSettings {
+                volume: Volume::new(-60.0).expect("in range"),
+                filter: filter(FilterType::LowPass, 20.0, 2.0),
+                trigger_mode: TriggerMode::Gate,
+                ..PadSettings::default()
+            },
+        ),
+    ];
+    let (open, audio) = project(&[source], &chops);
+    let folder = tempfile::tempdir().expect("a temporary folder");
+
+    export_chop_files(
+        open.project(),
+        &audio,
+        NAME,
+        WavFormat::Int24,
+        folder.path(),
+    )
+    .expect("export the Chop Files");
+
+    let text = std::fs::read_to_string(folder.path().join("Night Drive.sfz")).expect("the SFZ");
+    let parsed = sfz::Sfz::parse(&text).expect("the SFZ parses");
+    // The parser warns about every opcode it does not play or reads out of range: here only
+    // about `direction`, an SFZ v2 opcode it does not play, once for each reversed Pad.
+    let direction = sfz::WarningKind::UnknownOpcode {
+        name: "direction".into(),
+        value: "reverse".into(),
+    };
+    let warnings: Vec<_> = parsed
+        .warnings
+        .iter()
+        .map(|warning| &warning.kind)
+        .collect();
+    assert_eq!(warnings, [&direction, &direction]);
+    let regions: Vec<_> = parsed.regions.iter().map(ExpectedRegion::of).collect();
+    // Keys: 36 + Bank index × 16 + Pad index. Resonance: 20·log10(Q) dB with Q from 1/√2 at 0 %
+    // to 10 at 100 %, worked out by hand: 30 % is Q 3.4950, 10.869 dB; 2 % is Q 0.8930, below
+    // 0 dB.
+    assert_eq!(
+        regions,
+        [
+            default_region("A01-chop-01.wav", 36),
+            ExpectedRegion {
+                volume: -6.5,
+                pan: -40.0,
+                transpose: 3,
+                tune: -30.0,
+                attack: 0.05,
+                release: 0.25,
+                filter: Some((sfz::FilterType::Lowpass2, 2_000.0, 10.869)),
+                loop_mode: sfz::LoopMode::NoLoop,
+                unknown: reverse(),
+                choke_group: Some(3),
+                polyphony: None,
+                ..default_region("A07-chop-07.wav", 42)
+            },
+            ExpectedRegion {
+                volume: -144.0,
+                pan: 100.0,
+                transpose: -24,
+                tune: 100.0,
+                attack: 2.0,
+                release: 5.0,
+                filter: Some((sfz::FilterType::Highpass2, 500.0, 20.0)),
+                loop_mode: sfz::LoopMode::Continuous,
+                choke_group: Some(8),
+                ..default_region("B02-chop-02.wav", 53)
+            },
+            ExpectedRegion {
+                volume: 6.0,
+                pan: -100.0,
+                transpose: 24,
+                tune: -100.0,
+                attack: 0.001,
+                release: 0.01,
+                filter: Some((sfz::FilterType::Highpass2, 20_000.0, 0.0)),
+                loop_mode: sfz::LoopMode::Continuous,
+                unknown: reverse(),
+                choke_group: Some(1),
+                polyphony: None,
+                ..default_region("C16-chop-16.wav", 83)
+            },
+            ExpectedRegion {
+                volume: -60.0,
+                filter: Some((sfz::FilterType::Lowpass2, 20.0, 0.0)),
+                loop_mode: sfz::LoopMode::NoLoop,
+                ..default_region("D16-chop-16.wav", 99)
+            },
+        ]
+    );
+    // A Pad whose filter is off gets none of the filter's opcodes: the parser would take a
+    // `fil_type` or a `resonance` of its default for one not written.
+    for opcode in ["fil_type=", "cutoff=", "resonance="] {
+        assert_eq!(text.matches(opcode).count(), 4, "{opcode} for each filter");
+    }
+}
+
+#[test]
+fn issue_176_a_chop_of_a_missing_source_gets_no_chop_file_and_no_region() {
+    let source = || TestSource {
+        rate: 48_000,
+        channels: Channels::Stereo,
+        frames: stereo_tones(4_800),
+    };
+    let chop = |pad, source| TestChop {
+        pad,
+        source,
+        frames: 0..4_800,
+        settings: PadSettings::default(),
+    };
+    let (open, mut audio) = project(
+        &[source(), source()],
+        &[chop(pad(Bank::A, 1), 0), chop(pad(Bank::A, 2), 1)],
+    );
+    // The second Source's file is missing from the Project, so the app has no audio of it.
+    audio.remove(&SourceId(1));
+    let folder = tempfile::tempdir().expect("a temporary folder");
+
+    let files = export_chop_files(
+        open.project(),
+        &audio,
+        NAME,
+        WavFormat::Float32,
+        folder.path(),
+    )
+    .expect("export the Chop Files");
+
+    let names = ["A01-chop-01.wav", "Night Drive.sfz"];
+    assert_eq!(files, paths(folder.path(), &names));
+    assert_eq!(file_names(folder.path()), names);
+    let text = std::fs::read_to_string(&files[1]).expect("the SFZ");
+    let parsed = sfz::Sfz::parse(&text).expect("the SFZ parses");
+    let samples: Vec<_> = parsed.regions.iter().map(|r| &*r.sample).collect();
+    assert_eq!(samples, ["A01-chop-01.wav"]);
 }
