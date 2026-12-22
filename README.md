@@ -2,9 +2,11 @@
 
 An open-source sampler and beat-making app for macOS (Apple Silicon, macOS 14.6+), in the spirit of the SP-404 and Koala Sampler. Written in Rust, built mostly by coding agents.
 
-Status: specified, not yet implemented. Start with `docs/specs/v1-overview.md`; agents start with `AGENTS.md`.
+Status: in development, no release yet. In the app you can load a sound, cut it into Chops and build a Song. Until a release is published, build it from source (below). Start with `docs/specs/v1-overview.md`; agents start with `AGENTS.md`.
 
 ## Install from a release
+
+No release is published yet: use Build from source below.
 
 s4mpler needs an Apple Silicon Mac with macOS 14.6 or later.
 
